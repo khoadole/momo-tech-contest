@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from . import about, finance, llm, memory, room, shop
+from . import about, finance, live, llm, memory, room, shop
 
 app = FastAPI(title="momo-agent")
 MEMORY = memory.MemoryStore()
@@ -42,6 +42,9 @@ def _get_session(session_id: str) -> dict:
     state = MEMORY.load_session(session_id)
     if state.get("query"):
         state["data"] = shop.crawl(state["query"])
+        if live.enabled():  # the service caches Shopee 4 h and Lazada 30 min, so this is usually instant
+            state["data"] = live.merge(state["data"],
+                                       live.fetch(live.marketplace_link(state.get("url") or "") or state["query"]))
     SESSIONS[session_id] = state
     return state
 
@@ -122,6 +125,9 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     emitted: list[dict] = []
     try:
         for msg in handler(ctx):
+            if "progress" in msg:  # "Đang đọc giá Shopee, Lazada...": a status line, not a chat message
+                yield msg
+                continue
             emitted.append(msg)
             yield msg
         if not emitted:  # e.g. finance-only turn on an item with no known price: never leave the user unanswered
@@ -165,8 +171,8 @@ def reset_session(body: ResetSessionIn):
 
 @app.post("/api/chat")
 def chat(body: ChatIn):
-    """All messages of one turn as a single JSON payload (non-streaming clients)."""
-    return {"messages": list(_iter_chat_messages(body))}
+    """All messages of one turn as a single JSON payload (non-streaming clients); progress lines are left out."""
+    return {"messages": [m for m in _iter_chat_messages(body) if "progress" not in m]}
 
 
 @app.post("/api/chat/stream")

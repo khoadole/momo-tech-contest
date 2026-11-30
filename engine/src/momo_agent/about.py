@@ -8,7 +8,7 @@ do sử dụng và các điểm minh bạch".
 import os
 from collections import Counter
 
-from . import evidence, linkcheck, llm, memory, shop
+from . import evidence, linkcheck, live, llm, memory, shop
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
@@ -87,6 +87,9 @@ def _privacy() -> dict:
                      "what": "Tin nhắn bạn gõ, tên sản phẩm và các dữ kiện code đã tính cho câu trả lời; với "
                              "@taichinh cả các số của hồ sơ tài chính mẫu đang chọn.",
                      "why": "hiểu câu hỏi và viết lời trả lời"})
+    if live.enabled():
+        sent.append({"to": "Dịch vụ lấy giá của nhóm (máy chủ riêng, mở trang Shopee và Lazada bằng trình duyệt)",
+                     "what": "Tên món hoặc link Shopee, Lazada bạn gửi.", "why": "tra giá và đánh giá trên Shopee, Lazada"})
     if linkcheck.domain_check.live_reputation_enabled():
         sent.append({"to": "Máy chủ RDAP của đuôi tên miền", "what": "Tên miền của link bạn dán.",
                      "why": "tra tuổi tên miền"})
@@ -130,11 +133,15 @@ def about() -> dict:
             "notes": [
                 "websosanh là trang so sánh giá: giá ở đó chỉ để tham khảo và có thể lệch so với trang của nơi bán, "
                 "nên bot ghi “chưa xác nhận” và không dùng nó để nói “Mua ngay”.",
-                *([] if {"Shopee", "Lazada"} <= set(ds["per_source"]) else [
+                *(["Shopee và Lazada được hỏi trực tiếp qua dịch vụ lấy giá của nhóm mỗi khi bạn hỏi một món, kể cả "
+                   "món ngoài danh sách đọc sẵn. Giá Shopee có thể là bản đọc trong 4 giờ trước, Lazada trong 30 phút; "
+                   "sàn chặn thì thẻ ghi rõ sàn nào thiếu."] if live.enabled() else
+                  [] if {"Shopee", "Lazada"} <= set(ds["per_source"]) else [
                     "Bản dữ liệu này chưa có tin bán đọc trực tiếp từ "
                     + " và ".join(s for s in ("Shopee", "Lazada") if s not in ds["per_source"])
                     + "; thẻ kết quả ghi rõ nguồn nào thiếu."]),
-                "Dữ liệu là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc.",
+                ("Tiki, Nguyễn Kim và websosanh là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc."
+                 if live.enabled() else "Dữ liệu là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc."),
             ],
         },
         "rules": _rules(),
@@ -148,6 +155,8 @@ def about() -> dict:
             {"verdict": "Chờ đến ngày lương", "meaning": "@taichinh thấy món này chưa vừa ví lúc này."},
         ],
         "limits": [
+            *([] if live.enabled() else [f"Bản này chỉ so được {ds['products']} món đã đọc sẵn; món ngoài danh sách thì "
+                                         "bot nói chưa có dữ liệu, không đoán giá."]),
             "Bot chỉ tư vấn: không có nút thanh toán, bạn tự quyết và tự trả tiền trên trang của nơi bán.",
             "Giá chưa gồm phí ship và mã giảm giá; voucher phụ thuộc tài khoản của bạn nên bot không thấy.",
             "Chưa có lịch sử giá, nên bot không nói được giảm giá là thật hay ảo, và không khuyên “chờ sale”.",

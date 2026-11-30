@@ -33,7 +33,8 @@ def tokens(s: str) -> list[str]:
 
 
 ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng dan|dan man|day deo|hop dung|khoa an toan|silicon"
-                       r"|nut tai|dem tai|bo dung cu|ve sinh|gia do|tui dung|applecare|cap sac|day sac|cu sac|loi loc)\b")
+                       r"|nut tai|dem tai|bo dung cu|ve sinh|gia do|tui dung|applecare|cap sac|day sac|cu sac|loi loc"
+                       r"|vo boc|tam phu|ao trum)\b")  # covers ("vỏ bọc máy giặt"): added 01/12
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 USED = re.compile(r"\bcu\b|like new|\b9\d%|da qua su dung|trung bay|refurb|tan trang|\bcpo\b|\bkich hoat\b|ban cu")
 GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\block\b")
@@ -77,6 +78,16 @@ def attrs(name: str) -> Attrs:
                  accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4])) or re.search(r"\b(danh )?cho\b", f) and ACCESSORY.search(f)))
 
 
+def _word_size_codes(name: str) -> dict[str, tuple[str, str]]:
+    """Codes that are a word plus a size ("lg 9kg" -> ("lg", "9kg"), "chef 24cm" -> ("chef", "24cm"))."""
+    out = {}
+    for w, num in CODE.findall(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(name))):
+        m = SIZE.fullmatch(num)
+        if m:
+            out[w + num] = (w, f"{float(m.group(1).replace(',', '.')):g}{m.group(2)}")
+    return out
+
+
 def match(anchor: str, other: str) -> str:
     """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'."""
     a, b = attrs(anchor), attrs(other)
@@ -84,7 +95,11 @@ def match(anchor: str, other: str) -> str:
         return "DIFFERENT"
     bt = set(tokens(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(other)))) | set(tokens(other)) | codes(fold(other))
     overlap = len(a.model & bt) / len(a.model) if a.model else 0
-    if not a.digits <= bt or overlap < 0.6 or a.tier != b.tier:
+    # A word-plus-size code ("lg 9kg") is met when the other title has the word and the size anywhere: "Máy giặt LG
+    # Inverter 9kg" was DIFFERENT from "máy giặt lg 9kg" before 01/12. "So Chef 24cm" still needs "chef".
+    ws = _word_size_codes(anchor)
+    missing = {d for d in a.digits - bt if not (d in ws and ws[d][0] in bt and ws[d][1] in b.sizes)}
+    if missing or overlap < 0.6 or a.tier != b.tier:
         return "DIFFERENT"
     if (a.sizes and b.sizes and not (a.sizes <= b.sizes or b.sizes <= a.sizes)) or b.used != a.used or b.grey != a.grey:
         return "VARIANT"

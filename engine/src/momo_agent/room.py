@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
-from . import evidence, finance, linkcheck, llm, memory, prompts, shop
+from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHEAPER_HINTS, CHECK_VI, COMPARE_HINTS,
     FIN_VI, LIST_WATCHLIST_HINTS, MAX_DISCUSSION_TURNS, REJECT_STOPWORDS, REJECTION_CUES, REVIEW_MIN_TRUSTED,
@@ -258,18 +258,21 @@ OFF_TOPIC = _note("advisor", "Việc này nằm ngoài phần mình làm đượ
                   ["Mình chỉ giúp chọn món hàng, nơi mua và kiểm chi tiêu.", "Bạn đang định mua gì không?"])
 
 
-def _not_found(product_text: str) -> dict:
-    """Reply when the product is not in the crawled data: say so, offer nearest items, a link, or a finance-only check."""
+def _not_found(product_text: str, live_tried: bool = False) -> dict:
+    """Reply when the product is not in the crawled data: say so, offer nearest items, a link, or a finance-only check.
+
+    live_tried: Shopee and Lazada were asked live (live.py) and gave no priced listing either."""
     near = shop.suggest(product_text)
     if near and not any(ch.isdigit() for ch in product_text):  # brand or type without a model: ask which one
         return _note("advisor", "Bạn muốn mẫu nào?", [f"Mình đang có: {', '.join(near)}.",
                                                       "Gõ tên mẫu hoặc dán link để mình so giá chính xác."])
     # before 01/12 this invited a Tiki/Lazada link (the engine cannot read a link outside its data) and a typed price
     # (Khuy decided on 29/11 never to ask users to type prices)
+    where = ("Mình đã hỏi thêm Shopee và Lazada nhưng chưa thấy tin bán có giá cho món này, và mình không đoán giá."
+             if live_tried else
+             "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.")
     points = ([f"Gần nhất mình có: {', '.join(near)}."] if near else []) + [
-        "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.",
-        "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này.",
-    ]
+        where, "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này."]
     return _note("advisor", f"Mình chưa có dữ liệu cho “{product_text[:60]}” (bản thử mới quét {shop.product_count()} món).", points)
 
 
@@ -719,15 +722,34 @@ def _handle_follow_up(ctx: ChatContext) -> Iterator[dict]:
 
 
 def _handle_product(ctx: ChatContext) -> Iterator[dict]:
-    """Resolve the requested product, cache crawl data in session, and start the Layer 2 room."""
+    """Resolve the requested product, cache crawl data in session, and start the Layer 2 room.
+
+    With live prices on (live.py), Shopee and Lazada are asked too: a known product gets fresh rows for those two
+    sites, and a product outside dataset/ is answered from the live rows alone instead of "chưa có dữ liệu".
+    """
     product_text = ctx.intent.get("product_text", "")
     if product_text:
         query = shop.resolve(product_text)
-        if not query:
+        if live.enabled():
+            link = live.marketplace_link(product_text)
+            ask = link or query or shop.product_words(product_text)
+            yield {"progress": f"Đang đọc giá Shopee, Lazada cho “{(query or ask)[:60]}” (thường 10-20 giây)"}
+            resp = live.fetch(ask)
+            if query:
+                data = live.merge(shop.crawl(query), resp)
+            else:
+                query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
+                data = live.only(query, resp)
+                if not query or not live.has_offers(data):
+                    yield _not_found(product_text, live_tried=True)
+                    return
+        elif query:
+            data = shop.crawl(query)
+        else:
             yield _not_found(product_text)
             return
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
-        ctx.session["data"] = shop.crawl(query)
+        ctx.session["data"] = data
     elif not ctx.session.get("query"):
         yield _ask_product_prompt()
         return

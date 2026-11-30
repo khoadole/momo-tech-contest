@@ -183,6 +183,13 @@ def test_link_in_message_adds_a_link_step(monkeypatch, tmp_path):
     assert any(e["label"] == "Tên miền" and e["value"] == "tiki.vn" for e in link["evidence"])
 
 
+def test_word_plus_size_codes_and_covers():
+    """Free-text queries (live prices) exposed these: "lg 9kg" was read as a model code, and covers were no accessory."""
+    assert shop.match("may giat lg 9kg", "Máy giặt LG Inverter 9kg FV1409S4W") == "SAME"
+    assert shop.match("may giat lg 9kg", "Vỏ bọc máy giặt LG 9kg chống bụi") == "DIFFERENT"
+    assert shop.match("Chảo Tefal So Chef 24cm", "Chảo Tefal So Matcha (24cm/28cm)") == "DIFFERENT"  # still needs "chef"
+
+
 def test_star_format():
     assert evidence.star(4.68) == "4,7★" and evidence.star(4) == "4,0★"
 

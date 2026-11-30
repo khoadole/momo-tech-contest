@@ -20,6 +20,7 @@ uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>  
 ```
 Claude: đặt `ANTHROPIC_API_KEY` trong `engine/.env` (mặc định `claude-opus-5-5`, đổi bằng `CLAUDE_MODEL`, vd `claude-haiku-5-5` rẻ hơn ~40×).
 Không có key → câu trả lời viết theo mẫu, mọi quyết định vẫn chạy như cũ.
+Giá Shopee/Lazada trực tiếp (tắt mặc định): đặt `ENABLE_LIVE_PRICES=1`, `PRICE_SERVICE_URL`, `PRICE_SERVICE_TOKEN` trong `engine/.env` (xem `.env.example` và `engine/src/momo_agent/live.py`). Khi bật, mỗi câu hỏi về một món gọi momo-price-service một lần (10-20 giây, giao diện hiện dòng "Đang đọc giá Shopee, Lazada..."), món ngoài 150 món cũng tra được; service lỗi hay bị chặn thì thẻ ghi rõ sàn nào thiếu, lượt chat không vỡ. Đã thử qua HTTP với một service giả trên laptop ngày 01/12; chưa chạy với service thật.
 Soi link chạy offline. `ENABLE_LIVE_REPUTATION=1` bật thêm tra tuổi tên miền (RDAP) cho link lạ, `GOOGLE_SAFE_BROWSING_KEY` bật tra Google Safe Browsing; cả hai mặc định tắt và gửi tên miền hoặc cả link ra ngoài (chi tiết ở `engine/src/momo_agent/linkcheck/reputation.py`).
 
 ## Kiến trúc: Code quyết định, LLM hiểu & viết lời
@@ -27,7 +28,7 @@ Soi link chạy offline. `ENABLE_LIVE_REPUTATION=1` bật thêm tra tuổi tên 
 |---|---|---|
 | Hiểu câu chat (sản phẩm, @mention, trả sau/trả góp) | `engine/src/momo_agent/llm.py` | Claude (JSON schema), có luật dự phòng |
 | Soi link lừa đảo trong tin nhắn (tên miền nhái, ký tự trông giống, IP, "@" trước tên miền, link rút gọn, http). Chỉ đọc chữ của link, không mở link. Đỏ: chỉ cảnh báo, dừng lượt đó; vàng: cảnh báo rồi chạy tiếp | `engine/src/momo_agent/linkcheck/`, gọi ở `room.select_handler` | luật |
-| Dữ liệu sản phẩm: lấy offer, review và `category` | `shop.crawl` | MVP: đọc `dataset/` (~150 mẫu crawl ngày 29/11); bản sau thay bằng crawler live |
+| Dữ liệu sản phẩm: lấy offer, review và `category` | `shop.crawl`, `live.py` | đọc `dataset/` (~150 mẫu crawl ngày 29/11); khi bật `ENABLE_LIVE_PRICES`, Shopee/Lazada lấy trực tiếp qua momo-price-service |
 | Khớp đúng sản phẩm/biến thể, độ tin người bán (kèm căn cứ), giá bất thường | `shop.match`, `seller_trust`, `trust_reasons` | luật |
 | Lọc review (ít thông tin / khả nghi → giảm trọng số); chỉ tính review của tin bán khớp đúng sản phẩm | `shop.review_label`, `shop.recommend` | luật |
 | Phán quyết theo cổng bằng chứng: Mua ngay / Mua chỗ khác / Cần kiểm thêm / Không nên mua / Chưa đủ dữ liệu; bước nào trượt thì các bước sau không chạy | `shop.recommend` | luật |
@@ -60,7 +61,7 @@ Chi phí Claude đo thật 29/11: ~2.000 token vào + ~800 token ra mỗi lượ
 - Không dùng API/sandbox MoMo; không có thanh toán thật.
 
 ## Giới hạn MVP
-- Chỉ ~150 sản phẩm đã crawl; chưa crawl live; Shopee/Lazada bị chặn (giá Shopee chỉ là tham khảo qua websosanh).
+- Khi tắt giá trực tiếp: chỉ ~150 sản phẩm đã crawl, giá Shopee chỉ là tham khảo qua websosanh. Khi bật: Shopee/Lazada qua momo-price-service, có thể bị captcha hoặc tạm dừng (thẻ ghi rõ), Shopee mặc định chỉ đọc trang tìm kiếm nên thường không có tên shop và review.
 - Chưa có lịch sử giá → không bao giờ khuyên "chờ sale".
 - Chế độ chờ nguội chỉ hiển thị đề xuất trong phiên, chưa có lưu bền vững hay gửi thông báo nhắc lại sau N ngày.
 - Phiên chat lưu trong RAM của engine (`SESSIONS`).

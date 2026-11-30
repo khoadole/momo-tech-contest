@@ -93,6 +93,7 @@ const ENVELOPE_LABELS: Record<string, string> = {
   home_essential: "Gia dụng & thiết yếu",
 };
 const vnd = (x: number) => x.toLocaleString("vi-VN") + "đ";
+const star = (x?: number | null) => (x == null ? "?" : x.toFixed(1).replace(".", ",")) + "★";
 const LEGACY_STORAGE_KEY = "momo_agent_chat_v1";
 const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
 const MAX_THREADS = 20;
@@ -343,7 +344,8 @@ export default function Home() {
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) continue;
-            const item: Msg = JSON.parse(trimmed);
+            const item: Msg & { progress?: string } = JSON.parse(trimmed);
+            if (item.progress) { setBusyLabel(item.progress); continue; }  // a status line, not a chat message
             received += 1;
             snapshot = [...snapshot, item];
             setMsgs(snapshot);
@@ -352,10 +354,12 @@ export default function Home() {
           }
         }
         if (buffer.trim()) {
-          const item: Msg = JSON.parse(buffer.trim());
-          snapshot = [...snapshot, item];
-          setMsgs(snapshot);
-          upsertThread(threadId, snapshot, persona, strategy);
+          const item: Msg & { progress?: string } = JSON.parse(buffer.trim());
+          if (!item.progress) {
+            snapshot = [...snapshot, item];
+            setMsgs(snapshot);
+            upsertThread(threadId, snapshot, persona, strategy);
+          }
         }
         return;
       }
@@ -1414,7 +1418,7 @@ function DecisionCard({ c }: { c: Card }) {
       </Disclosure>
 
       {rv.n > 0 && (
-        <Disclosure title={`Review ${rv.raw_avg}★ còn ${rv.weighted_avg ?? "?"}★ sau khi lọc · ${rv.n} đánh giá`}>
+        <Disclosure title={`Review ${star(rv.raw_avg)} còn ${star(rv.weighted_avg)} sau khi lọc · ${rv.n} đánh giá`}>
           {total > 0 && (
             <>
               <div className="flex h-2 overflow-hidden rounded-full bg-paper-3" aria-hidden>
