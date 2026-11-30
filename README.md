@@ -2,6 +2,8 @@
 
 Chat nhóm với **2 trợ lý** trước khi xuống tiền: **@muasam** tìm giá, lọc review nhiều nguồn, chọn nơi đáng tin và gợi ý mẫu thay thế khi vượt ngân sách; **@taichinh** kiểm món đó có hợp với ví *của bạn* lúc này không (khung riêng *"chỉ mình bạn thấy"*). Challenge: https://techday.momo.vn/topic.html
 
+**Minh bạch từng bước (từ 01/12):** mỗi câu trả lời của @muasam kèm chuỗi bằng chứng 8 bước (hiểu món, soi link, thu thập tin bán, lọc đúng sản phẩm, so giá, độ tin nơi bán, đọc đánh giá, kết luận). Mỗi bước ghi đạt hay chưa, bằng chứng (nguồn, link, giờ đọc) và luật đã áp. "Mua ngay" chỉ khi mọi bước có bằng chứng; thiếu bước nào thì bot nói "Cần kiểm thêm", nêu rõ thiếu gì và người dùng tự kiểm được gì. Nút "Minh bạch" (`GET /api/about`) công khai luật, ngưỡng, nguồn dữ liệu, giới hạn và dữ liệu người dùng đi đâu.
+
 ## Chạy
 ```bash
 # engine (Python 3.12, uv) — http://127.0.0.1:8200
@@ -12,7 +14,7 @@ export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
 cd web && npm run build && npm run start -- -p 3200
 
 # kiểm thử
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 274 test (01/12): luật + chiến thuật + luồng chat + soi link (không cần key; Windows thêm --with tzdata)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 290 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch (không cần key; Windows thêm --with tzdata)
 cd engine && uv run python -m momo_agent.eval -v         # chấm luật trên tập nhãn
 uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>   # e2e trình duyệt, cần web + engine đang chạy
 ```
@@ -26,23 +28,28 @@ Soi link chạy offline. `ENABLE_LIVE_REPUTATION=1` bật thêm tra tuổi tên 
 | Hiểu câu chat (sản phẩm, @mention, trả sau/trả góp) | `engine/src/momo_agent/llm.py` | Claude (JSON schema), có luật dự phòng |
 | Soi link lừa đảo trong tin nhắn (tên miền nhái, ký tự trông giống, IP, "@" trước tên miền, link rút gọn, http). Chỉ đọc chữ của link, không mở link. Đỏ: chỉ cảnh báo, dừng lượt đó; vàng: cảnh báo rồi chạy tiếp | `engine/src/momo_agent/linkcheck/`, gọi ở `room.select_handler` | luật |
 | Dữ liệu sản phẩm: lấy offer, review và `category` | `shop.crawl` | MVP: đọc `dataset/` (~150 mẫu crawl ngày 29/11); bản sau thay bằng crawler live |
-| Khớp đúng sản phẩm/biến thể, độ tin người bán, giá bất thường | `shop.match`, `seller_trust` | luật |
-| Lọc review (ít thông tin / khả nghi → giảm trọng số) | `shop.review_label` | luật |
-| Phán quyết Mua ngay / Mua chỗ khác / Không mua / Chưa đủ dữ liệu | `shop.recommend` | luật |
+| Khớp đúng sản phẩm/biến thể, độ tin người bán (kèm căn cứ), giá bất thường | `shop.match`, `seller_trust`, `trust_reasons` | luật |
+| Lọc review (ít thông tin / khả nghi → giảm trọng số); chỉ tính review của tin bán khớp đúng sản phẩm | `shop.review_label`, `shop.recommend` | luật |
+| Phán quyết theo cổng bằng chứng: Mua ngay / Mua chỗ khác / Cần kiểm thêm / Không nên mua / Chưa đủ dữ liệu; bước nào trượt thì các bước sau không chạy | `shop.recommend` | luật |
+| Chuỗi bằng chứng từng bước (trạng thái, bằng chứng có nguồn/link/giờ đọc, luật áp dụng), điều còn thiếu, việc người dùng tự kiểm được | `engine/src/momo_agent/evidence.py`, `card.steps` / `missing` / `next_checks` | luật |
 | Gợi ý mẫu thay thế cùng danh mục trong khoảng `0.5×..1× max_budget` | `shop.find_alternatives` | luật |
 | Kiểm tra ví: thanh khoản `safe_to_spend` + phí Ví Trả Sau (`bnpl_cost`) + 3 quy tắc ví (`80_20`, `50_30_20`, `envelopes`) + miễn trừ thiết yếu + chờ nguội & giờ công | `engine/src/momo_agent/finance.py` | luật |
 | Điều phối tuần tự (tính `max_budget` → tìm `alternatives` → gộp phán quyết) & gọi 2 LLM song song | `engine/src/momo_agent/room.py` (HTTP + session: `api.py`) | luật + thread pool |
-| Viết tin nhắn cho `@muasam` và `@taichinh` | `llm.say` | Claude, chỉ từ dữ liệu có cấu trúc |
-| Giao diện chat nhóm (`@mention`), rail trái cài đặt quy tắc ví thu gọn, thẻ quyết định + gợi ý thay thế, khung tài chính riêng | `web/src/app/page.tsx` | — |
+| Viết tin nhắn cho `@muasam` và `@taichinh` | `llm.say` | Claude, chỉ từ dữ liệu có cấu trúc; chưa đủ review thì Claude không nhận điểm hay trích dẫn review |
+| Kiểm lời của Claude cho `@muasam`: không nói mạnh hơn kết luận, không khen chất lượng khi chưa đủ review, không "đảm bảo chính hãng", số tiền phải có trong dữ kiện; sai thì dùng câu mẫu | `room._advisor_text_ok` | luật |
+| Phần Minh bạch: vì sao nên dùng, nguồn dữ liệu, luật kèm ngưỡng và người đặt, giới hạn, dữ liệu người dùng đi đâu | `engine/src/momo_agent/about.py` (`GET /api/about`) | tính từ code đang chạy |
+| Giao diện chat nhóm (`@mention`), rail trái cài đặt quy tắc ví thu gọn, thẻ quyết định + chuỗi bằng chứng + gợi ý thay thế, khung tài chính riêng, nút Minh bạch | `web/src/app/page.tsx` | — |
 
 ## Số đo & Chi phí
 Số đo luật trên tập nhãn (`dataset/labeling`, 5 LLM gán + đa số): khớp sản phẩm **83,2%** (137 cặp, 3 ca nhận nhầm là cùng sản phẩm), phân loại review **85,3%** (150 review). Lưu ý khi trích:
 - Luật được chỉnh trên chính tập này → số trên tập dev, chưa phải tập kín.
 - Tập cặp so *tin bán với tin bán*; lúc chạy thật là *câu hỏi với tin bán* (chưa đo riêng). Tin rác còn lọt qua khớp sẽ bị lọc thêm bằng giá (< 0,5× trung vị, hoặc < 0,7× với nơi bán không chính hãng).
-- Quét 150 sản phẩm: phán quyết của `@muasam` gần như luôn "Mua ngay" (146/150) vì review trong dữ liệu đa số tốt; sự khác biệt chủ yếu đến từ `@taichinh` (3 hồ sơ × 3 quy tắc ví × ngày 3–11/12: Mua được / Cân nhắc / Nên chờ đều xuất hiện). 77/147 offer tốt nhất là giá tham khảo qua websosanh → độ tin cậy hiển thị "thấp".
+- Quét 150 sản phẩm (01/12, sau khi thêm cổng bằng chứng): Mua ngay 27, Cần kiểm thêm 118, Không nên mua 2, Chưa đủ dữ liệu 3. Trước 01/12 là 146/150 "Mua ngay" vì "Mua ngay" là nhánh còn lại của luật, và review của 63/150 sản phẩm lẫn review của tin phụ kiện, khác biến thể. Lý do "Cần kiểm thêm" chủ yếu: giá rẻ nhất ở nơi chính hãng chỉ thấy qua websosanh (74 sản phẩm), và chưa đủ 3 đánh giá có nội dung của đúng tin bán. Ngưỡng 4,0★ cho "Mua ngay" do Claude đề xuất, nhóm chưa duyệt.
+- Bộ chấm chat (`python -m momo_agent.eval chat`, 102 câu, 01/12): 0,804 không có key (chỉ luật); 0,961 với `claude-haiku-5-5`.
 
 Chi phí Claude đo thật 29/11: ~2.000 token vào + ~800 token ra mỗi lượt chat (~5–7 giây).
 `claude-opus-5-5` ≈ $0,025/lượt (~800 lượt với $20); `claude-haiku-5-5` ≈ $0,0006/lượt.
+Đo lại 01/12 với `claude-haiku-5-5`, 6 lượt: 13 lần gọi, 0 lần phải dùng câu mẫu, mỗi lượt 2,3–5,3 giây. Câu đầu tiên chỉ nêu một món đã có dữ liệu thì bỏ qua lần gọi Claude để hiểu câu (luật đã đủ), nhanh hơn 1,3–1,9 giây.
 
 ## Dữ liệu (khai báo theo Điều 12.4)
 - Giá/review: crawl ngày 29/11/2026 từ Tiki (API công khai), Nguyễn Kim, websosanh (giá tham khảo) — chi tiết `dataset/README.md`.
