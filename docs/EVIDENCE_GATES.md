@@ -14,21 +14,33 @@ says what is missing, `card.next_checks` what the user can check before paying.
 | Match | at least 1 offer with the same model, capacity, tier, condition and origin, after dropping abnormally cheap ones | `fail`: later steps skipped, "Chưa đủ dữ liệu" |
 | Price | chosen price read on the seller's own page (not a comparison site) | `warn`: "Cần kiểm thêm", names the confirmed fallback price |
 | Seller | official (chain list or platform badge) or trust score >= 40 | `warn`: "Cần kiểm thêm" |
-| Reviews | >= 3 content reviews of the matched listings, adjusted rating >= 4.0 | `warn` (too few, or 3.5-4.0) or `fail` (< 3.5 on enough reviews: "Không nên mua") |
+| Reviews | >= 3 content reviews of the matched listings, adjusted rating >= 4.0, and the sample agrees with the platform-wide rating | `warn` (too few, 3.5-4.0, or sample off by >= 0.5★) or `fail` (< 3.5 on enough reviews that agree with the platform: "Không nên mua") |
+| User's link | the linked listing is in the data and is the same product | not in the data: "Cần kiểm thêm"; abnormally cheap: "Mua ở chỗ khác" if a trusted confirmed offer exists; other variant or accessory: named, not compared |
 
-Thresholds live in `constants.py`. REVIEW_GOOD_AVG (4.0) was picked by Claude on 01/12 and is not reviewed; the others
-were already in the code. `GET /api/about` publishes every rule with its threshold and who set it.
+**Who set what.** Already in the code before 01/12 (team values): the match rules, the low-price outlier ratios, the
+seller score, 3 content reviews, 3.5★ for "Không nên mua", the 3% and 70/100 thresholds of "Mua ở chỗ khác". Picked by
+Claude on 01/12 and not reviewed yet: 4.0★ for "Mua ngay"; the review-sample agreement gate (0.5★, platform count >= 3x
+the sample); reusing 3% as the margin in which a confirmed price beats a cheaper comparison-site price; the confidence
+rule; "Mua ở chỗ khác" needing a trusted offer with a confirmed price; the user's-link rules. All thresholds live in
+`constants.py`; `GET /api/about` publishes every rule with its threshold and who set it.
 
-Claude never sees a rating or review quotes when the review gate has too few reviews, and `room._advisor_text_ok` checks
-its wording (no stronger verdict than the code's, no quality claim without enough reviews, no "đảm bảo chính hãng",
-every money amount copied from the facts); a failed check falls back to the rule-written text.
+**Why the review-sample gate.** `dataset/crawl.py` reads the first Tiki review pages with `sort=score|desc`, not a
+random sample. On 01/12 the two products that came out "Không nên mua" had complaints mostly about Tiki's delivery and
+returns, and the sample disagreed with the platform (kettle: 3.8★ raw on the 80 reviews read vs 4.7★ on 3,650).
+
+**What Claude may say.** Claude never sees a rating or review quotes when the review gate is not passed. Code checks
+every @muasam text Claude writes: money amounts must appear in the facts, no "đảm bảo chính hãng" or similar promise;
+the verdict message also may not be stronger than the code's verdict or praise quality without enough reviews
+(`room._money_ok`, `room._advisor_text_ok`). A failed check falls back to the rule-written text. @taichinh's text is not
+checked.
 
 ## Why (research of 01/12, read levels in brackets)
 
-- No major shopping assistant shows a full step-by-step evidence trail; the closest is Amazon generating a "Customers say"
-  highlight only when "multiple customers share the same opinion" [page read,
-  https://www.aboutamazon.com/news/amazon-ai/amazon-ai-generated-review-highlights]. ChatGPT shopping research says
-  initial prices "may not be the lowest available" [help page read, https://help.openai.com/en/articles/12911370-using-shopping-research].
+- None of the vendor pages read (ChatGPT shopping research, Perplexity, Google AI Mode, Amazon) describes showing the
+  user a full step-by-step evidence trail; Klarna and Alexa+ were not searched. The closest is Amazon requiring that
+  "multiple customers share the same opinion before we generate a review highlight" [2024 page read,
+  https://www.aboutamazon.com/news/amazon-ai/amazon-ai-generated-review-highlights]. ChatGPT says initial prices "may
+  not be the lowest available" [help page read, https://help.openai.com/en/articles/12911370-using-shopping-research].
 - A verdict gated on evidence has a precedent in FEVER's "NotEnoughInfo" label; scoring label plus correct evidence gives
   31.87% vs 50.91% for the label alone [abstract, https://arxiv.org/abs/1803.05355].
 - Letting the AI abstain kept clinicians' accuracy at 64% (56% with wrong AI) but increased missed diagnoses by 18% when
@@ -38,11 +50,15 @@ every money amount copied from the facts); a failed check falls back to the rule
   [abstract, CHI'21, https://arxiv.org/abs/2006.14779]. Hence the trail is collapsed by default.
 - First-person hedges ("I'm not sure, but...") reduced over-reliance [abstract, FAccT'24, 404 people, medical questions,
   exploratory analysis, https://arxiv.org/abs/2405.00623]. Hence "Mình chưa chắc, vì ...".
+- Confidence from amount of evidence and agreement between sources, and no confidence level when knowledge is lacking
+  [IPCC AR5 uncertainty guidance note, pages 1-4 read from a mirror copy]. Hence the review-sample gate and no
+  confidence shown for "Chưa đủ dữ liệu".
 - None of the sources studied shopping or Vietnamese users; the rules above are design choices drawn from them.
 
 ## Effect on the 150 crawled products
 
 Before: Mua ngay 146, Không nên mua 1, Chưa đủ dữ liệu 3 ("Mua ngay" was the default branch; 63 products mixed in reviews
-of accessory or variant listings). After: Mua ngay 27, Cần kiểm thêm 118, Không nên mua 2, Chưa đủ dữ liệu 3. Main
-reasons for "Cần kiểm thêm": the cheapest official price is seen only on websosanh (74), and fewer than 3 content reviews
-of the matched listings. Shopee/Lazada data with confirmed prices and reviews lowers this; lowering the gates does not.
+of accessory or variant listings). After: Mua ngay 27, Cần kiểm thêm 120, Chưa đủ dữ liệu 3, Không nên mua 0. Main
+reasons for "Cần kiểm thêm": the cheapest official price is seen only on websosanh (74), fewer than 3 content reviews
+of the matched listings, and review samples that disagree with the platform. Shopee/Lazada data with confirmed prices
+and reviews lowers this; lowering the gates does not.

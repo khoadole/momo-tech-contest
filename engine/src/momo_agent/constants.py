@@ -71,11 +71,19 @@ TRUSTED_SELLER = 40         # seller_trust at or above this ranks above unknown 
 
 # Evidence gates of the shopping verdict (evidence.py, shop.recommend). "Mua ngay" needs every gate passed; a gate
 # that has too little evidence gives "Cần kiểm thêm" and says which evidence is missing.
-# Every value except REVIEW_GOOD_AVG was already in shop.py before 01/12 (team values, moved here unchanged).
-# REVIEW_GOOD_AVG was picked by Claude on 01/12 and nobody has reviewed it yet.
+# REVIEW_MIN_TRUSTED, REVIEW_BAD_AVG and the two OTHER_SHOP_* numbers were already in shop.py before 01/12 (team
+# values, moved here unchanged). Picked by Claude on 01/12, not reviewed by anyone yet: REVIEW_GOOD_AVG, the two
+# REVIEW_SAMPLE_* numbers, reusing OTHER_SHOP_SAVING as the 3% margin in which a confirmed price beats a cheaper
+# comparison-site price, the confidence rule in shop.recommend, and "Mua ở chỗ khác" now needing a trusted offer whose
+# price was read on the seller's own page.
 REVIEW_MIN_TRUSTED = 3      # reviews with real content needed before the bot says anything about quality
 REVIEW_BAD_AVG = 3.5        # adjusted rating below this, on enough reviews -> "Không nên mua"
 REVIEW_GOOD_AVG = 4.0       # adjusted rating at or above this, on enough reviews -> quality gate passed
+# The reviews the bot reads are the first pages in the platform's own sort order (Tiki: sort=score|desc in
+# dataset/crawl.py), not a random sample. When their raw average is this far from the listings' platform-wide rating,
+# counted on at least this many times more reviews, the two sources disagree and the bot draws no quality conclusion.
+REVIEW_SAMPLE_GAP = 0.5
+REVIEW_SAMPLE_MIN_RATIO = 3
 OTHER_SHOP_SAVING = 0.03    # the user's link costs at least 3% more than a trusted confirmed offer -> "Mua ở chỗ khác"
 OTHER_SHOP_TRUST = 70       # the user's link seller scores under this while a trusted offer exists -> "Mua ở chỗ khác"
 

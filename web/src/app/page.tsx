@@ -1174,7 +1174,7 @@ function Empty({ examples, onPick, disabled }: { examples: string[]; onPick: (t:
       <div>
         <h1 className="text-[clamp(1.6rem,3vw+0.8rem,2.25rem)] font-semibold leading-tight tracking-[-0.025em]">Định mua gì? Đưa cả nhóm xem trước.</h1>
         <p className="mt-2 max-w-xl text-ink-2">
-          Mua sắm so giá ở nhiều nơi bán, lọc review ít giá trị và chọn nơi đáng tin. Tài chính kiểm món đó với ví của bạn tháng này.
+          Mua sắm soi link, so giá ở nhiều nơi bán, lọc review ít giá trị và chọn nơi đáng tin; mỗi kết luận kèm các bước đã kiểm và bằng chứng, thiếu bằng chứng thì nói thẳng. Tài chính kiểm món đó với ví của bạn tháng này.
         </p>
       </div>
       <div>
@@ -1210,7 +1210,7 @@ function Message({
 }) {
   if (m.agent === "user") {
     return (
-      <div className="msg-in ml-auto max-w-[85%] rounded-[18px] rounded-br-md bg-ink px-4 py-2.5 text-[0.95rem] text-on-ink">
+      <div className="msg-in ml-auto max-w-[85%] rounded-[18px] rounded-br-md bg-ink px-4 py-2.5 text-[0.95rem] text-on-ink [overflow-wrap:anywhere]">
         <MentionText text={m.text} onInk />
       </div>
     );
@@ -1290,7 +1290,10 @@ function AlternativesBox({
               <span className="shrink-0 text-ink-3">· {alt.seller}</span>
             </button>
             <span className="flex shrink-0 items-center gap-2">
-              <span className="tnum font-medium text-ink">{vnd(alt.price)}</span>
+              <span className="tnum font-medium text-ink">
+                {vnd(alt.price)}
+                {alt.price_is_reference && <span className="text-ink-3" title="giá thấy qua trang so sánh, chưa xác nhận trên trang người bán">*</span>}
+              </span>
               {alt.url && (
                 <a
                   href={alt.url}
@@ -1305,6 +1308,9 @@ function AlternativesBox({
           </li>
         ))}
       </ul>
+      {alternatives.some((a) => a.price_is_reference) && (
+        <p className="mt-2 text-[11px] text-ink-3">* giá thấy qua trang so sánh, chưa xác nhận trên trang người bán; bấm tên món để bot kiểm đủ các bước.</p>
+      )}
     </div>
   );
 }

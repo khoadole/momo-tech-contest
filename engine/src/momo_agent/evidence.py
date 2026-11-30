@@ -15,7 +15,8 @@ Code fills every field. The LLM never writes or edits a step; it only gets the s
 import statistics
 
 from .constants import (
-    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, REVIEW_BAD_AVG, REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, TRUSTED_SELLER,
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, REVIEW_BAD_AVG, REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP,
+    TRUSTED_SELLER,
 )
 
 ORDER = ("product", "link", "sources", "match", "price", "seller", "reviews", "verdict")
@@ -95,12 +96,16 @@ def product_step(product_text: str, query: str, from_link: bool, listing: dict |
     """What the bot understood the user asked about, and how it got there."""
     how = "từ link bạn gửi" if from_link else "từ tên bạn gõ"
     items = [ev("Bạn gửi", product_text[:160]), ev("Bot hiểu là", query)]
+    rule = ("Số model, dung lượng và phiên bản (Pro, Max, Plus...) phải khớp; thiếu số model thì bot hỏi lại chứ không "
+            "đoán.")
     if listing:
         items.append(ev("Tin bán trong link", listing["name"], listing.get("source"), listing.get("url"),
                         listing.get("fetched_at")))
-    return step("product", "pass", f"Hiểu là “{query}” ({how}).", items,
-                "Số model, dung lượng và phiên bản (Pro, Max, Plus...) phải khớp; thiếu số model thì bot hỏi lại "
-                "chứ không đoán.")
+    elif from_link:  # the slug named a known product, but this listing itself (shop, price) was never read
+        items.append(ev("Tin bán trong link", "chưa có trong dữ liệu của bot: chưa đọc được shop và giá của link này"))
+        return step("product", "warn", f"Hiểu là “{query}” từ chữ trong link, nhưng chưa đọc được chính tin bán "
+                    "trong link.", items, rule)
+    return step("product", "pass", f"Hiểu là “{query}” ({how}).", items, rule)
 
 
 def link_step(report, host: str | None = None) -> dict:
@@ -222,15 +227,21 @@ def seller_step(best: dict, reasons: list[str], tier: int) -> dict:
     return step("seller", "pass", f"{best['seller']} là {label}.", items, rule)
 
 
-def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
-    """Quality evidence: only reviews of the matched listings count; too few reviews with content -> no quality claim."""
+def reviews_step(rv: dict, n_listings: int, n_dropped: int, platform: tuple[float, int] | None = None,
+                 sample_off: bool = False) -> dict:
+    """Quality evidence: only reviews of the matched listings count; too few reviews with content, or a sample that
+    disagrees with the platform-wide rating -> no quality claim."""
     items = [ev("Đánh giá của các tin bán đúng sản phẩm", f"{rv.get('n', 0)} đánh giá trên {n_listings} tin bán")]
+    if platform:
+        items.append(ev("Điểm chung trên sàn của các tin này", f"{star(platform[0])} trên {platform[1]} đánh giá"))
     if n_dropped:
         items.append(ev("Bỏ qua", f"{n_dropped} đánh giá của tin bán khác biến thể, phụ kiện hoặc giá bất thường"))
-    rule = (f"Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá ít nội dung bị giảm trọng số, đánh giá khả "
-            f"nghi (tuyển cộng tác viên, lặp nguyên văn) bị bỏ. Cần ít nhất {REVIEW_MIN_TRUSTED} đánh giá có nội dung "
-            f"mới kết luận chất lượng: từ {str(REVIEW_GOOD_AVG).replace('.', ',')} sao là tốt, dưới "
-            f"{str(REVIEW_BAD_AVG).replace('.', ',')} sao là không nên mua.")
+    rule = (f"Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá ít nội dung (chỉ nói giao hàng, đóng gói, đổi "
+            f"trả) bị giảm trọng số, đánh giá khả nghi (tuyển cộng tác viên, lặp nguyên văn) bị bỏ. Cần ít nhất "
+            f"{REVIEW_MIN_TRUSTED} đánh giá có nội dung mới kết luận chất lượng: từ {star(REVIEW_GOOD_AVG)} là tốt, "
+            f"dưới {star(REVIEW_BAD_AVG)} là không nên mua. Bot đọc các trang đánh giá đầu theo thứ tự của sàn, không "
+            f"phải mẫu ngẫu nhiên: lệch từ {str(REVIEW_SAMPLE_GAP).replace('.', ',')} sao so với điểm chung của sàn thì "
+            "không kết luận.")
     if not rv.get("n"):
         return step("reviews", "warn", "Chưa có đánh giá của tin bán đúng sản phẩm, nên bot chưa nói gì về chất lượng.",
                     items, rule)
@@ -244,6 +255,10 @@ def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
     for p in rv.get("praise", [])[:1]:
         items.append(ev(f"Khen {p['rating']}★", p["quote"], p.get("source")))
     trusted = rv.get("trusted_n", 0)
+    if sample_off:
+        return step("reviews", "warn", f"{rv['n']} đánh giá bot đọc cho {star(rv['raw_avg'])} thô, lệch xa điểm chung "
+                    f"của sàn {star(platform[0])} trên {platform[1]} đánh giá: hai nguồn không khớp nên chưa kết luận "
+                    "chất lượng.", items, rule)
     if trusted < REVIEW_MIN_TRUSTED:
         return step("reviews", "warn", f"Mới có {trusted}/{REVIEW_MIN_TRUSTED} đánh giá có nội dung, chưa đủ để kết "
                     "luận chất lượng.", items, rule)
@@ -256,11 +271,13 @@ def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
     return step("reviews", "pass", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {star(avg)}.", items, rule)
 
 
-def verdict_step(verdict_vi: str, confidence: str, basis: list[str], missing: list[str]) -> dict:
-    """The conclusion, which evidence it rests on, and which evidence is still missing."""
+def verdict_step(verdict_vi: str, confidence: str | None, basis: list[str], missing: list[str]) -> dict:
+    """The conclusion, which evidence it rests on, and which evidence is still missing. `confidence` None: not enough
+    data to grade one ("Chưa đủ dữ liệu" is its own state, never "thấp")."""
     items = [ev("Dựa trên", b) for b in basis] + [ev("Còn thiếu", m) for m in missing]
     status = "pass" if not missing else "warn"
-    return step("verdict", status, f"{verdict_vi} (độ tin cậy {confidence}).", items,
+    summary = f"{verdict_vi}." if confidence is None else f"{verdict_vi} (độ tin cậy {confidence})."
+    return step("verdict", status, summary, items,
                 "“Mua ngay” chỉ khi mọi bước đều có bằng chứng: đúng sản phẩm, giá đọc trên trang nơi bán, nơi bán "
                 "đáng tin và đủ đánh giá tốt. Thiếu bước nào thì bot nói “Cần kiểm thêm” và ghi rõ thiếu gì.")
 

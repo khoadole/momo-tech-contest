@@ -13,8 +13,13 @@ from .constants import (
     SAVE_WATCHLIST_HINTS, STRATEGY_VI, VERDICT_VI,
 )
 
-EXAMPLES = ["iphone 15 128gb", "nồi chiên không dầu philips hd9252", "tai nghe sony wh-1000xm5 có nên mua không?",
-            "sữa rửa mặt cerave 236ml", "airpods pro 2 trả sau 3 tháng được không", "@taichinh nếu trả sau thì sao?"]
+# Picked on 01/12 from the evidence sweep so a first-time user sees each kind of answer (default persona nhanvien):
+# every gate passed ("Mua ngay"), a pasted link (link check + wallet counter-offer), missing evidence ("Cần kiểm thêm"
+# twice: comparison-site price; too few reviews), and the pay-later questions. Re-check after the dataset changes.
+EXAMPLES = ["tai nghe xiaomi redmi buds 6",
+            "https://tiki.vn/tai-nghe-bluetooth-true-wireless-sony-wf-1000xm5-hang-chinh-hang-p271312499.html",
+            "iphone 15 128gb", "tai nghe sony wh-1000xm5 có nên mua không?",
+            "airpods pro 2 trả sau 3 tháng được không", "@taichinh nếu trả sau thì sao?"]
 
 
 def _session_memory_view(state: dict) -> dict | None:
@@ -49,9 +54,11 @@ def _brief(offers: list[dict]) -> list[dict]:
 
 def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: str | None = None,
          transcript: list[dict] | None = None) -> dict:
-    """llm.say with the request's question and working memory filled in."""
+    """llm.say with the request's question and working memory filled in. @muasam's text always gets the money check."""
+    facts_json = json.dumps(facts, ensure_ascii=False, default=str)
+    check = (lambda m: _money_ok(m, facts_json)) if agent == "advisor" else None
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
-                   session_memory=_session_memory_view(ctx.session))
+                   session_memory=_session_memory_view(ctx.session), check=check)
 
 
 def _check(ctx: "ChatContext", price: int, category: str | None) -> finance.FinanceVerdict:
@@ -63,10 +70,7 @@ def _card_steps(ctx: "ChatContext", card: shop.Card) -> list[dict]:
     """The whole evidence trail: what the bot understood, the link check, then shop.recommend's checks."""
     url = ctx.session.get("url")
     asked = ctx.session.get("asked") or url or card.query
-    listing = None
-    if url:
-        listing = next((o for o in ctx.session["data"]["offers"]
-                        if o.get("url") and o["url"].split("?")[0] in url), None)
+    listing = shop.linked_offer(ctx.session["data"]["offers"], url)
     steps = [evidence.product_step(asked, card.query, bool(url), listing)]
     if url:
         steps.append(evidence.link_step(linkcheck.check_message(url), linkcheck.parse(url).host))
@@ -103,21 +107,28 @@ QUALITY_CLAIM = re.compile(r"chat luong (rat )?(tot|on|cao|xin)|danh gia (rat )?
 MONEY = re.compile(r"\d{1,3}(?:\.\d{3})+\s?(?:đ|đồng|vnđ|vnd)|\d+(?:[.,]\d+)?\s?(?:triệu|tr|nghìn|ngàn|k)\b", re.I)
 
 
+def _money_ok(msg: dict, facts_json: str) -> bool:
+    """Every money amount in Claude's text appears in the facts it was given (no rounding, no new sums), and it makes
+    none of the promises in NEVER_SAY. Used for every @muasam message Claude writes."""
+    raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
+    if any(p in shop.fold(raw) for p in NEVER_SAY):
+        return False
+    return all(m.group(0).replace(" ", "") in facts_json.replace(" ", "") for m in MONEY.finditer(raw))
+
+
 def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool) -> bool:
     """Code checks Claude's wording against the verdict code decided: no stronger verdict, no quality claim without
     enough reviews, no promise the rules cannot keep, and every money amount copied from the facts."""
     raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
     text = shop.fold(raw)
-    if any(p in text for p in NEVER_SAY):
+    if not _money_ok(msg, facts_json):
         return False
     if final != "MUA_NGAY" and re.search(r"(?<!chua nen )(?<!khong nen )(?<!dung )(?<!truoc khi )\bmua ngay\b"
                                          r"|\bcu (yen tam )?mua\b|\bchot don\b|\byen tam mua\b", text):
         return False
     if final != "KHONG_MUA" and "khong nen mua" in text and "khong nen mua ngay" not in text:
         return False
-    if not quality_known and QUALITY_CLAIM.search(text):
-        return False
-    return all(m.group(0).replace(" ", "") in facts_json.replace(" ", "") for m in MONEY.finditer(raw))
+    return not (not quality_known and QUALITY_CLAIM.search(text))
 
 
 def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task: str | None = None) -> dict:
@@ -126,12 +137,13 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
     steps = _card_steps(ctx, card)
     card_dict = asdict(card) | {"fetched_at": data["fetched_at"], "category": data.get("category"),
                                 "final_verdict": final, "final_verdict_vi": VERDICT_VI[final], "steps": steps}
-    quality_known = not card.reviews.get("insufficient_trusted", True)
+    quality_known = not (card.reviews.get("insufficient_trusted", True)
+                         or card.reviews.get("sample_disagrees_with_platform"))
     facts = {k: card_dict[k] for k in ("final_verdict_vi", "best", "reasons", "caveats", "confidence", "category")}
     facts |= {
         # Gate in code, not in the prompt: without enough reviews Claude gets no rating and no quotes to praise.
         "reviews": card.reviews if quality_known else {
-            "status": "chưa đủ đánh giá có nội dung để nói gì về chất lượng",
+            "status": "chưa đủ bằng chứng để nói gì về chất lượng (lý do ở missing_evidence)",
             "reviews_with_content": card.reviews.get("trusted_n", 0), "needed": REVIEW_MIN_TRUSTED},
         "missing_evidence": card.missing,
         "user_can_check": card.next_checks,
@@ -252,9 +264,11 @@ def _not_found(product_text: str) -> dict:
     if near and not any(ch.isdigit() for ch in product_text):  # brand or type without a model: ask which one
         return _note("advisor", "Bạn muốn mẫu nào?", [f"Mình đang có: {', '.join(near)}.",
                                                       "Gõ tên mẫu hoặc dán link để mình so giá chính xác."])
+    # before 01/12 this invited a Tiki/Lazada link (the engine cannot read a link outside its data) and a typed price
+    # (Khuy decided on 29/11 never to ask users to type prices)
     points = ([f"Gần nhất mình có: {', '.join(near)}."] if near else []) + [
-        "Bạn có thể dán link Tiki/Lazada của món đó để mình xem.",
-        "Nếu bạn biết giá, @taichinh vẫn kiểm được món đó với ví của bạn.",
+        "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.",
+        "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này.",
     ]
     return _note("advisor", f"Mình chưa có dữ liệu cho “{product_text[:60]}” (bản thử mới quét {shop.product_count()} món).", points)
 

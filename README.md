@@ -14,7 +14,7 @@ export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
 cd web && npm run build && npm run start -- -p 3200
 
 # kiểm thử
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 290 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch (không cần key; Windows thêm --with tzdata)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 294 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch (không cần key; Windows thêm --with tzdata)
 cd engine && uv run python -m momo_agent.eval -v         # chấm luật trên tập nhãn
 uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>   # e2e trình duyệt, cần web + engine đang chạy
 ```
@@ -41,11 +41,13 @@ Soi link chạy offline. `ENABLE_LIVE_REPUTATION=1` bật thêm tra tuổi tên 
 | Giao diện chat nhóm (`@mention`), rail trái cài đặt quy tắc ví thu gọn, thẻ quyết định + chuỗi bằng chứng + gợi ý thay thế, khung tài chính riêng, nút Minh bạch | `web/src/app/page.tsx` | — |
 
 ## Số đo & Chi phí
-Số đo luật trên tập nhãn (`dataset/labeling`, 5 LLM gán + đa số): khớp sản phẩm **83,2%** (137 cặp, 3 ca nhận nhầm là cùng sản phẩm), phân loại review **85,3%** (150 review). Lưu ý khi trích:
+Số đo luật trên tập nhãn (`dataset/labeling`, 5 LLM gán + đa số): khớp sản phẩm **83,2%** (137 cặp, 3 ca nhận nhầm là cùng sản phẩm), phân loại review **86,0%** (150 review; 85,3% trước khi sửa lỗi khớp giữa từ ngày 01/12). Lưu ý khi trích:
 - Luật được chỉnh trên chính tập này → số trên tập dev, chưa phải tập kín.
 - Tập cặp so *tin bán với tin bán*; lúc chạy thật là *câu hỏi với tin bán* (chưa đo riêng). Tin rác còn lọt qua khớp sẽ bị lọc thêm bằng giá (< 0,5× trung vị, hoặc < 0,7× với nơi bán không chính hãng).
-- Quét 150 sản phẩm (01/12, sau khi thêm cổng bằng chứng): Mua ngay 27, Cần kiểm thêm 118, Không nên mua 2, Chưa đủ dữ liệu 3. Trước 01/12 là 146/150 "Mua ngay" vì "Mua ngay" là nhánh còn lại của luật, và review của 63/150 sản phẩm lẫn review của tin phụ kiện, khác biến thể. Lý do "Cần kiểm thêm" chủ yếu: giá rẻ nhất ở nơi chính hãng chỉ thấy qua websosanh (74 sản phẩm), và chưa đủ 3 đánh giá có nội dung của đúng tin bán. Ngưỡng 4,0★ cho "Mua ngay" do Claude đề xuất, nhóm chưa duyệt.
-- Bộ chấm chat (`python -m momo_agent.eval chat`, 102 câu, 01/12): 0,804 không có key (chỉ luật); 0,961 với `claude-haiku-5-5`.
+- Quét 150 sản phẩm (01/12, sau khi thêm cổng bằng chứng): Mua ngay 27, Cần kiểm thêm 120, Chưa đủ dữ liệu 3, Không nên mua 0. Trước 01/12 là 146 "Mua ngay" và 1 "Không nên mua" vì "Mua ngay" là nhánh còn lại của luật, và review của 63/150 sản phẩm lẫn review của tin phụ kiện, khác biến thể. Lý do "Cần kiểm thêm" chủ yếu: giá rẻ nhất ở nơi chính hãng chỉ thấy qua websosanh (74 sản phẩm), chưa đủ 3 đánh giá có nội dung của đúng tin bán, và mẫu đánh giá bot đọc lệch xa điểm chung của sàn. Hai món từng ra "Không nên mua" (ấm Sunhouse, sữa TH) có lời chê chủ yếu về giao hàng, đổi trả của Tiki, và mẫu đánh giá lệch điểm chung của sàn (ấm: 3,8★ thô trên 80 đánh giá bot đọc so với 4,7★ trên 3.650 đánh giá), nên giờ là "Cần kiểm thêm".
+- Phân loại review sau khi sửa lỗi khớp giữa từ ("hong" từng khớp trong "không"): 85,3% lên 86,0% (tập dev).
+- Các ngưỡng và luật Claude đề xuất 01/12, nhóm chưa duyệt: 4,0★ cho "Mua ngay"; mẫu đánh giá lệch từ 0,5★ so với điểm chung của sàn (đếm trên ít nhất 3 lần số đánh giá) thì không kết luận chất lượng; giá đã xác nhận được ưu tiên khi đắt hơn tối đa 3%; luật độ tin cậy; "Mua ở chỗ khác" cần nơi bán đáng tin có giá đã xác nhận. Danh sách đầy đủ ở `GET /api/about` và `docs/EVIDENCE_GATES.md`.
+- Bộ chấm chat (`python -m momo_agent.eval chat`, 102 câu, 01/12): 0,804 không có key (chỉ luật; trước 01/12 là 0,794); 0,961 với `claude-haiku-5-5`.
 
 Chi phí Claude đo thật 29/11: ~2.000 token vào + ~800 token ra mỗi lượt chat (~5–7 giây).
 `claude-opus-5-5` ≈ $0,025/lượt (~800 lượt với $20); `claude-haiku-5-5` ≈ $0,0006/lượt.

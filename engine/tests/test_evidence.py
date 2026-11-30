@@ -68,6 +68,24 @@ def test_enough_bad_reviews_of_the_product_gives_do_not_buy():
     assert card.verdict == "KHONG_MUA" and dict(keys(card))["reviews"] == "fail"
 
 
+def test_review_sample_far_from_the_platform_rating_gives_no_quality_verdict():
+    """The bot reads the first review pages in the platform's sort order, not a random sample. 4 complaints against a
+    4.7★ listing rated by 500 people: the two sources disagree, so no "Không nên mua" (seen 01/12 on a Sunhouse kettle
+    whose low ratings were about Tiki's return process)."""
+    listed = offer(1, rating=4.7, review_count=500)
+    card = shop.recommend(data([listed], reviews(1, BAD, 1)))
+    assert card.verdict == "CAN_KIEM_THEM" and "lệch xa điểm chung" in card.missing[0]
+    assert dict(keys(card))["reviews"] == "warn" and card.reviews["sample_disagrees_with_platform"]
+    agree = shop.recommend(data([offer(1, rating=1.4, review_count=500)], reviews(1, BAD, 1)))
+    assert agree.verdict == "KHONG_MUA"  # same complaints, platform agrees: the bot concludes
+
+
+def test_service_complaints_are_not_product_complaints():
+    # "hỏng" must not match inside "không": a complaint about the platform's return process carries no product word
+    assert shop.review_label({"content": "T cảm thấy không hài lòng và không rõ ràng về quy trình đổi trả hàng tại Tiki."}) \
+        == "LOW_INFO"
+
+
 def test_failed_gate_skips_every_later_check():
     card = shop.recommend(data([]))
     assert card.verdict == "CHUA_DU_DU_LIEU"
@@ -81,6 +99,23 @@ def test_users_link_costing_more_than_a_trusted_seller_gives_buy_elsewhere():
     mine = offer(2, seller="Shop C", price=7_800_000)
     card = shop.recommend(data([offer(1), mine], reviews(1, GOOD, 5)), user_offer_url="https://shop.example/p2?x=1")
     assert card.verdict == "MUA_CHO_KHAC" and "Shop C" in card.reasons[0]
+
+
+def test_users_link_to_a_junk_or_variant_listing_is_named_not_compared():
+    good = [offer(1), offer(2, seller="Shop A", price=7_100_000, authentic=1), offer(3, seller="Shop B", price=7_200_000)]
+    junk = offer(9, seller="Shop Rẻ", price=1_500_000)  # same title, far under the middle price
+    card = shop.recommend(data(good + [junk], reviews(1, GOOD, 5)), user_offer_url="https://shop.example/p9")
+    assert card.verdict == "MUA_CHO_KHAC" and "giá thấp bất thường" in card.reasons[0]
+    assert "Tiki Trading" in " ".join(card.reasons)
+    used = offer(8, seller="Shop Cũ", price=5_000_000, name="Tai nghe Sony WH-1000XM5 cũ like new 99%")
+    card = shop.recommend(data(good + [used], reviews(1, GOOD, 5)), user_offer_url="https://shop.example/p8")
+    assert card.verdict == "MUA_NGAY" and "khác biến thể" in card.reasons[0]  # a used unit is not compared on price
+
+
+def test_users_link_not_in_the_data_blocks_buy_now():
+    card = shop.recommend(data([offer(1)], reviews(1, GOOD, 5)), user_offer_url="https://shopee.vn/sony-wh1000xm5-i.1.2")
+    assert card.verdict == "CAN_KIEM_THEM" and "link bạn gửi" in card.missing[0]
+    assert any("Mở link bạn gửi" in n for n in card.next_checks)
 
 
 def test_caveats_follow_the_sources_instead_of_fixed_text():
@@ -98,7 +133,14 @@ def test_payment_and_budget_words_are_not_model_numbers():
     assert shop.resolve("airpods pro 2 trả sau 3 tháng được không") == "airpods pro 2"
     assert shop.resolve("iphone 15 128gb dưới 20 triệu") == "iphone 15 128gb"
     assert shop.resolve("iphone 16 pro max 256gb tra gop 12 thang") == "iphone 16 pro max 256gb"
-    assert shop.product_words("tivi samsung 4k 55 inch") == "tivi samsung 4k 55 inch"  # "4k" stays: it is the product
+    assert shop.product_words("tivi samsung 4k 55 inch") == "tivi samsung 4k 55inch"  # "4k" stays: it is the product
+    # "cũ" folds to "cu" (= "củ", slang for triệu) and "max" is a tier: neither may eat a model number
+    assert shop.product_words("iphone 15 cũ") == "iphone 15 cu"
+    assert shop.product_words("redmi note 13 cũ") == "redmi note 13 cu"
+    assert shop.product_words("iphone 16 pro max 256 gb") == "iphone 16 pro max 256gb"
+    assert shop.resolve("iphone 16 pro max 256 gb") == "iphone 16 pro max 256gb"
+    assert shop.resolve("macbook air m4 13 inch") == "macbook air m4 13 inch"  # sizes glued on both sides
+    assert shop.product_words("tai nghe dưới 2 triệu") == "tai nghe"
 
 
 def test_wording_check_keeps_claude_inside_the_verdict():
@@ -124,7 +166,7 @@ def test_chat_card_carries_the_trail_and_claude_gets_no_reviews_without_enough(m
     assert [s["key"] for s in card["steps"]][:2] == ["product", "link"] and card["steps"][-1]["key"] == "verdict"
     assert card["steps"][1]["status"] == "skip"  # typed a name, no link
     advisor_prompt = next(p for p in prompts if "checks_done" in p)
-    assert "chưa đủ đánh giá có nội dung" in advisor_prompt and "weighted_avg" not in advisor_prompt
+    assert "chưa đủ bằng chứng để nói gì về chất lượng" in advisor_prompt and "weighted_avg" not in advisor_prompt
     # rule text names the missing evidence, also when the wallet check turned the final verdict into "wait for payday"
     assert "chưa chắc, vì" in msgs[0]["text"]
 

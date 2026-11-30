@@ -11,7 +11,7 @@ from collections import Counter
 from . import evidence, linkcheck, llm, memory, shop
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
-    REVIEW_MIN_TRUSTED, TRUSTED_SELLER,
+    REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
 )
 
 
@@ -60,12 +60,18 @@ def _rules() -> list[dict]:
          "viên, lặp nhiều lần bị bỏ. Điểm được kéo về 4 sao khi còn ít đánh giá.", "origin": team},
         {"step": "Đọc đánh giá", "rule": f"Cần ít nhất {REVIEW_MIN_TRUSTED} đánh giá có nội dung mới nói về chất lượng. "
          f"Dưới {_num(REVIEW_BAD_AVG)} sao sau khi lọc là “Không nên mua”.", "origin": team},
+        {"step": "Đọc đánh giá", "rule": "Bot đọc các trang đánh giá đầu theo thứ tự sắp xếp của sàn, không phải mẫu "
+         f"ngẫu nhiên. Khi điểm thô của phần bot đọc lệch từ {_num(REVIEW_SAMPLE_GAP)} sao so với điểm chung của sàn "
+         f"(tính trên ít nhất {REVIEW_SAMPLE_MIN_RATIO} lần số đánh giá), hai nguồn không khớp nên bot không kết luận "
+         "chất lượng.", "origin": claude},
         {"step": "Kết luận", "rule": f"“Mua ngay” chỉ khi mọi bước có bằng chứng: đúng sản phẩm, giá đọc trên trang nơi "
          f"bán, nơi bán chính hãng hoặc uy tín, và từ {_num(REVIEW_GOOD_AVG)} sao trên đủ đánh giá có nội dung. Thiếu "
          "bước nào thì “Cần kiểm thêm” kèm điều còn thiếu.", "origin": claude},
         {"step": "Kết luận", "rule": f"“Mua ở chỗ khác” khi link bạn gửi đắt hơn ít nhất {_pct(OTHER_SHOP_SAVING)} so với "
-         f"một nơi bán đáng tin có giá đã xác nhận, hoặc nơi bán trong link dưới {OTHER_SHOP_TRUST}/100 điểm.",
-         "origin": team},
+         f"một nơi bán đáng tin có giá đã xác nhận, khi nơi bán trong link dưới {OTHER_SHOP_TRUST}/100 điểm còn nơi kia "
+         "từ mức đó trở lên, hoặc khi tin trong link có giá thấp bất thường. Link khác biến thể hay phụ kiện thì bot "
+         "nói rõ và không so giá.", "origin": "Ngưỡng của nhóm; điều kiện “giá đã xác nhận” và phần link do Claude "
+                                             "thêm 01/12, nhóm chưa duyệt"},
         {"step": "Độ tin cậy", "rule": "Cao: giá đã xác nhận ở ít nhất 2 nơi bán, nơi bán đáng tin và từ 5 đánh giá có "
          "nội dung. Trung bình: giá đã xác nhận và có ít nhất 2 tin bán hoặc đủ đánh giá. Còn lại: thấp.",
          "origin": claude},
@@ -112,8 +118,9 @@ def about() -> dict:
             "Bot cho bạn xem từng bước đã kiểm và bằng chứng của bước đó (nguồn, link, giờ đọc), chứ không chỉ một câu "
             "kết luận.",
             "Thiếu bằng chứng thì bot nói “Cần kiểm thêm” và chỉ rõ thiếu gì, không nói “Mua ngay” cho có.",
-            "Mọi con số và kết luận do code tính theo luật công khai bên dưới; AI chỉ hiểu câu hỏi và viết lời, và code "
-            "kiểm lời của AI trước khi gửi.",
+            "Mọi con số và kết luận do code tính theo luật công khai bên dưới; AI chỉ hiểu câu hỏi và viết lời. Với lời "
+            "của @muasam, code kiểm trước khi gửi: số tiền phải có trong dữ kiện, và lời kết luận không được nói mạnh "
+            "hơn kết luận code đã tính.",
             "Không xếp hạng theo tiền quảng cáo hay hoa hồng: thứ tự nơi bán chỉ theo độ tin và giá.",
         ],
         "data": {
@@ -135,7 +142,8 @@ def about() -> dict:
             {"verdict": "Mua ngay", "meaning": "Đủ bằng chứng ở mọi bước."},
             {"verdict": "Mua ở chỗ khác", "meaning": "Link bạn gửi đắt hơn hoặc kém tin cậy hơn một nơi bán khác."},
             {"verdict": "Cần kiểm thêm", "meaning": "Chưa đủ bằng chứng ở ít nhất một bước; bot nói rõ bước nào."},
-            {"verdict": "Không nên mua", "meaning": "Đủ đánh giá có nội dung và điểm sau khi lọc thấp."},
+            {"verdict": "Không nên mua", "meaning": "Đủ đánh giá có nội dung, điểm sau khi lọc thấp, và khớp với điểm "
+                                                    "chung của sàn."},
             {"verdict": "Chưa đủ dữ liệu", "meaning": "Không tìm được tin bán đúng sản phẩm để so."},
             {"verdict": "Chờ đến ngày lương", "meaning": "@taichinh thấy món này chưa vừa ví lúc này."},
         ],
@@ -152,8 +160,10 @@ def about() -> dict:
             "model": llm.status()["model"],
             "on": llm.status()["enabled"],
             "does": "Hiểu câu bạn hỏi (món gì, hỏi ai, trả sau hay trả góp) và viết lời trả lời từ dữ kiện code đã tính.",
-            "does_not": "Không tính giá, không chọn nơi bán, không ra kết luận. Lời có số tiền không có trong dữ kiện, "
-                        "nói mạnh hơn kết luận, hay khen chất lượng khi chưa đủ đánh giá thì bị thay bằng câu mẫu.",
+            "does_not": "Không tính giá, không chọn nơi bán, không ra kết luận. Với lời của @muasam: câu có số tiền "
+                        "không có trong dữ kiện hay hứa “đảm bảo chính hãng” bị thay bằng câu mẫu; riêng lời kết luận "
+                        "còn bị thay khi nói mạnh hơn kết luận hoặc khen chất lượng lúc chưa đủ đánh giá. Lời của "
+                        "@taichinh chưa qua bước kiểm này.",
         },
         "privacy": _privacy(),
     }
