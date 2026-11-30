@@ -58,6 +58,7 @@ def test_third_party_shortener_warns():
     "https://shopee.vn/Tai-nghe-Sony-WH-1000XM5-i.88201679.27110898667",
     "https://s.shopee.vn/AbCdE12",       # share link of the Shopee app
     "https://s.lazada.vn/s.abc",         # share link of the Lazada app
+    "https://shope.ee/3poh74Bvt2",       # Shopee affiliate link (format from Shopee SG affiliate FAQ); was red before 01/12
     "https://tiki.vn/tai-nghe-sony-wh-1000xm5-p123456.html",
     "tai nghe sony wh-1000xm5",          # no link at all
 ])

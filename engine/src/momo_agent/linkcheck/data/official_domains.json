@@ -23,6 +23,11 @@
       "origin": "Claude đề xuất (chưa ai duyệt). crt.sh 29/11/2026 thấy chứng chỉ cho shp.ee, *.shp.ee, br.shp.ee, mx.shp.ee từ 2016-10-12; chứng chỉ không chứng minh chủ sở hữu (research mục 3.11: 'chưa chắc')"
     },
     {
+      "host": "shope.ee", "brand": "shopee", "kind": "short_link",
+      "origin": "Thêm 01/12/2026: FAQ Shopee Affiliate của Shopee Singapore ghi link tiếp thị liên kết có dạng \"https://shope.ee/3poh74Bvt2\" (đọc 01/12). Trang đó nói về Singapore; với Việt Nam mới có tiện ích Chrome bên thứ ba (NKTT) ghi tạo được link \"shp.ee, shope.ee\". Trước khi thêm, link shope.ee bị báo đỏ là gần giống shopee.vn. Chưa kiểm bằng link thật từ app Việt Nam",
+      "url": "https://help.shopee.sg/portal/10/article/126383-Shopee%20Affiliate%20Program%20FAQ"
+    },
+    {
       "host": "lazada.vn", "brand": "lazada", "kind": "marketplace",
       "origin": "Claude đề xuất (chưa ai duyệt). Research mục 3.11 xếp 'chắc' nhưng không trích nguồn riêng cho tên miền này"
     },
