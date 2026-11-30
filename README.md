@@ -29,7 +29,7 @@ Không có key → câu trả lời viết theo mẫu, mọi quyết định v�
 | Phán quyết Mua ngay / Mua chỗ khác / Không mua / Chưa đủ dữ liệu | `shop.recommend` | luật |
 | Gợi ý mẫu thay thế cùng danh mục trong khoảng `0.5×..1× max_budget` | `shop.find_alternatives` | luật |
 | Kiểm tra ví: thanh khoản `safe_to_spend` + phí Ví Trả Sau (`bnpl_cost`) + 3 quy tắc ví (`80_20`, `50_30_20`, `envelopes`) + miễn trừ thiết yếu + chờ nguội & giờ công | `engine/src/momo_agent/finance.py` | luật |
-| Điều phối tuần tự (tính `max_budget` → tìm `alternatives` → gộp phán quyết) & gọi 2 LLM song song | `engine/src/momo_agent/api.py` | luật + thread pool |
+| Điều phối tuần tự (tính `max_budget` → tìm `alternatives` → gộp phán quyết) & gọi 2 LLM song song | `engine/src/momo_agent/room.py` (HTTP + session: `api.py`) | luật + thread pool |
 | Viết tin nhắn cho `@muasam` và `@taichinh` | `llm.say` | Claude, chỉ từ dữ liệu có cấu trúc |
 | Giao diện chat nhóm (`@mention`), rail trái cài đặt quy tắc ví thu gọn, thẻ quyết định + gợi ý thay thế, khung tài chính riêng | `web/src/app/page.tsx` | — |
 

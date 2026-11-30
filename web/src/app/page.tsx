@@ -20,6 +20,15 @@ type Finance = {
   persona: string; checks: Check[]; actions: string[];
   strategy?: StrategyId; strategy_vi?: string; max_budget?: number | null;
   work_hours?: number; cooling_days?: number; is_essential?: boolean;
+  item_query?: string; item_name?: string; seller?: string; url?: string | null;
+};
+type WatchlistItem = {
+  persona: string; query: string; name: string; price: number;
+  seller: string; url?: string | null; reason: string;
+  cooling_days: number; payday: number; created_at: string;
+};
+type Thread = {
+  id: string; title: string; msgs: Msg[]; persona: string; strategy: StrategyId; updatedAt: number;
 };
 type AgentId = "advisor" | "finance";
 type EnvelopeItem = { limit: number; spent: number };
@@ -36,9 +45,9 @@ type Msg = {
 };
 type Persona = { 
   name: string; income: number; payday: number;
-  balance: number; goal: { name: string; target: number;
-  saved: number; monthly: number }; note: string;
-  default_strategy?: StrategyId; envelopes?: Record<string, EnvelopeItem>;
+  balance: number; safe_to_spend?: number;
+  goal: { name: string; target: number; saved: number; monthly: number };
+  note: string; default_strategy?: StrategyId; envelopes?: Record<string, EnvelopeItem>;
 };
 type Alternative = { query: string; name: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
 type StrategyId = "80_20" | "50_30_20" | "envelopes";
@@ -71,40 +80,189 @@ const ENVELOPE_LABELS: Record<string, string> = {
   home_essential: "Gia dụng & thiết yếu",
 };
 const vnd = (x: number) => x.toLocaleString("vi-VN") + "đ";
+const LEGACY_STORAGE_KEY = "momo_agent_chat_v1";
+const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
+const MAX_THREADS = 20;
+
+function newSessionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function deriveThreadTitle(threadMsgs: Msg[]): string {
+  const cardMsg = threadMsgs.find((m) => m.card?.query);
+  if (cardMsg?.card?.query) return cardMsg.card.query;
+  const userMsg = threadMsgs.find((m) => m.agent === "user");
+  return userMsg?.text.trim().slice(0, 42) || "Cuộc trò chuyện mới";
+}
+
+function mergeThread(
+  prev: Thread[],
+  id: string,
+  nextMsgs: Msg[],
+  nextPersona: string,
+  nextStrategy: StrategyId,
+): Thread[] {
+  if (!id || nextMsgs.length === 0) return prev;
+  const bounded = nextMsgs.slice(-40);
+  const updated: Thread = {
+    id,
+    title: deriveThreadTitle(bounded),
+    msgs: bounded,
+    persona: nextPersona,
+    strategy: nextStrategy,
+    updatedAt: Date.now(),
+  };
+  return [updated, ...prev.filter((t) => t.id !== id)].slice(0, MAX_THREADS);
+}
 
 export default function Home() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState("Mua sắm & Tài chính đang xem");
   const [personas, setPersonas] = useState<Record<string, Persona>>({});
   const [persona, setPersona] = useState("nhanvien");
   const [examples, setExamples] = useState<string[]>([]);
   const [ai, setAi] = useState<{ model: string; enabled: boolean } | null>(null);
   const [menu, setMenu] = useState<{ query: string; index: number } | null>(null);
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
-  const [showWalletRules, setShowWalletRules] = useState(false);
+  const [showWalletModal, setShowWalletModal] = useState(false);
+  const [showThreadsModal, setShowThreadsModal] = useState(false);
   const [isCustomRule, setIsCustomRule] = useState(false);
-  const [railOpen, setRailOpen] = useState(false); // mobile only: the wallet rail folds into one row
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
+  const [showWatchlist, setShowWatchlist] = useState(false);
 
   const session = useRef("");
+  const hydrated = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
+  function upsertThread(id: string, nextMsgs: Msg[], nextPersona: string, nextStrategy: StrategyId) {
+    if (!id || nextMsgs.length === 0) return;
+    setThreads((prev) => mergeThread(prev, id, nextMsgs, nextPersona, nextStrategy));
+  }
+
+  async function refreshWatchlist(targetPersona: string) {
+    try {
+      const r = await fetch(`/api/watchlist?persona=${encodeURIComponent(targetPersona)}`);
+      if (!r.ok) return;
+      const data: { items: WatchlistItem[] } = await r.json();
+      setWatchlist(data.items ?? []);
+    } catch {
+      // keep existing watchlist on transient failure
+    }
+  }
+
   useEffect(() => {
-    // crypto.randomUUID exists only on HTTPS/localhost; plain http over Tailscale needs this
-    session.current = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    // [01]: Hydrate multi-thread chat history (migrating legacy single-session storage if present)
+    let savedPersona = "nhanvien";
+    let savedStrategy: StrategyId | null = null;
+    let savedMsgs: Msg[] | null = null;
+    let savedThreads: Thread[] = [];
+    let initialId = "";
+    try {
+      const threadsRaw = localStorage.getItem(THREADS_STORAGE_KEY);
+      if (threadsRaw) {
+        const parsed = JSON.parse(threadsRaw) as { activeId?: string; threads?: Thread[] };
+        if (Array.isArray(parsed.threads)) savedThreads = parsed.threads.slice(0, MAX_THREADS);
+        const match = savedThreads.find((t) => t.id === parsed.activeId);
+        if (match) {
+          initialId = match.id;
+          savedMsgs = match.msgs.slice(-40);
+          savedPersona = match.persona;
+          savedStrategy = match.strategy;
+        } else {
+          initialId = parsed.activeId || newSessionId();
+        }
+      } else {
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacyRaw) {
+          const parsed = JSON.parse(legacyRaw) as {
+            sessionId?: string;
+            msgs?: Msg[];
+            persona?: string;
+            strategy?: StrategyId;
+          };
+          initialId = parsed.sessionId || newSessionId();
+          if (parsed.persona) savedPersona = parsed.persona;
+          if (parsed.strategy) savedStrategy = parsed.strategy;
+          if (Array.isArray(parsed.msgs) && parsed.msgs.length > 0) {
+            savedMsgs = parsed.msgs.slice(-40);
+            savedThreads = [
+              {
+                id: initialId,
+                title: deriveThreadTitle(savedMsgs),
+                msgs: savedMsgs,
+                persona: savedPersona,
+                strategy: savedStrategy ?? "80_20",
+                updatedAt: Date.now(),
+              },
+            ];
+          }
+        } else {
+          initialId = newSessionId();
+        }
+      }
+    } catch {
+      initialId = newSessionId();
+    }
+    session.current = initialId;
+    hydrated.current = true;
+
+    Promise.resolve().then(() => {
+      setActiveThreadId(initialId);
+      if (savedThreads.length > 0) setThreads(savedThreads);
+      if (savedMsgs) setMsgs(savedMsgs);
+      if (savedPersona !== "nhanvien") setPersona(savedPersona);
+      if (savedStrategy) setStrategy(savedStrategy);
+    });
+
     fetch("/api/examples").then((r) => r.json()).then(setExamples).catch(() => {});
     fetch("/api/health").then((r) => r.json()).then((h) => setAi(h.llm)).catch(() => {});
     fetch("/api/personas").then((r) => r.json()).then((data: Record<string, Persona>) => {
       setPersonas(data);
-      const initialStrategy = data["nhanvien"]?.default_strategy;
-      if (initialStrategy) setStrategy(initialStrategy);
-    })
-    .catch(() => {});
+      const profileDefault = data[savedPersona]?.default_strategy;
+      if (savedStrategy && profileDefault) {
+        setIsCustomRule(savedStrategy !== profileDefault);
+      } else if (profileDefault) {
+        setStrategy(profileDefault);
+      }
+    }).catch(() => {});
+    fetch(`/api/watchlist?persona=${encodeURIComponent(savedPersona)}`)
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((data: { items?: WatchlistItem[] }) => setWatchlist(data.items ?? []))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!hydrated.current || !activeThreadId) return;
+    try {
+      localStorage.setItem(
+        THREADS_STORAGE_KEY,
+        JSON.stringify({ activeId: activeThreadId, threads: threads.slice(0, MAX_THREADS) }),
+      );
+    } catch {
+      // ignore storage quota failures
+    }
+  }, [threads, activeThreadId]);
+
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); // braces: newer Chrome returns a Promise, which React would call as cleanup
   }, [msgs, busy]);
+
+  useEffect(() => {
+    if (!showWalletModal && !showThreadsModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowWalletModal(false);
+        setShowThreadsModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showWalletModal, showThreadsModal]);
 
   const options = useMemo(() => {
     if (!menu) return [];
@@ -112,14 +270,37 @@ export default function Home() {
     return AGENT_IDS.filter((a) => AGENTS[a].tag.slice(1).startsWith(q) || AGENTS[a].name.toLowerCase().startsWith(q));
   }, [menu]);
 
+  const quickChips = useMemo(() => {
+    const products = new Set<string>();
+    let lastAlts: Alternative[] = [];
+    for (const m of msgs) {
+      if (m.card?.query) products.add(m.card.query);
+      if (m.alternatives && m.alternatives.length > 0) lastAlts = m.alternatives;
+    }
+    if (products.size === 0) return [];
+    const chips = ["Trả sau 3 tháng", "Tìm mẫu rẻ hơn"];
+    if (products.size >= 2) chips.push("So sánh các món vừa xem");
+    if (lastAlts.length > 0) {
+      const firstBrand = lastAlts[0].query.split(" ")[0];
+      if (firstBrand) chips.push(`Bỏ ${firstBrand}, xem mẫu khác`);
+    }
+    return chips;
+  }, [msgs]);
+
   async function send(text: string) {
     if (!text.trim() || busy) return;
-    setMsgs((m) => [...m, { agent: "user", text }]);
+    const threadId = session.current || newSessionId();
+    session.current = threadId;
+    if (!activeThreadId) setActiveThreadId(threadId);
+    let snapshot: Msg[] = [...msgs, { agent: "user", text }];
+    setMsgs(snapshot);
+    upsertThread(threadId, snapshot, persona, strategy);
     setInput("");
     setMenu(null);
     setBusy(true);
+    setBusyLabel("Mua sắm & Tài chính đang xem");
     try {
-      const payload = JSON.stringify({ session_id: session.current, message: text, persona, strategy });
+      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy });
       // [01]: Try NDJSON streaming endpoint first so multi-turn agent replies appear as they complete
       const streamRes = await fetch("/api/chat/stream", {
         method: "POST",
@@ -131,6 +312,7 @@ export default function Home() {
         const reader = streamRes.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let received = 0;
 
         while (true) {
           const { value, done } = await reader.read();
@@ -142,12 +324,18 @@ export default function Home() {
             const trimmed = line.trim();
             if (!trimmed) continue;
             const item: Msg = JSON.parse(trimmed);
-            setMsgs((m) => [...m, item]);
+            received += 1;
+            snapshot = [...snapshot, item];
+            setMsgs(snapshot);
+            upsertThread(threadId, snapshot, persona, strategy);
+            if (received >= 2) setBusyLabel("Đang đối chiếu lựa chọn vừa ví hơn");
           }
         }
         if (buffer.trim()) {
           const item: Msg = JSON.parse(buffer.trim());
-          setMsgs((m) => [...m, item]);
+          snapshot = [...snapshot, item];
+          setMsgs(snapshot);
+          upsertThread(threadId, snapshot, persona, strategy);
         }
         return;
       }
@@ -160,11 +348,114 @@ export default function Home() {
       });
       if (!r.ok) throw new Error(String(r.status));
       const data: { messages: Msg[] } = await r.json();
-      setMsgs((m) => [...m, ...data.messages]);
+      snapshot = [...snapshot, ...data.messages];
+      setMsgs(snapshot);
+      upsertThread(threadId, snapshot, persona, strategy);
     } catch {
-      setMsgs((m) => [...m, { agent: "advisor", text: "Mình chưa kết nối được, bạn gửi lại sau vài giây nhé." }]);
+      snapshot = [...snapshot, { agent: "advisor", text: "Mình chưa kết nối được, bạn gửi lại sau vài giây nhé." }];
+      setMsgs(snapshot);
+      upsertThread(threadId, snapshot, persona, strategy);
     } finally {
       setBusy(false);
+      refreshWatchlist(persona);
+    }
+  }
+
+  async function saveToWatchlist(f: Finance) {
+    if (!f.item_query) return;
+    try {
+      const r = await fetch("/api/watchlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          persona,
+          query: f.item_query,
+          name: f.item_name ?? f.item_query,
+          price: f.price,
+          seller: f.seller ?? "",
+          url: f.url ?? null,
+          reason: f.actions?.[0] ?? f.verdict_vi,
+          cooling_days: f.cooling_days ?? 0,
+        }),
+      });
+      if (r.ok) {
+        const data: { items: WatchlistItem[] } = await r.json();
+        setWatchlist(data.items ?? []);
+        setShowWatchlist(true);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  async function removeFromWatchlist(query: string) {
+    try {
+      const r = await fetch(
+        `/api/watchlist?persona=${encodeURIComponent(persona)}&query=${encodeURIComponent(query)}`,
+        { method: "DELETE" },
+      );
+      if (r.ok) {
+        const data: { items: WatchlistItem[] } = await r.json();
+        setWatchlist(data.items ?? []);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  function startNewChat() {
+    if (busy) return;
+    if (msgs.length === 0) {
+      inputRef.current?.focus();
+      setShowThreadsModal(false);
+      return;
+    }
+    const nextId = newSessionId();
+    session.current = nextId;
+    setActiveThreadId(nextId);
+    setMsgs([]);
+    setShowThreadsModal(false);
+    inputRef.current?.focus();
+  }
+
+  function selectThread(t: Thread) {
+    if (busy) return;
+    session.current = t.id;
+    setActiveThreadId(t.id);
+    setMsgs(t.msgs);
+    setPersona(t.persona);
+    setStrategy(t.strategy);
+    setIsCustomRule(t.strategy !== personas[t.persona]?.default_strategy);
+    refreshWatchlist(t.persona);
+    setShowThreadsModal(false);
+  }
+
+  function deleteThread(threadId: string) {
+    if (busy) return;
+    const remaining = threads.filter((t) => t.id !== threadId);
+    setThreads(remaining);
+    fetch("/api/session/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: threadId }),
+    }).catch(() => {});
+
+    if (threadId === activeThreadId) {
+      if (remaining.length > 0) {
+        const next = remaining[0];
+        session.current = next.id;
+        setActiveThreadId(next.id);
+        setMsgs(next.msgs);
+        setPersona(next.persona);
+        setStrategy(next.strategy);
+        setIsCustomRule(next.strategy !== personas[next.persona]?.default_strategy);
+        refreshWatchlist(next.persona);
+      } else {
+        const nextId = newSessionId();
+        session.current = nextId;
+        setActiveThreadId(nextId);
+        setMsgs([]);
+      }
     }
   }
 
@@ -200,14 +491,18 @@ export default function Home() {
     setPersona(personaKey);
     setIsCustomRule(false);
     const nextDefault = personas[personaKey]?.default_strategy;
+    const nextStrategy = nextDefault ?? strategy;
     if (nextDefault) {
       setStrategy(nextDefault);
     }
+    upsertThread(session.current, msgs, personaKey, nextStrategy);
+    refreshWatchlist(personaKey);
   }
   
   function selectRule(nextStrategy: StrategyId) {
     setStrategy(nextStrategy);
     setIsCustomRule(nextStrategy !== personas[persona]?.default_strategy);
+    upsertThread(session.current, msgs, persona, nextStrategy);
   }
   const p = personas[persona];
 
@@ -223,122 +518,138 @@ export default function Home() {
               <p className="text-[1.05rem] font-semibold tracking-tight">Tổ Mua Sắm</p>
               <p className="truncate text-xs text-ink-3">Hai trợ lý xem giúp trước khi bạn trả tiền</p>
             </div>
-            <button type="button" onClick={() => setRailOpen((v) => !v)} aria-expanded={railOpen}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-rule bg-surface px-3 py-1.5 text-xs font-medium md:hidden">
-              <span className="tnum">Ví {p ? vnd(p.balance) : ""}</span>
-              <span className={`text-ink-3 transition-transform duration-150 ${railOpen ? "rotate-90" : ""}`}><ArrowIcon /></span>
-            </button>
-          </div>
-
-          <section aria-labelledby="wallet" className={`${railOpen ? "flex" : "hidden"} flex-col gap-4 md:flex`}>
-            <h2 id="wallet" className="text-xs font-medium text-ink-3">Ví của bạn · mô phỏng</h2>
-            <div role="radiogroup" aria-label="Chọn hồ sơ tài chính" className="-mt-2 flex flex-col gap-1">
-              {Object.entries(personas).map(([k, v]) => (
-                <button key={k} role="radio" aria-checked={persona === k} onClick={() => selectPersona(k)}
-                  className={`flex items-center justify-between gap-2 rounded-[var(--radius-input)] px-3 py-2 text-left text-sm transition-colors duration-150 ${persona === k ? "bg-surface font-medium shadow-[0_0_0_1px_var(--hm-rule)]" : "text-ink-2 hover:bg-paper-3"}`}>
-                  <span className="truncate">{v.name}</span>
-                  <span className="tnum shrink-0 text-xs font-normal text-ink-3">{Math.round(v.income / 1e5) / 10}tr/th</span>
-                </button>
-              ))}
-            </div>
-            {p && (
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
-                <div><dt className="text-xs text-ink-3">Số dư ví</dt><dd className="tnum font-semibold">{vnd(p.balance)}</dd></div>
-                <div><dt className="text-xs text-ink-3">Lương về</dt><dd className="font-semibold">ngày {p.payday} <span className="tnum text-xs font-normal text-ink-3">· còn {untilDay(p.payday)} ngày</span></dd></div>
-                <div className="col-span-2">
-                  <dt className="flex justify-between text-xs text-ink-3"><span className="truncate">{p.goal.name}</span><span className="tnum">{Math.round((p.goal.saved / p.goal.target) * 100)}%</span></dt>
-                  <dd className="mt-1.5">
-                    <div className="h-1.5 overflow-hidden rounded-full bg-paper-3" role="progressbar" aria-valuenow={p.goal.saved} aria-valuemin={0} aria-valuemax={p.goal.target} aria-label={p.goal.name}>
-                      <div className="h-full rounded-full bg-ink" style={{ width: `${Math.min(100, (p.goal.saved / p.goal.target) * 100)}%` }} />
-                    </div>
-                    <p className="tnum mt-1 text-xs text-ink-3">{vnd(p.goal.saved)} / {vnd(p.goal.target)} · góp {vnd(p.goal.monthly)}/tháng</p>
-                  </dd>
-                </div>
-              </dl>
-            )}
-            {p && (
-              <div className="rounded-[var(--radius-input)] border border-rule bg-surface">
-                {/* [01]: Compact summary row showing current automatic or custom wallet rule */}
+            <div className="flex shrink-0 items-center gap-1.5 md:hidden">
+              {threads.length > 0 && (
                 <button
                   type="button"
-                  aria-expanded={showWalletRules}
-                  onClick={() => setShowWalletRules((prev) => !prev)}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors duration-150 hover:bg-paper-2"
+                  onClick={() => setShowThreadsModal(true)}
+                  className="rounded-full border border-rule bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-2"
                 >
-                  <span className="min-w-0">
-                    <span className="block text-[11px] font-medium text-ink-3">
-                      Quy tắc kiểm soát · {isCustomRule ? "Tùy chỉnh" : "Tự chọn theo hồ sơ"}
+                  Lịch sử ({threads.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowWalletModal(true)}
+                aria-label="Mở ví mô phỏng"
+                className="flex items-center gap-1.5 rounded-full border border-rule bg-surface px-3 py-1.5 text-xs font-medium"
+              >
+                <span className="text-finance"><WalletIcon /></span>
+                <span className="tnum">{p ? vnd(p.balance) : "Ví"}</span>
+              </button>
+            </div>
+          </div>
+
+          <section aria-labelledby="wallet" className="hidden flex-col gap-2.5 md:flex">
+            <h2 id="wallet" className="text-xs font-medium text-ink-3">Ví của bạn · bấm để đổi</h2>
+            {p && (
+              <button
+                type="button"
+                onClick={() => setShowWalletModal(true)}
+                className="group relative block w-full pt-1 text-left focus-visible:rounded-[18px]"
+              >
+                {/* [01]: Bank card peeking out of the wallet pocket; lifts slightly on hover */}
+                <span className="relative z-0 mx-3.5 -mb-2 flex items-center justify-between rounded-t-[10px] border border-[#dfc19e]/70 bg-gradient-to-r from-[#f8efe3] to-[#ebd6bc] px-3 py-1 text-[10px] font-semibold tracking-wide text-[#5a3a26] shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-gradient-to-br from-[#e2b462] to-[#b88635]" aria-hidden />
+                    THẺ VÍ
+                  </span>
+                  <span className="opacity-75">ĐỔI HỒ SƠ</span>
+                </span>
+
+                {/* [02]: Stitched bifold leather wallet body with right-side snap clasp */}
+                <span className="relative z-10 block rounded-[18px] rounded-tl-[12px] border border-[#7c5338] bg-gradient-to-br from-[#613f2b] via-[#4b2f1f] to-[#372014] p-1.5 shadow-[0_10px_24px_-10px_rgba(0,0,0,0.55)] transition-transform duration-150 group-hover:brightness-105">
+                  <span className="block rounded-[13px] border border-dashed border-[#e2be98]/35 px-3 py-2.5 pr-9">
+                    <span className="block truncate text-sm font-semibold text-[#fbf5ee]">{p.name}</span>
+                    <span className="tnum mt-1 block text-xs text-[#e8d5c2]">
+                      <span className="font-semibold text-white">{vnd(p.balance)}</span>
+                      {p.safe_to_spend !== undefined && (
+                        <span className={p.safe_to_spend > 0 ? " font-medium text-[#86efac]" : " font-medium text-[#fcd34d]"}>
+                          {" · "}rảnh ~{vnd(Math.max(0, p.safe_to_spend))}
+                        </span>
+                      )}
                     </span>
-                    <span className="block truncate text-xs font-medium text-ink">
+                    <span className="mt-1 block truncate text-[11px] text-[#dec4aa]/80">
                       {STRATEGIES.find((s) => s.id === strategy)?.label}
+                      {isCustomRule ? " · Tùy chỉnh" : ""}
                     </span>
                   </span>
+
+                  {/* [03]: Wallet snap clasp strap with brass button */}
                   <span
-                    className={`shrink-0 text-ink-3 transition-transform duration-150 ${
-                      showWalletRules ? "rotate-90" : ""
-                    }`}
+                    aria-hidden
+                    className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center rounded-l-full border border-r-0 border-[#8f6245] bg-gradient-to-b from-[#553624] to-[#3c2417] py-2 pl-2.5 pr-2 shadow-md"
                   >
+                    <span className="h-3 w-3 rounded-full bg-gradient-to-br from-[#f6d9a2] to-[#b27f37] shadow-inner ring-1 ring-[#2a170e]/70" />
+                  </span>
+                </span>
+              </button>
+            )}
+            {watchlist.length > 0 && (
+              <div className="rounded-[var(--radius-input)] border border-rule bg-surface">
+                <button
+                  type="button"
+                  aria-expanded={showWatchlist}
+                  onClick={() => setShowWatchlist((prev) => !prev)}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-ink transition-colors duration-150 hover:bg-paper-2"
+                >
+                  <span>Đang chờ nguội ({watchlist.length})</span>
+                  <span className={`shrink-0 text-ink-3 transition-transform duration-150 ${showWatchlist ? "rotate-90" : ""}`}>
                     <ArrowIcon />
                   </span>
                 </button>
-
-                {/* [02]: Collapsible wallet settings drawer (collapsed by default for realistic UX) */}
-                {showWalletRules && (
-                  <div className="flex flex-col gap-2.5 border-t border-rule p-3">
-                    <div role="radiogroup" aria-label="Cài đặt quy tắc ví" className="flex flex-col gap-1.5">
-                      {STRATEGIES.map((s) => (
+                {showWatchlist && (
+                  <ul className="flex flex-col gap-1.5 border-t border-rule p-2.5 text-xs">
+                    {watchlist.map((item) => (
+                      <li key={item.query} className="flex items-start justify-between gap-2 rounded-[6px] px-1.5 py-1 hover:bg-paper-2">
                         <button
-                          key={s.id}
                           type="button"
-                          role="radio"
-                          aria-checked={strategy === s.id}
-                          onClick={() => selectRule(s.id)}
-                          className={`rounded-[var(--radius-input)] px-2.5 py-2 text-left transition-colors duration-150 ${
-                            strategy === s.id
-                              ? "bg-paper-2 font-medium shadow-[0_0_0_1px_var(--hm-rule)]"
-                              : "hover:bg-paper-2"
-                          }`}
+                          disabled={busy}
+                          onClick={() => send(item.query)}
+                          className="min-w-0 flex-1 text-left disabled:opacity-50"
                         >
-                          <span className="block text-xs text-ink">{s.label}</span>
-                          <span className="mt-0.5 block text-[11px] font-normal leading-snug text-ink-3">
-                            {s.desc}
+                          <span className="block truncate font-medium text-ink">{item.query}</span>
+                          <span className="tnum block text-[11px] text-ink-3">
+                            {vnd(item.price)}{item.cooling_days > 0 ? ` · chờ ${item.cooling_days} ngày` : ` · lương ngày ${item.payday}`}
                           </span>
                         </button>
-                      ))}
-                    </div>
-
-                    {/* [03]: Show remaining category envelope caps when hard-cap mode is active */}
-                    {strategy === "envelopes" && p.envelopes && (
-                      <div className="rounded-[8px] bg-paper-2 px-2.5 py-2">
-                        <p className="mb-1.5 text-[11px] font-medium text-ink-2">Hạn mức còn lại tháng này</p>
-                        <ul className="flex flex-col gap-1 text-[11px] text-ink-3">
-                          {Object.entries(p.envelopes).map(([key, env]) => {
-                            const remaining = Math.max(0, env.limit - env.spent);
-                            return (
-                              <li key={key} className="flex items-center justify-between gap-2">
-                                <span className="truncate">{ENVELOPE_LABELS[key] ?? key}</span>
-                                <span className="tnum shrink-0 font-medium text-ink">{vnd(remaining)}</span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    )}
-
-                    {isCustomRule && p.default_strategy && (
-                      <button
-                        type="button"
-                        onClick={() => selectRule(p.default_strategy!)}
-                        className="self-start text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink"
-                      >
-                        Khôi phục mặc định của hồ sơ
-                      </button>
-                    )}
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => removeFromWatchlist(item.query)}
+                          aria-label={`Bỏ ${item.query}`}
+                          className="shrink-0 px-1 text-ink-3 hover:text-bad"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}
-            <p className="text-xs leading-relaxed text-ink-3">Số liệu giả lập để thử. Chỉ trợ lý Tài chính đọc, và trả lời của nó chỉ mình bạn thấy.</p>
+          </section>
+
+          <section aria-labelledby="threads-heading" className="hidden flex-col gap-2 md:flex">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="threads-heading" className="text-xs font-medium text-ink-3">
+                Cuộc trò chuyện{threads.length > 0 ? ` (${threads.length})` : ""}
+              </h2>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={startNewChat}
+                className="rounded-full border border-rule bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink transition-colors duration-150 hover:bg-paper disabled:opacity-40"
+              >
+                + Mới
+              </button>
+            </div>
+            <ThreadList
+              threads={threads}
+              activeId={activeThreadId}
+              busy={busy}
+              onSelect={selectThread}
+              onDelete={deleteThread}
+            />
           </section>
 
           <section aria-labelledby="members" className="hidden md:block">
@@ -365,20 +676,41 @@ export default function Home() {
         <header className="flex items-center gap-3 border-b border-rule px-4 py-3 md:px-6">
           <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
           <p className="min-w-0 truncate text-sm font-medium">Bàn mua sắm <span className="font-normal text-ink-3">· 2 trợ lý + bạn</span></p>
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-ink-3" title="Quyết định luôn do luật tính; AI chỉ hiểu câu hỏi và viết lời">
-            {ai && <span className={`h-1.5 w-1.5 rounded-full ${ai.enabled ? "bg-good" : "bg-ink-3"}`} />}
-            {ai ? (ai.enabled ? modelName(ai.model) : "AI tắt · trả lời theo mẫu") : ""}
-          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {msgs.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={startNewChat}
+                className="rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink disabled:opacity-40"
+              >
+                + Cuộc mới
+              </button>
+            )}
+            <span className="flex items-center gap-1.5 text-xs text-ink-3" title="Quyết định luôn do luật tính; AI chỉ hiểu câu hỏi và viết lời">
+              {ai && <span className={`h-1.5 w-1.5 rounded-full ${ai.enabled ? "bg-good" : "bg-ink-3"}`} />}
+              {ai ? (ai.enabled ? modelName(ai.model) : "AI tắt · trả lời theo mẫu") : ""}
+            </span>
+          </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-live="polite">
           <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6 md:px-6">
             {msgs.length === 0 && <Empty examples={examples} onPick={send} disabled={busy} />}
-            {msgs.map((m, i) => <Message key={i} m={m} onPick={send} disabled={busy} />)}
+            {msgs.map((m, i) => (
+              <Message
+                key={i}
+                m={m}
+                onPick={send}
+                onSaveWatchlist={saveToWatchlist}
+                watchlistQueries={watchlist.map((w) => w.query)}
+                disabled={busy}
+              />
+            ))}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-ink-3">
                 <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
-                <span>Cả nhóm đang xem</span><span className="dot-wave" aria-hidden><span>.</span><span>.</span><span>.</span></span>
+                <span>{busyLabel}</span><span className="dot-wave" aria-hidden><span>.</span><span>.</span><span>.</span></span>
               </div>
             )}
             <div ref={end} />
@@ -395,6 +727,21 @@ export default function Home() {
                   {AGENTS[a].tag}
                 </button>
               ))}
+              {quickChips.length > 0 && (
+                <span className="ml-1 flex items-center gap-1.5 border-l border-rule pl-2">
+                  {quickChips.map((chip) => (
+                    <button
+                      type="button"
+                      key={chip}
+                      disabled={busy}
+                      onClick={() => send(chip)}
+                      className="shrink-0 whitespace-nowrap rounded-full border border-rule bg-surface px-2.5 py-1 text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink disabled:opacity-40"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </span>
+              )}
             </div>
             <div className="relative">
               {menu && options.length > 0 && (
@@ -431,6 +778,363 @@ export default function Home() {
           </div>
         </form>
       </main>
+
+      {showWalletModal && (
+        <WalletModal
+          personas={personas}
+          persona={persona}
+          strategy={strategy}
+          isCustomRule={isCustomRule}
+          onSelectPersona={selectPersona}
+          onSelectRule={selectRule}
+          onClose={() => setShowWalletModal(false)}
+        />
+      )}
+
+      {showThreadsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+          onClick={() => setShowThreadsModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="threads-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            className="msg-in flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
+          >
+            <header className="flex items-center justify-between gap-2 border-b border-rule px-4 py-3">
+              <h2 id="threads-modal-title" className="text-sm font-semibold text-ink">
+                Cuộc trò chuyện ({threads.length})
+              </h2>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={startNewChat}
+                  className="rounded-full bg-ink px-3 py-1 text-xs font-medium text-on-ink disabled:opacity-40"
+                >
+                  + Cuộc mới
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowThreadsModal(false)}
+                  aria-label="Đóng"
+                  className="rounded-full px-2 py-0.5 text-lg leading-none text-ink-3 hover:bg-paper-2"
+                >
+                  ×
+                </button>
+              </div>
+            </header>
+            <div className="overflow-y-auto p-3">
+              <ThreadList
+                threads={threads}
+                activeId={activeThreadId}
+                busy={busy}
+                onSelect={selectThread}
+                onDelete={deleteThread}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ThreadList({
+  threads,
+  activeId,
+  busy,
+  onSelect,
+  onDelete,
+}: {
+  threads: Thread[];
+  activeId: string;
+  busy: boolean;
+  onSelect: (t: Thread) => void;
+  onDelete: (id: string) => void;
+}) {
+  if (threads.length === 0) {
+    return (
+      <p className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2.5 text-xs text-ink-3">
+        Chưa có cuộc trò chuyện nào được lưu.
+      </p>
+    );
+  }
+  return (
+    <ul className="flex max-h-52 flex-col gap-1 overflow-y-auto pr-0.5">
+      {threads.map((t) => {
+        const active = t.id === activeId;
+        return (
+          <li
+            key={t.id}
+            className={`group flex items-center gap-1.5 rounded-[var(--radius-input)] transition-colors duration-150 ${
+              active ? "bg-surface shadow-[0_0_0_1px_var(--hm-rule)]" : "hover:bg-paper-3"
+            }`}
+          >
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onSelect(t)}
+              className="min-w-0 flex-1 px-2.5 py-2 text-left disabled:opacity-50"
+            >
+              <span className={`block truncate text-xs ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+                {t.title}
+              </span>
+              <span className="mt-0.5 block truncate text-[10px] text-ink-3">
+                {t.msgs.length} tin · {STRATEGY_SHORT[t.strategy] ?? t.strategy}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onDelete(t.id)}
+              aria-label={`Xóa ${t.title}`}
+              title="Xóa cuộc trò chuyện"
+              className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs text-ink-3 opacity-70 transition-opacity hover:text-bad group-hover:opacity-100 disabled:opacity-30"
+            >
+              ×
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const STRATEGY_SHORT: Record<StrategyId, string> = {
+  "80_20": "80/20",
+  "50_30_20": "50/30/20",
+  envelopes: "Phong bì",
+};
+
+function WalletModal({
+  personas,
+  persona,
+  strategy,
+  isCustomRule,
+  onSelectPersona,
+  onSelectRule,
+  onClose,
+}: {
+  personas: Record<string, Persona>;
+  persona: string;
+  strategy: StrategyId;
+  isCustomRule: boolean;
+  onSelectPersona: (k: string) => void;
+  onSelectRule: (s: StrategyId) => void;
+  onClose: () => void;
+}) {
+  const p = personas[persona];
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wallet-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        className="msg-in flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-rule px-5 py-3.5">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#7c5338]/60 bg-gradient-to-br from-[#613f2b] to-[#3c2417] text-[#fbf5ee] shadow-sm">
+              <WalletIcon />
+            </span>
+            <div>
+              <h2 id="wallet-modal-title" className="text-base font-semibold text-ink">
+                Mở ví mô phỏng & Quy tắc kiểm soát
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-3">
+                Số liệu giả lập để thử. Chỉ @taichinh đọc, và câu trả lời chỉ mình bạn thấy.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng"
+            className="rounded-full px-2 py-0.5 text-lg leading-none text-ink-3 hover:bg-paper-2 hover:text-ink"
+          >
+            ×
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {/* [01]: Top strip — 3 persona cards placed side-by-side */}
+          <section>
+            <p className="mb-2 text-xs font-medium text-ink-3">Chọn hồ sơ tài chính</p>
+            <div role="radiogroup" aria-label="Chọn hồ sơ tài chính" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {Object.entries(personas).map(([k, v]) => {
+                const active = persona === k;
+                const defaultTag = v.default_strategy ? STRATEGY_SHORT[v.default_strategy] : "";
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onSelectPersona(k)}
+                    className={`flex flex-col justify-between rounded-[var(--radius-input)] px-3 py-2.5 text-left transition-colors duration-150 ${
+                      active
+                        ? "bg-paper-2 shadow-[0_0_0_1.5px_var(--hm-ink)]"
+                        : "border border-rule text-ink-2 hover:bg-paper-2"
+                    }`}
+                  >
+                    <span className={`text-xs leading-snug ${active ? "font-semibold text-ink" : "font-medium text-ink"}`}>
+                      {v.name}
+                    </span>
+                    <span className="tnum mt-2 flex items-center justify-between gap-2 text-[11px] text-ink-3">
+                      <span>{Math.round(v.income / 1e5) / 10}tr/th</span>
+                      {defaultTag && (
+                        <span className="rounded-full bg-paper-3 px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
+                          {defaultTag}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* [02]: Bottom 2-column wallet interior */}
+          {p && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {/* Left column: In-wallet balance, safe-to-spend, payday, goal & persona note */}
+              <section className="flex flex-col justify-between rounded-[var(--radius-input)] border border-rule bg-paper-2 p-4">
+                <div>
+                  <p className="text-[11px] font-medium text-ink-3">Tiền rảnh đến ngày lương</p>
+                  <p className={`tnum mt-0.5 text-2xl font-semibold tracking-tight ${(p.safe_to_spend ?? 0) > 0 ? "text-good" : "text-wait"}`}>
+                    ~{vnd(Math.max(0, p.safe_to_spend ?? 0))}
+                  </p>
+
+                  <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-rule pt-3 text-xs">
+                    <div>
+                      <dt className="text-ink-3">Số dư ví</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink">{vnd(p.balance)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-ink-3">Lương về</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink">
+                        ngày {p.payday} <span className="text-xs font-normal text-ink-3">({untilDay(p.payday)}d)</span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-3 border-t border-rule pt-3">
+                    <div className="flex justify-between text-xs text-ink-3">
+                      <span className="truncate font-medium text-ink-2">{p.goal.name}</span>
+                      <span className="tnum shrink-0">{Math.round((p.goal.saved / p.goal.target) * 100)}%</span>
+                    </div>
+                    <div
+                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-paper-3"
+                      role="progressbar"
+                      aria-valuenow={p.goal.saved}
+                      aria-valuemin={0}
+                      aria-valuemax={p.goal.target}
+                      aria-label={p.goal.name}
+                    >
+                      <div className="h-full rounded-full bg-ink" style={{ width: `${Math.min(100, (p.goal.saved / p.goal.target) * 100)}%` }} />
+                    </div>
+                    <p className="tnum mt-1 text-[11px] text-ink-3">
+                      {vnd(p.goal.saved)} / {vnd(p.goal.target)} · góp {vnd(p.goal.monthly)}/tháng
+                    </p>
+                  </div>
+                </div>
+
+                {p.note && (
+                  <p className="mt-3 border-t border-rule pt-2.5 text-[11px] leading-relaxed text-ink-3">
+                    {p.note}
+                  </p>
+                )}
+              </section>
+
+              {/* Right column: Spending rules & visual envelope progress bars */}
+              <section className="flex flex-col">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-ink-3">
+                    Quy tắc kiểm soát · {isCustomRule ? "Tùy chỉnh" : "Mặc định"}
+                  </p>
+                  {isCustomRule && p.default_strategy && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectRule(p.default_strategy!)}
+                      className="text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink"
+                    >
+                      Khôi phục
+                    </button>
+                  )}
+                </div>
+
+                <div role="radiogroup" aria-label="Cài đặt quy tắc ví" className="flex flex-col gap-1.5">
+                  {STRATEGIES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={strategy === s.id}
+                      onClick={() => onSelectRule(s.id)}
+                      className={`rounded-[var(--radius-input)] px-3 py-2 text-left transition-colors duration-150 ${
+                        strategy === s.id
+                          ? "bg-paper-2 font-medium shadow-[0_0_0_1.5px_var(--hm-ink)]"
+                          : "border border-rule hover:bg-paper-2"
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold text-ink">{s.label}</span>
+                      <span className="mt-0.5 block text-[11px] font-normal leading-snug text-ink-3">{s.desc}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {strategy === "envelopes" && p.envelopes && (
+                  <div className="mt-2.5 rounded-[var(--radius-input)] border border-rule bg-paper-2 p-3">
+                    <p className="mb-2 text-[11px] font-medium text-ink-2">Hạn mức phong bì còn lại</p>
+                    <ul className="flex flex-col gap-2">
+                      {Object.entries(p.envelopes).map(([key, env]) => {
+                        const remaining = Math.max(0, env.limit - env.spent);
+                        const pct = env.limit > 0 ? Math.min(100, Math.round((remaining / env.limit) * 100)) : 0;
+                        return (
+                          <li key={key} className="text-[11px]">
+                            <div className="flex items-center justify-between gap-2 text-ink-3">
+                              <span className="truncate">{ENVELOPE_LABELS[key] ?? key}</span>
+                              <span className="tnum shrink-0 font-medium text-ink">
+                                {vnd(remaining)} <span className="font-normal text-ink-3">/ {vnd(env.limit)}</span>
+                              </span>
+                            </div>
+                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-paper-3">
+                              <div
+                                className={`h-full rounded-full ${pct > 35 ? "bg-good" : "bg-wait"}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+
+        <footer className="flex items-center justify-between gap-3 border-t border-rule px-5 py-3">
+          <p className="truncate text-xs text-ink-3">
+            {p ? `${p.name} · ${STRATEGIES.find((s) => s.id === strategy)?.label}` : ""}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-full bg-ink px-5 py-1.5 text-sm font-medium text-on-ink transition-opacity duration-150 hover:opacity-90"
+          >
+            Xong
+          </button>
+        </footer>
+      </div>
     </div>
   );
 }
@@ -462,7 +1166,19 @@ function Empty({ examples, onPick, disabled }: { examples: string[]; onPick: (t:
   );
 }
 
-function Message({ m, onPick, disabled }: { m: Msg; onPick: (t: string) => void; disabled: boolean }) {
+function Message({
+  m,
+  onPick,
+  onSaveWatchlist,
+  watchlistQueries,
+  disabled,
+}: {
+  m: Msg;
+  onPick: (t: string) => void;
+  onSaveWatchlist: (f: Finance) => void;
+  watchlistQueries: string[];
+  disabled: boolean;
+}) {
   if (m.agent === "user") {
     return (
       <div className="msg-in ml-auto max-w-[85%] rounded-[18px] rounded-br-md bg-ink px-4 py-2.5 text-[0.95rem] text-on-ink">
@@ -472,7 +1188,11 @@ function Message({ m, onPick, disabled }: { m: Msg; onPick: (t: string) => void;
   }
   const a = AGENTS[m.agent];
   return (
-    <div className="msg-in flex gap-3">
+    <div
+      className={`msg-in flex gap-3 ${
+        m.private ? "rounded-[var(--radius-card)] border border-finance/15 bg-finance-soft/45 px-3.5 py-3" : ""
+      }`}
+    >
       <Avatar agent={m.agent} />
       <div className="min-w-0 flex-1">
         <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs">
@@ -493,7 +1213,13 @@ function Message({ m, onPick, disabled }: { m: Msg; onPick: (t: string) => void;
           <p className="whitespace-pre-line text-[0.95rem] leading-relaxed text-ink">{m.text}</p>
         )}
         {m.card && <DecisionCard c={m.card} />}
-        {m.finance && <FinancePanel f={m.finance} />}
+        {m.finance && (
+          <FinancePanel
+            f={m.finance}
+            isSaved={Boolean(m.finance.item_query && watchlistQueries.includes(m.finance.item_query))}
+            onSaveWatchlist={onSaveWatchlist}
+          />
+        )}
         {m.alternatives && m.alternatives.length > 0 && (
           <AlternativesBox alternatives={m.alternatives} maxBudget={m.max_budget} onPick={onPick} disabled={disabled} />
         )}
@@ -560,6 +1286,8 @@ function DecisionCard({ c }: { c: Card }) {
   const labels = rv.labels ?? {};
   const total = (labels.TRUSTED_INFORMATIVE ?? 0) + (labels.LOW_INFO ?? 0) + (labels.SUSPICIOUS ?? 0);
   const quotes = [...(rv.complaints ?? []), ...(rv.praise ?? [])].slice(0, 3);
+  const topReasons = c.reasons.slice(0, 2);
+  const extraReasons = c.reasons.slice(2);
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
@@ -584,28 +1312,24 @@ function DecisionCard({ c }: { c: Card }) {
 
       <Sources coverage={c.coverage} at={c.fetched_at} />
       <ul className="flex flex-col gap-1.5 px-4 py-3 text-sm text-ink-2">
-        {c.reasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
+        {topReasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
       </ul>
-      {c.caveats.length > 0 && (
-        <div className="mx-4 mb-3 rounded-[10px] bg-paper-2 px-3 py-2 text-xs text-ink-2">
-          <p className="mb-1 font-medium text-ink">Lưu ý</p>
-          <ul className="flex flex-col gap-1">{c.caveats.map((r) => <li key={r}>{r}</li>)}</ul>
-        </div>
-      )}
-      {c.alternatives && c.alternatives.length > 0 && (
-        <div className="mx-4 mb-3 rounded-[10px] border border-rule bg-paper-2 px-3 py-2.5 text-xs">
-          <p className="mb-1.5 font-medium text-ink">Gợi ý thay thế vừa ngân sách</p>
-          <ul className="flex flex-col gap-1.5">
-            {c.alternatives.map((alt, idx) => (
-              <li key={idx} className="flex items-center justify-between gap-2 text-ink-2">
-                <span className="min-w-0 truncate" title={alt.name}>
-                  {alt.query} · <span className="text-ink-3">{alt.seller}</span>
-                </span>
-                <span className="tnum shrink-0 font-medium text-ink">{vnd(alt.price)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {(extraReasons.length > 0 || c.caveats.length > 0) && (
+        <Disclosure
+          title={c.caveats.length > 0 ? `Lưu ý quan trọng (${c.caveats.length})` : "Xem thêm chi tiết"}
+          defaultOpen={c.final_verdict === "KHONG_MUA"}
+        >
+          {extraReasons.length > 0 && (
+            <ul className="mb-2 flex flex-col gap-1 text-sm text-ink-2">
+              {extraReasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
+            </ul>
+          )}
+          {c.caveats.length > 0 && (
+            <div className="rounded-[10px] bg-paper-2 px-3 py-2 text-xs text-ink-2">
+              <ul className="flex flex-col gap-1">{c.caveats.map((r) => <li key={r}>{r}</li>)}</ul>
+            </div>
+          )}
+        </Disclosure>
       )}
       <Disclosure title={`So giá ${c.offers.length} nơi bán đúng sản phẩm`}>
         <table className="tnum w-full table-fixed text-sm">
@@ -674,8 +1398,36 @@ function Sources({ coverage, at }: { coverage: Card["coverage"]; at?: string }) 
   );
 }
 
-function FinancePanel({ f }: { f: Finance }) {
+function FinanceCheckRow({ c }: { c: Check }) {
+  return (
+    <li className="flex gap-3 px-4 py-2.5">
+      <span className={`mt-0.5 shrink-0 ${c.ok ? "text-good" : "text-wait"}`} aria-label={c.ok ? "đạt" : "cần cân nhắc"}>
+        {c.ok ? <CheckIcon /> : <AlertIcon />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap justify-between gap-x-3 text-sm">
+          <span className="font-medium">{CHECK_VI[c.key] ?? c.key}</span>
+          <span className="tnum ml-auto text-right text-ink-2">{c.value}</span>
+        </p>
+        <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{c.detail}</p>
+      </div>
+    </li>
+  );
+}
+
+function FinancePanel({
+  f,
+  isSaved,
+  onSaveWatchlist,
+}: {
+  f: Finance;
+  isSaved: boolean;
+  onSaveWatchlist: (f: Finance) => void;
+}) {
   const tone = VERDICT_TONE[f.verdict] ?? VERDICT_TONE.CAN_NHAC;
+  const canWatchlist = Boolean(f.item_query && (f.verdict !== "MUA_DUOC" || (f.cooling_days ?? 0) > 0));
+  const primaryChecks = f.checks.filter((c) => !c.ok || c.key === "safe_to_spend");
+  const secondaryChecks = f.checks.filter((c) => c.ok && c.key !== "safe_to_spend");
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
@@ -686,19 +1438,34 @@ function FinancePanel({ f }: { f: Finance }) {
         </p>
       </header>
       <ul className="divide-y divide-rule">
-        {f.checks.map((c) => (
-          <li key={c.key} className="flex gap-3 px-4 py-2.5">
-            <span className={`mt-0.5 shrink-0 ${c.ok ? "text-good" : "text-wait"}`} aria-label={c.ok ? "đạt" : "cần cân nhắc"}>{c.ok ? <CheckIcon /> : <AlertIcon />}</span>
-            <div className="min-w-0 flex-1">
-              <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-medium">{CHECK_VI[c.key] ?? c.key}</span><span className="tnum ml-auto text-right text-ink-2">{c.value}</span></p>
-              <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{c.detail}</p>
-            </div>
-          </li>
-        ))}
+        {primaryChecks.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
       </ul>
+      {secondaryChecks.length > 0 && (
+        <Disclosure title={`Xem thêm ${secondaryChecks.length} phép kiểm đã đạt`}>
+          <ul className="-mx-4 -mb-4 divide-y divide-rule border-t border-rule">
+            {secondaryChecks.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
+          </ul>
+        </Disclosure>
+      )}
       {f.actions.length > 0 && (
         <div className="border-t border-rule px-4 py-3">
-          <p className="mb-1.5 text-xs font-medium text-ink">Nên làm</p>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-ink">Nên làm</p>
+            {canWatchlist && (
+              <button
+                type="button"
+                disabled={isSaved}
+                onClick={() => onSaveWatchlist(f)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
+                  isSaved
+                    ? "bg-paper-2 text-ink-3"
+                    : "border border-rule bg-paper-2 text-ink hover:bg-paper-3"
+                }`}
+              >
+                {isSaved ? "Đã lưu chờ nguội" : "Lưu chờ nguội"}
+              </button>
+            )}
+          </div>
           <ul className="flex flex-col gap-1 text-sm text-ink-2">{f.actions.map((a) => <li key={a} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-finance" />{a}</li>)}</ul>
         </div>
       )}
@@ -706,9 +1473,9 @@ function FinancePanel({ f }: { f: Finance }) {
   );
 }
 
-function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+function Disclosure({ title, defaultOpen = false, children }: { title: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
-    <details className="group border-t border-rule">
+    <details className="group border-t border-rule" open={defaultOpen}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium transition-colors duration-150 hover:bg-paper-2">
         <span className="min-w-0 truncate">{title}</span>
         <span className="shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90"><ArrowIcon /></span>

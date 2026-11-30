@@ -1,10 +1,19 @@
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
 
-from momo_agent import finance, shop
+from momo_agent import api, finance, memory, room, shop
 from momo_agent.api import app
 from momo_agent.eval import score
+
+
+@pytest.fixture(autouse=True)
+def isolated_memory(tmp_path, monkeypatch):
+    api.SESSIONS.clear()
+    monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path / "test_memory.db"))
+    yield
+    api.SESSIONS.clear()
 
 
 def test_match_rules():
@@ -137,3 +146,99 @@ def test_guard_and_parse_edge_cases(monkeypatch):
 
     same_item = llm.parse("@taichinh neu airpods pro 2 tra gop 6 thang thi sao?", current_query="airpods pro 2")
     assert same_item["intent"] == "follow_up" and same_item["target_agent"] == "finance" and same_item["months"] == 6
+
+
+def test_room_state_turns_and_batch_verification(monkeypatch):
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+
+    # [01]: Under envelopes, Sony WH-1000XM5 exceeds budget -> Turn 2 suggests alternatives -> Turn 3 verifies top passing one
+    env_msgs = c.post(
+        "/api/chat",
+        json={"session_id": "room_env", "message": "tai nghe sony wh-1000xm5", "persona": "giadinh", "strategy": "envelopes"},
+    ).json()["messages"]
+    assert [m["agent"] for m in env_msgs] == ["advisor", "finance", "advisor", "finance"]
+    assert env_msgs[2]["alternatives"] and env_msgs[3]["finance"]["verdict"] != "NEN_CHO"
+
+    # [02]: Under 80_20 tight cash, Turn 2 lists lighter options and stops cleanly without Turn 3
+    tight_msgs = c.post(
+        "/api/chat",
+        json={"session_id": "room_8020", "message": "tai nghe sony wh-1000xm5", "persona": "nhanvien", "strategy": "80_20"},
+    ).json()["messages"]
+    assert [m["agent"] for m in tight_msgs] == ["advisor", "finance", "advisor"]
+    assert tight_msgs[2]["alternatives"]
+
+    # [03]: Follow-up asking for cheaper options stays in advisor-only alternative search
+    cheaper_msgs = c.post(
+        "/api/chat",
+        json={"session_id": "room_8020", "message": "có cái nào rẻ hơn không", "persona": "nhanvien", "strategy": "80_20"},
+    ).json()["messages"]
+    assert [m["agent"] for m in cheaper_msgs] == ["advisor"] and cheaper_msgs[0]["alternatives"]
+
+
+def test_working_memory_persistence_rejection_compare_and_watchlist(monkeypatch):
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+
+    # [01]: Ask product, simulate backend RAM loss, verify SQLite hydrates query for follow-up
+    c.post("/api/chat", json={"session_id": "mem1", "message": "tai nghe sony wh-1000xm5", "persona": "nhanvien"})
+    api.SESSIONS.clear()
+    after_restart = c.post(
+        "/api/chat",
+        json={"session_id": "mem1", "message": "không thích JBL, còn mẫu nào khác không?", "persona": "nhanvien"},
+    ).json()["messages"]
+    alts = after_restart[0].get("alternatives", [])
+    assert alts and all("jbl" not in a["query"] for a in alts)
+
+    # [02]: Save active product to watchlist via chat & verify REST + chat list
+    saved = c.post(
+        "/api/chat",
+        json={"session_id": "mem1", "message": "lưu chờ nguội", "persona": "nhanvien"},
+    ).json()["messages"]
+    assert saved[0]["agent"] == "finance" and "Đã lưu" in saved[0]["headline"]
+
+    listed = c.post(
+        "/api/chat",
+        json={"session_id": "mem1", "message": "danh sách chờ nguội", "persona": "nhanvien"},
+    ).json()["messages"]
+    assert "sony wh-1000xm5" in " ".join(listed[0]["points"])
+
+    rest_items = c.get("/api/watchlist", params={"persona": "nhanvien"}).json()["items"]
+    assert len(rest_items) == 1 and rest_items[0]["query"] == "sony wh-1000xm5"
+    del_res = c.delete("/api/watchlist", params={"persona": "nhanvien", "query": "sony wh-1000xm5"}).json()
+    assert del_res["items"] == []
+
+    # [03]: View a second product and compare recent items in working memory
+    c.post("/api/chat", json={"session_id": "mem1", "message": "soundcore life q30", "persona": "nhanvien"})
+    cmp_msgs = c.post(
+        "/api/chat",
+        json={"session_id": "mem1", "message": "so sánh 2 cái vừa xem", "persona": "nhanvien"},
+    ).json()["messages"]
+    assert cmp_msgs[0]["agent"] == "advisor" and "soundcore life q30" in cmp_msgs[0]["headline"].lower()
+
+def test_loai_is_not_a_rejection_and_empty_turn_still_answers(monkeypatch):
+    st = {"recent_products": [{"query": "tai nghe sony wh-1000xm5"}], "last_alternatives": []}
+    assert room._extract_rejections("sony loại nào pin trâu", st) == []
+    assert room._extract_rejections("loại bỏ sony đi", st) == ["sony"]
+
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    monkeypatch.setattr(room, "select_handler", lambda ctx: lambda _ctx: iter(()))
+    msgs = TestClient(app).post("/api/chat", json={"session_id": "empty", "message": "hmm"}).json()["messages"]
+    assert len(msgs) == 1 and msgs[0]["headline"]
+
+
+def test_new_product_beats_rejection_and_compare_cues(monkeypatch):
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "np", "message": m}).json()["messages"]
+    ask("tai nghe sony wh-1000xm5")
+    ask("soundcore life q30")
+
+    ask("không thích sony, xem jbl tune 520bt")
+    assert api.SESSIONS["np"]["query"] == "jbl tune 520bt" and "sony" in api.SESSIONS["np"]["rejected_items"]
+
+    ask("so sánh với marshall major iv")
+    assert api.SESSIONS["np"]["query"] == "marshall major iv"
+
+    r = ask("không thích marshall major iv, còn mẫu nào khác không?")  # rejecting the named item stays a follow-up
+    assert api.SESSIONS["np"]["query"] == "marshall major iv" and r[0].get("alternatives")

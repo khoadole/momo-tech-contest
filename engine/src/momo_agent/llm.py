@@ -9,7 +9,9 @@ from threading import Lock
 import anthropic
 
 from . import shop
-from .prompts import AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, SAY_SCHEMA
+from .prompts import (
+    AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, INTENT_USER, SAY_SCHEMA, SAY_TASK_LINE, SAY_USER,
+)
 
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 SERVER_FALLBACK = MODEL in {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5"}
@@ -128,7 +130,11 @@ def guard(message: str) -> bool:
     return bool(UNSAFE.search(_fold(message)))
 
 
-def parse(message: str, current_query: str | None = None) -> dict:
+def parse(
+    message: str,
+    current_query: str | None = None,
+    recent_products: list[str] | None = None,
+) -> dict:
     """Classify a chat message; the deterministic guard always wins over the LLM.
 
     Arguments:
@@ -137,6 +143,8 @@ def parse(message: str, current_query: str | None = None) -> dict:
         Raw user chat message.
     current_query: str | None
         Canonical query currently active in the session, if any.
+    recent_products: list[str] | None
+        Optional recent product names in this session for contextual follow-up parsing.
 
     Returns:
     -------
@@ -152,7 +160,13 @@ def parse(message: str, current_query: str | None = None) -> dict:
     resolved = shop.resolve(cleaned) if cleaned else None
 
     # [02]: LLM classification with enough token headroom for structured JSON output
-    out = _call(INTENT_SYSTEM, f"has_previous_product={has_context}\nmessage: {message}", INTENT_SCHEMA, max_tokens=600)
+    recent_hint = f" recent_products={recent_products[-3:]}" if recent_products else ""
+    out = _call(
+        INTENT_SYSTEM,
+        INTENT_USER.format(has_context=has_context, recent_hint=recent_hint, message=message),
+        INTENT_SCHEMA,
+        max_tokens=600,
+    )
     if out:
         try:
             intent = json.loads(out)
@@ -208,6 +222,7 @@ def say(
     fallback: str,
     turn_task: str | None = None,
     transcript: list[dict] | None = None,
+    session_memory: dict | None = None,
 ) -> dict:
     """Phrase an agent reply from structured facts, optional turn task, and bounded prior summaries.
 
@@ -225,6 +240,8 @@ def say(
         Explicit instruction for what this turn should answer (prevents cross-turn drift).
     transcript: list[dict] | None
         Prior messages emitted in the current group discussion loop.
+    session_memory: dict | None
+        Bounded cross-turn working memory (recent products, rejections, prior turns).
 
     Returns:
     -------
@@ -241,6 +258,8 @@ def say(
             }
             for m in transcript[-4:]
         ]
+    if session_memory:
+        payload["session_memory"] = session_memory
 
     # [02]: Serialize cleanly without mid-JSON string truncation
     serialized = json.dumps(payload, ensure_ascii=False, default=str)
@@ -248,8 +267,8 @@ def say(
         compact_facts = {k: v for k, v in facts.items() if k != "other_offers"}
         serialized = json.dumps({"facts": compact_facts, **{k: v for k, v in payload.items() if k != "facts"}}, ensure_ascii=False, default=str)
 
-    task_line = f"Nhiệm vụ lượt này: {turn_task}\n" if turn_task else ""
-    user_prompt = f"{task_line}Câu hỏi gốc của người dùng: {question}\nDATA:\n{serialized}"
+    task_line = SAY_TASK_LINE.format(task=turn_task) if turn_task else ""
+    user_prompt = task_line + SAY_USER.format(question=question, data=serialized)
 
     out = _call(EXPLAIN_SYSTEM + "\n" + AGENT_STYLE[agent], user_prompt, SAY_SCHEMA)
     msg = None

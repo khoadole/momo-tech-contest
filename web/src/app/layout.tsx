@@ -6,7 +6,7 @@ const font = Be_Vietnam_Pro({ variable: "--font-sans", subsets: ["latin", "vietn
 
 export const metadata: Metadata = {
   title: "Tổ Mua Sắm",
-  description: "Ba trợ lý cùng bàn trước khi bạn xuống tiền: tìm giá, lọc review, kiểm ví.",
+  description: "Hai trợ lý cùng bàn trước khi bạn xuống tiền: tìm giá, lọc review và kiểm ví.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

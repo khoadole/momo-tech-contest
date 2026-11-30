@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from .constants import LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, TRUSTED_SELLER
+
 DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
 
 # ---------- text ----------
@@ -90,6 +92,11 @@ def match(anchor: str, other: str) -> str:
 @cache
 def _offers() -> list[dict]:
     return [json.loads(l) for l in open(DATASET / "offers.jsonl", encoding="utf-8")]
+
+
+@cache
+def product_count() -> int:
+    return len({o["query"] for o in _offers()})
 
 
 @cache
@@ -222,6 +229,15 @@ def is_official(o: dict) -> bool:
     return o.get("seller") in OFFICIAL or bool(o.get("official"))
 
 
+def is_low_outlier(price: float, median: float, official: bool) -> bool:
+    return price < LOW_PRICE_ANY * median or (price < LOW_PRICE_UNOFFICIAL * median and not official)
+
+
+def seller_tier(official: bool, trust: int) -> int:
+    """2 = official store, 1 = trusted seller, 0 = unknown; ranks before price."""
+    return 2 if official else (1 if trust >= TRUSTED_SELLER else 0)
+
+
 def seller_trust(o: dict) -> int:
     s = 30
     if is_official(o):
@@ -250,7 +266,7 @@ PRODUCT = re.compile(r"su dung|dung (tot|on|thu|duoc)|pin|am thanh|\bmui\b|\bvi\
 
 
 def review_label(r: dict, dup_in_product: int = 1) -> str:
-    """TRUSTED_INFORMATIVE / LOW_INFO / SUSPICIOUS (weights 1.0 / 0.3 / 0)."""
+    """TRUSTED_INFORMATIVE / LOW_INFO / SUSPICIOUS (weights in WEIGHT)."""
     f = fold(r.get("content") or "")
     t = tokens(f)
     if PROMO.search(f) or (dup_in_product >= 3 and len(t) < 12):
@@ -372,7 +388,7 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
         med = statistics.median(r["price"] for r in rest)
         for r in rest:
             # official store 30-50% under median = a deal; under 50% = almost always a refill/accessory mis-match
-            r["price_flag"] = ("thấp bất thường" if r["price"] < 0.5 * med or (r["price"] < 0.7 * med and not r["official"])
+            r["price_flag"] = ("thấp bất thường" if is_low_outlier(r["price"], med, r["official"])
                                else ("cao bất thường" if r["price"] > 1.6 * med else None))
         new = [r for r in rest if r["price_flag"] == "thấp bất thường"]
         if not new:
@@ -386,7 +402,7 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
         return card
     med = statistics.median(r["price"] for r in same)
     pool = [r for r in same if not r["price_flag"]] or same
-    tier = lambda r: 2 if r["official"] else (1 if r["trust"] >= 40 else 0)  # seller identity first; an aggregator price only breaks ties
+    tier = lambda r: seller_tier(r["official"], r["trust"])  # seller identity first; an aggregator price only breaks ties
     best = min(pool, key=lambda r: (-tier(r), r["price"]))  # most trusted seller group first, then cheapest
     confirmed = min((r for r in pool if tier(r) == tier(best) and not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
     card.best = best
@@ -413,7 +429,7 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     card.reasons.append(f"{len(same)} nơi bán khớp đúng sản phẩm; giá trung vị {_vnd(med)}.")
     if cheap_risky:
         r = min(cheap_risky, key=lambda r: r["price"])
-        card.caveats.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}) — thấp hơn 30% mặt bằng, nguy cơ hàng giả/cũ, đã loại.")
+        card.caveats.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}) — thấp hơn {round((1 - LOW_PRICE_UNOFFICIAL) * 100)}% mặt bằng, nguy cơ hàng giả/cũ, đã loại.")
     if rv.get("n"):
         low = rv["labels"].get("LOW_INFO", 0) + rv["labels"].get("SUSPICIOUS", 0)
         if rv.get("insufficient_trusted"):
@@ -425,7 +441,7 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
                 f"Review: {rv['n']} đánh giá ({rv.get('trusted_n', 0)} có thông tin chi tiết, giảm trọng số {low} cái) → {rv['weighted_avg']}★."
             )
     
-    card.caveats.append("Chưa đủ 7 ngày lịch sử giá nên không kết luận 'nên chờ sale' (12.12 sắp tới).")
+    card.caveats.append("Chưa đủ 7 ngày lịch sử giá nên không kết luận 'nên chờ sale'.")
     card.caveats.append("Shopee/Lazada không đọc trực tiếp được; giá Shopee (nếu có) là giá tham khảo.")
     n_conf = sum(1 for r in same if not r.get("price_is_reference"))
     card.confidence = (
@@ -491,6 +507,8 @@ def find_alternatives(
     reference_name: str = "",
     limit: int = 3,
     min_budget_ratio: float = 0.5,
+    prefer_cheapest: bool = False,
+    exclude_queries: list[str] | set[str] | None = None,
 ) -> list[dict]:
     """
     Find alternative products in the same category that fit within max_budget.
@@ -509,6 +527,11 @@ def find_alternatives(
         Maximum number of alternative products to return.
     min_budget_ratio: float
         Ratio w.r.t max_budget that will be considered min_budget
+    prefer_cheapest: bool
+        If True, sort cheapest candidates first; otherwise pick closest below max_budget.
+    exclude_queries: list[str] | set[str] | None
+        Queries or brand tokens rejected by the user in working memory.
+
     Returns:
     -------
     list[dict]
@@ -520,14 +543,21 @@ def find_alternatives(
 
     min_budget = int(min_budget_ratio * max_budget)
     current_subtype = _product_subtype(f"{current_product} {reference_name}")
+    excluded_tokens = [fold(x).strip() for x in (exclude_queries or ()) if x and x.strip()]
 
-    # [02]: Group same-category offers by canonical query, enforcing matching sub-type
+    # [02]: Group same-category offers by canonical query, enforcing matching sub-type and exclusions
     grouped: dict[str, list[dict]] = {}
     for offer in _offers():
         if offer.get("category") != category or not offer.get("price"):
             continue
         candidate_query = offer["query"]
         if candidate_query == current_product:
+            continue
+        folded_candidate = fold(candidate_query)
+        if any(
+            folded_candidate == ex or ex in folded_candidate.split()
+            for ex in excluded_tokens
+        ):
             continue
         if current_subtype is not None:
             candidate_subtype = _product_subtype(f"{candidate_query} {offer['name']}")
@@ -543,8 +573,7 @@ def find_alternatives(
         median_price = statistics.median(offer["price"] for offer in candidate_offers)
         cleaned_offers = [
             offer for offer in candidate_offers
-            if offer["price"] >= 0.5 * median_price
-            and (is_official(offer) or offer["price"] >= 0.7 * median_price)
+            if not is_low_outlier(offer["price"], median_price, is_official(offer))
         ]
 
         if not cleaned_offers:
@@ -552,15 +581,16 @@ def find_alternatives(
         
         best_offer = min(
             cleaned_offers,
-            key=lambda offer: (-(2 if is_official(offer) else (1 if seller_trust(offer) >= 40 else 0)), offer["price"]),
+            key=lambda offer: (-seller_tier(is_official(offer), seller_trust(offer)), offer["price"]),
         )
         price = best_offer["price"]
         
         if not (min_budget <= price <= max_budget):
             continue
 
-        # [04]: Rank same-subtype candidates closest to max_budget, preferring official sellers
+        # [04]: Rank same-subtype candidates either cheapest-first or closest to max_budget
         budget_gap = max_budget - price
+        rank_price = price if prefer_cheapest else (budget_gap)
         candidates.append({
             "query": candidate_query,
             "name": best_offer["name"],
@@ -569,7 +599,7 @@ def find_alternatives(
             "url": best_offer.get("url"),
             "official": is_official(best_offer),
             "price_is_reference": bool(best_offer.get("price_is_reference")),
-            "_score": (budget_gap, 0 if is_official(best_offer) else 1),
+            "_score": (rank_price, 0 if is_official(best_offer) else 1),
         })
 
     # [05]: Sort by closest price below max_budget and strip internal sort key

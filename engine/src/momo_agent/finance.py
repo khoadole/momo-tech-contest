@@ -8,10 +8,14 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from .constants import (
     BNPL_FEE,
+    ESSENTIAL_BUFFER_SHARE,
     CATEGORY_TO_ENVELOPE,
     ENVELOPE_LABELS,
     ESSENTIAL_CATEGORIES,
     STRATEGIES,
+    WANTS_CAP_50_30_20,
+    WORK_DAYS_PER_MONTH,
+    WORK_HOURS_PER_DAY,
 )
 
 VN = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -24,7 +28,7 @@ class Profile:
     balance: int
     bills: list[tuple[str, int, int]]  # (name, amount, due day)
     bnpl_due: int  # Ví Trả Sau / installment due before next payday
-    wants_share: float  # baseline wants share (overridden to 0.30 in 50_30_20)
+    wants_share: float  # baseline wants share (overridden to WANTS_CAP_50_30_20 in 50_30_20)
     wants_spent: int  # already spent on wants this pay cycle
     goal: dict  # {"name", "target", "saved", "monthly"}
     default_strategy: str = "80_20"
@@ -86,6 +90,7 @@ class FinanceVerdict:
     checks: list[Check] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
     summary_public: str = ""
+    safe_to_spend: int = 0
     strategy: str = "80_20"
     max_budget: int | None = None
     envelope_info: dict | None = None
@@ -124,7 +129,9 @@ def _evaluate_allocation(
         profile: Profile
             User financial profile containing income, wants, spent, and envelopes.
         strategy: str
-            ...
+            Active allocation strategy code (80_20 / 50_30_20 / envelopes).
+        category: str | None
+            Product category, mapped to an envelope.
         is_essential: bool
             Whether the product is an essential good (grocery/health).
         work_days: float
@@ -163,7 +170,7 @@ def _evaluate_allocation(
 
     # [03]: 50/30/20 enforces the 30% wants cap and exposes remaining budget if exceeded
     if strategy == "50_30_20":
-        wants_cap = int(profile.income * 0.30)
+        wants_cap = int(profile.income * WANTS_CAP_50_30_20)
         wants_remaining = max(0, wants_cap - profile.wants_spent)
         excess = max(0, price - wants_remaining)
         within_cap = price <= wants_remaining
@@ -231,8 +238,8 @@ def _evaluate_cooling_off(
     tuple[Check, float, int]
         Impulse/cooling-off Check, work_hours float, and recommended cooling_days int.
     """
-    # [01]: Convert price to labor hours (22 work days * 8 hours = 176 hours/month)
-    hourly_wage = max(1.0, profile.income / 176.0)
+    # [01]: Convert price to labor hours
+    hourly_wage = max(1.0, profile.income / (WORK_DAYS_PER_MONTH * WORK_HOURS_PER_DAY))
     work_hours = round(price / hourly_wage, 1)
 
     if is_essential:
@@ -331,7 +338,7 @@ def check(
     # [02]: Mandatory MoMo core liquidity check (safe-to-spend + next-cycle BNPL check)
     bills_due = sum(a for _, a, d in p.bills if _days_until(today, d) < days)
     goal_left_this_month = p.goal["monthly"]
-    buffer = round(p.income * 0.15 * days / 30)
+    buffer = round(p.income * ESSENTIAL_BUFFER_SHARE * days / 30)
     safe = p.balance - bills_due - p.bnpl_due - goal_left_this_month - buffer
     pay_now = price if payment == "tra_ngay" else (0 if payment == "tra_sau" else price / months)
 
@@ -349,7 +356,7 @@ def check(
             p.income
             - sum(a for _, a, _ in p.bills)
             - p.goal["monthly"]
-            - round(p.income * 0.15)
+            - round(p.income * ESSENTIAL_BUFFER_SHARE)
             - next_cycle_wants_reserve
         )
         ok_now = ok_now and per_month <= free_next
@@ -361,7 +368,7 @@ def check(
     checks.append(Check("safe_to_spend", ok_now, _vnd(safe), detail))
 
     # [03]: Evaluate active allocation strategy (80_20 / 50_30_20 / envelopes)
-    work_days = price / (p.income / 22)
+    work_days = price / (p.income / WORK_DAYS_PER_MONTH)
     alloc_check, strategy_max_budget, envelope_info = _evaluate_allocation(
         price, p, active_strategy, category, is_essential, work_days
     )
@@ -449,6 +456,7 @@ def check(
         actions=actions,
         summary_public=public,
         strategy=active_strategy,
+        safe_to_spend=safe,
         max_budget=effective_max_budget,
         envelope_info=envelope_info,
         work_hours=work_hours,

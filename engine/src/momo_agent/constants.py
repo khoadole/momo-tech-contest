@@ -53,3 +53,35 @@ CHECK_VI = {
     "bnpl_cost": "Chi phí trả sau / trả góp",
     "impulse": "Dấu hiệu mua bốc đồng",
 }
+
+
+# ---------- tuning knobs (business rules, not display text) ----------
+
+# Finance
+ESSENTIAL_BUFFER_SHARE = 0.15  # share of monthly income kept for food/transport, never counted as spendable
+WANTS_CAP_50_30_20 = 0.30
+WORK_DAYS_PER_MONTH = 22
+WORK_HOURS_PER_DAY = 8
+
+# Shopping, shared by the recommendation card and the alternatives search, so both judge offers the same way.
+LOW_PRICE_ANY = 0.5         # < 50% of median: refill/accessory/mis-match, even from an official store
+LOW_PRICE_UNOFFICIAL = 0.7  # < 70% of median from a non-official seller: likely fake/used
+TRUSTED_SELLER = 40         # seller_trust at or above this ranks above unknown sellers
+
+# Price bands for alternatives (fractions of the search cap), so a swap stays a real option, not a toy-tier item.
+ALT_MIN_SHARE_OF_SAFE = 0.25  # alternatives within safe_to_spend must cost at least 25% of it
+ALT_FALLBACK_CAP_SHARE = 0.5  # nothing fits the cash on hand: look at items at most half the original price
+ALT_WIDE_MIN_SHARE = 0.1      # wide searches (fallback, "rẻ hơn" follow-up): anything above 10% of the cap
+
+
+# ---------- rule-based routing vocabulary (accent-folded; fallback when the LLM can't say) ----------
+
+CHEAPER_HINTS = ("re hon", "gia mem", "thap hon", "mau khac", "cai khac", "thay the", "tuong tu", "vua tui")
+COMPARE_HINTS = ("so sanh", "so voi", "cai nao hon", "cai nao tot", "cai nao dang mua", "chon cai nao", "2 cai", "hai cai")
+SAVE_WATCHLIST_HINTS = ("luu cho nguoi", "luu mon", "dat cho nguoi", "nhac minh cho", "luu lai", "cho ngay luong")
+LIST_WATCHLIST_HINTS = ("danh sach cho", "cac mon dang cho", "mon dang cho", "dang luu mon", "mon nao dang cho", "nhung mon dang can nhac")
+REJECTION_CUES = ("khong thich", "khong lay", "khong chon", "bo qua", "bo con", "bo mau", "bo cai", "dung goi y", "loai bo", "loai mau", "loai cai")
+REJECT_STOPWORDS = frozenset({
+    "tai", "nghe", "loa", "may", "dien", "thoai", "dong", "ho", "noi", "chien",
+    "khong", "dau", "sua", "rua", "mat", "cho", "nguoi", "pro", "life", "tune", "plus", "mini",
+})
