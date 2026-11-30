@@ -1,0 +1,270 @@
+"""Evidence trail of one shopping answer: every check the bot ran, what it found, and what the next step may rely on.
+
+The trail is how @muasam shows its work. Each step is a plain dict (it goes to the UI and into JSON as is):
+    key       which check: product, link, sources, match, price, seller, reviews, verdict
+    title     the check's name for the user
+    status    pass - enough evidence for what the later steps rely on
+              warn - the check ran, but the evidence is weaker (e.g. a price seen only on a comparison site)
+              fail - no usable evidence: every later step is skipped and the verdict is "Chưa đủ dữ liệu"
+              skip - did not run (an earlier step failed, or it does not apply, e.g. no link in the message)
+    summary   one line saying what was found
+    evidence  items the user can check: label, value, and when known the source, the link and the time it was read
+    rule      the rule the step applied, thresholds included
+Code fills every field. The LLM never writes or edits a step; it only gets the steps' summaries to phrase the reply.
+"""
+import statistics
+
+from .constants import (
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, REVIEW_BAD_AVG, REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, TRUSTED_SELLER,
+)
+
+ORDER = ("product", "link", "sources", "match", "price", "seller", "reviews", "verdict")
+TITLES = {
+    "product": "Hiểu món bạn hỏi",
+    "link": "Soi link bạn gửi",
+    "sources": "Thu thập tin bán",
+    "match": "Lọc đúng sản phẩm",
+    "price": "So giá",
+    "seller": "Độ tin nơi bán",
+    "reviews": "Đọc đánh giá",
+    "verdict": "Kết luận",
+}
+SOURCE_VI = {"tiki": "Tiki", "nguyenkim": "Nguyễn Kim", "websosanh": "websosanh", "shopee": "Shopee", "lazada": "Lazada"}
+# Source statuses written by shop.crawl (dataset) and by momo-price-service (docs/USAGE.md section 5 of that repo).
+SOURCE_STATUS_VI = {
+    "ok": "đã đọc",
+    "no_data": "chưa có dữ liệu cho món này",
+    "stale": "dùng bản đọc trước đó",
+    "paused": "đang tạm dừng",
+    "captcha": "bị chặn bằng captcha",
+    "blocked": "bị chặn",
+    "login_required": "đòi đăng nhập",
+    "empty": "không thấy tin bán",
+    "timeout": "quá thời gian chờ",
+    "rate_limited": "chạm giới hạn số lần đọc",
+    "disabled": "đang tắt",
+    "error": "lỗi khi đọc",
+    "blocked_use_reference_price": "không đọc trực tiếp được",
+    "blocked_captcha": "bị chặn bằng captcha",
+}
+
+
+def vnd(x) -> str:
+    return f"{int(x):,}đ".replace(",", ".")
+
+
+def star(x) -> str:
+    """4.68 -> "4,7★" (Vietnamese decimal comma, one decimal)."""
+    return f"{float(x):.1f}".replace(".", ",") + "★"
+
+
+def source_vi(source: str | None) -> str:
+    return SOURCE_VI.get(source or "", source or "nguồn không rõ")
+
+
+def ev(label: str, value: str, source: str | None = None, url: str | None = None, as_of: str | None = None) -> dict:
+    """One evidence item; empty fields are left out so the UI shows only what is known."""
+    item = {"label": label, "value": value}
+    for k, v in (("source", source), ("url", url), ("as_of", as_of)):
+        if v:
+            item[k] = v
+    return item
+
+
+def step(key: str, status: str, summary: str, evidence: list[dict] | None = None, rule: str | None = None) -> dict:
+    assert status in ("pass", "warn", "fail", "skip"), status
+    return {"key": key, "title": TITLES[key], "status": status, "summary": summary, "evidence": evidence or [],
+            **({"rule": rule} if rule else {})}
+
+
+def skipped(key: str, why: str) -> dict:
+    return step(key, "skip", why)
+
+
+def skip_after(steps: list[dict], failed_key: str) -> None:
+    """Mark every check after `failed_key` (up to, not including, the verdict) as not run."""
+    done = {s["key"] for s in steps}
+    for key in ORDER[ORDER.index(failed_key) + 1:-1]:
+        if key not in done:
+            steps.append(skipped(key, f"Không chạy vì bước “{TITLES[failed_key]}” chưa có bằng chứng."))
+
+
+# ---------- steps built in room.py (they need the chat message) ----------
+
+def product_step(product_text: str, query: str, from_link: bool, listing: dict | None = None) -> dict:
+    """What the bot understood the user asked about, and how it got there."""
+    how = "từ link bạn gửi" if from_link else "từ tên bạn gõ"
+    items = [ev("Bạn gửi", product_text[:160]), ev("Bot hiểu là", query)]
+    if listing:
+        items.append(ev("Tin bán trong link", listing["name"], listing.get("source"), listing.get("url"),
+                        listing.get("fetched_at")))
+    return step("product", "pass", f"Hiểu là “{query}” ({how}).", items,
+                "Số model, dung lượng và phiên bản (Pro, Max, Plus...) phải khớp; thiếu số model thì bot hỏi lại "
+                "chứ không đoán.")
+
+
+def link_step(report, host: str | None = None) -> dict:
+    """Result of linkcheck on the link in the message (a red link never reaches here: the turn stops there)."""
+    if report is None:
+        return skipped("link", "Tin nhắn không có link.")
+    status = {"clear": "pass", "yellow": "warn", "unknown": "warn"}.get(report.level, "fail")
+    signals = [s for s in report.signals if s.level in ("red", "yellow")]
+    if status == "pass":
+        summary = "Chưa thấy dấu hiệu lừa đảo trong chữ của link (không có nghĩa là chắc chắn an toàn)."
+    elif report.level == "unknown":
+        summary = "Chưa đọc được link để soi."
+    else:
+        summary = signals[0].message_vi if signals else "Link có điểm cần cẩn thận."
+    items = [ev("Tên miền", host)] if host else []
+    for s in signals[:3]:
+        items.append(ev("Dấu hiệu", s.message_vi + (f" ({s.evidence})" if s.evidence else ""),
+                        url=s.source if s.source.startswith("http") else None))
+    return step("link", status, summary, items,
+                "Chỉ đọc chữ của link (tên miền nhái sàn, ký tự trông giống, link rút gọn, http, địa chỉ IP, dấu @), "
+                "không mở link.")
+
+
+# ---------- steps built in shop.recommend ----------
+
+def sources_step(data: dict) -> dict:
+    """Which sources gave offers for this product, which did not, and when the data was read."""
+    items, ok_names = [], []
+    for src, info in data.get("sources", {}).items():
+        status = info.get("status", "?")
+        n = info.get("n")
+        label = SOURCE_STATUS_VI.get(status, status)
+        if status in ("ok", "stale") and n:
+            ok_names.append(f"{source_vi(src)} {n}")
+            value = f"{n} tin bán" + (f" ({label})" if status != "ok" else "")
+        elif status == "ok":
+            value = "đã tìm, không có tin bán món này"
+        else:
+            value = label
+        items.append(ev(source_vi(src), value, src, as_of=info.get("stale_from")))
+    when = data.get("fetched_at")
+    if when:
+        items.append(ev("Giờ đọc dữ liệu", when[:16].replace("T", " ")))
+    n_offers = len(data.get("offers", []))
+    if not n_offers:
+        return step("sources", "fail", "Chưa nguồn nào có tin bán cho món này.", items,
+                    "Cần ít nhất 1 tin bán có giá mới đi tiếp.")
+    return step("sources", "pass", f"{n_offers} tin bán từ {', '.join(ok_names) or 'các nguồn'}.", items,
+                "Cần ít nhất 1 tin bán có giá mới đi tiếp.")
+
+
+def match_step(query: str, rows: list[dict], same: list[dict], junk: list[dict]) -> dict:
+    """How many listings are the exact product, and why the others were set aside."""
+    variant = [r for r in rows if r["match"] == "VARIANT"]
+    other = [r for r in rows if r["match"] == "DIFFERENT"]
+    items = [ev("Khớp đúng sản phẩm", f"{len(same)} tin")]
+    if variant:
+        items.append(ev("Khác biến thể (cũ, xách tay, khác dung lượng)", f"{len(variant)} tin, đã tách ra"))
+    if other:
+        items.append(ev("Khác sản phẩm hoặc phụ kiện", f"{len(other)} tin, đã loại"))
+    for r in sorted(junk, key=lambda r: r["price"])[:2]:
+        items.append(ev("Giá thấp bất thường, đã loại", f"{vnd(r['price'])} · {r['seller']}", r.get("source"),
+                        r.get("url")))
+    rule = (f"Tin bán phải trùng số model, dung lượng, phiên bản, tình trạng (mới/cũ) và nguồn hàng (chính hãng/xách "
+            f"tay). Tin rẻ hơn {round(LOW_PRICE_ANY * 100)}% giá giữa, hoặc rẻ hơn {round(LOW_PRICE_UNOFFICIAL * 100)}% "
+            f"khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc phụ kiện.")
+    if not same:
+        why = "chỉ còn tin giá thấp bất thường" if junk else "không tin nào khớp đúng sản phẩm và biến thể"
+        return step("match", "fail", f"Không đủ bằng chứng là cùng sản phẩm: {why}.", items, rule)
+    return step("match", "pass", f"{len(same)} tin bán khớp đúng “{query}”; "
+                f"{len(rows) - len(same)} tin khác đã được tách hoặc loại.", items, rule)
+
+
+def price_step(best: dict, same: list[dict], other: dict | None) -> dict:
+    """Best price among matched offers, the middle price, and whether the price was read on the seller's own page.
+
+    `other`: when the chosen price is unconfirmed, the cheapest confirmed one in the same seller group (a fallback the
+    user can rely on); when the chosen price is confirmed, a cheaper unconfirmed one (worth a look, not relied on)."""
+    med = statistics.median(r["price"] for r in same)
+    prices = sorted(r["price"] for r in same)
+    sellers = len({r["seller"] for r in same})
+    confirmed = not best.get("price_is_reference")
+    items = [
+        ev("Giá chọn", f"{vnd(best['price'])} tại {best['seller']}", best.get("source"), best.get("url"),
+           best.get("fetched_at")),
+        ev("Khoảng giá của tin bán đúng sản phẩm", f"{vnd(prices[0])} đến {vnd(prices[-1])}, giá giữa {vnd(med)} "
+           f"({len(same)} tin, {sellers} nơi bán)"),
+        ev("Cách đọc giá", "trên trang của nơi bán" if confirmed else f"qua trang so sánh {source_vi(best.get('source'))}, "
+           "chưa thấy trên trang của nơi bán"),
+    ]
+    if other is not None and other.get("price_is_reference"):
+        items.append(ev("Có nơi báo rẻ hơn, chưa xác nhận", f"{vnd(other['price'])} tại {other['seller']}",
+                        other.get("source"), other.get("url")))
+    elif other is not None:
+        items.append(ev("Giá đã xác nhận thấp nhất cùng nhóm nơi bán", f"{vnd(other['price'])} tại {other['seller']}",
+                        other.get("source"), other.get("url"), other.get("fetched_at")))
+    diff = (best["price"] - med) / med if med else 0
+    where = "ngang giá giữa" if abs(diff) < 0.01 else (f"thấp hơn giá giữa {round(-diff * 100)}%" if diff < 0 else
+                                                       f"cao hơn giá giữa {round(diff * 100)}%")
+    rule = ("Chọn trong nhóm nơi bán đáng tin nhất (chính hãng, rồi uy tín) nơi rẻ nhất; giá đọc trên trang của nơi "
+            "bán được ưu tiên khi chỉ đắt hơn tối đa 3%. Giá chưa gồm phí ship và mã giảm giá.")
+    if not confirmed:
+        return step("price", "warn", f"{vnd(best['price'])} ({where}), nhưng giá chỉ thấy qua trang so sánh.", items, rule)
+    return step("price", "pass", f"{vnd(best['price'])} tại {best['seller']}, {where}.", items, rule)
+
+
+def seller_step(best: dict, reasons: list[str], tier: int) -> dict:
+    """Why the chosen seller can (or cannot yet) be trusted."""
+    label = {2: "nơi bán chính hãng", 1: "nơi bán uy tín", 0: "nơi bán chưa xác minh"}[tier]
+    items = [ev("Nơi bán", best["seller"], best.get("source"), best.get("url")),
+             ev("Mức tin cậy", f"{label} (điểm {best['trust']}/100)")]
+    items += [ev("Căn cứ", r) for r in reasons]
+    rule = (f"Chính hãng: chuỗi hoặc gian hàng chính hãng có trong danh sách của bot, hoặc sàn gắn huy hiệu chính hãng. "
+            f"Uy tín: từ {TRUSTED_SELLER}/100 điểm (nền 30, sàn ghi hàng chính hãng +15, từ 4,5 sao trên ít nhất 20 "
+            "đánh giá +10, giá chỉ thấy qua trang so sánh -10). Đây là các dấu hiệu bot đọc được, không phải lời bảo "
+            "đảm về shop.")
+    if tier == 0:
+        return step("seller", "warn", f"{best['seller']} là {label}.", items, rule)
+    return step("seller", "pass", f"{best['seller']} là {label}.", items, rule)
+
+
+def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
+    """Quality evidence: only reviews of the matched listings count; too few reviews with content -> no quality claim."""
+    items = [ev("Đánh giá của các tin bán đúng sản phẩm", f"{rv.get('n', 0)} đánh giá trên {n_listings} tin bán")]
+    if n_dropped:
+        items.append(ev("Bỏ qua", f"{n_dropped} đánh giá của tin bán khác biến thể, phụ kiện hoặc giá bất thường"))
+    rule = (f"Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá ít nội dung bị giảm trọng số, đánh giá khả "
+            f"nghi (tuyển cộng tác viên, lặp nguyên văn) bị bỏ. Cần ít nhất {REVIEW_MIN_TRUSTED} đánh giá có nội dung "
+            f"mới kết luận chất lượng: từ {str(REVIEW_GOOD_AVG).replace('.', ',')} sao là tốt, dưới "
+            f"{str(REVIEW_BAD_AVG).replace('.', ',')} sao là không nên mua.")
+    if not rv.get("n"):
+        return step("reviews", "warn", "Chưa có đánh giá của tin bán đúng sản phẩm, nên bot chưa nói gì về chất lượng.",
+                    items, rule)
+    labels = rv.get("labels", {})
+    items.append(ev("Có nội dung / ít nội dung / khả nghi",
+                    f"{labels.get('TRUSTED_INFORMATIVE', 0)} / {labels.get('LOW_INFO', 0)} / {labels.get('SUSPICIOUS', 0)}"))
+    if rv.get("weighted_avg") is not None:
+        items.append(ev("Điểm", f"{rv['raw_avg']}★ thô, {rv['weighted_avg']}★ sau khi lọc"))
+    for c in rv.get("complaints", [])[:2]:
+        items.append(ev(f"Chê {c['rating']}★", c["quote"], c.get("source")))
+    for p in rv.get("praise", [])[:1]:
+        items.append(ev(f"Khen {p['rating']}★", p["quote"], p.get("source")))
+    trusted = rv.get("trusted_n", 0)
+    if trusted < REVIEW_MIN_TRUSTED:
+        return step("reviews", "warn", f"Mới có {trusted}/{REVIEW_MIN_TRUSTED} đánh giá có nội dung, chưa đủ để kết "
+                    "luận chất lượng.", items, rule)
+    avg = rv["weighted_avg"]
+    if avg < REVIEW_BAD_AVG:
+        return step("reviews", "fail", f"{trusted} đánh giá có nội dung, điểm sau khi lọc chỉ {avg}★.", items, rule)
+    if avg < REVIEW_GOOD_AVG:
+        return step("reviews", "warn", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {avg}★: tạm được, chưa tốt.",
+                    items, rule)
+    return step("reviews", "pass", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {avg}★.", items, rule)
+
+
+def verdict_step(verdict_vi: str, confidence: str, basis: list[str], missing: list[str]) -> dict:
+    """The conclusion, which evidence it rests on, and which evidence is still missing."""
+    items = [ev("Dựa trên", b) for b in basis] + [ev("Còn thiếu", m) for m in missing]
+    status = "pass" if not missing else "warn"
+    return step("verdict", status, f"{verdict_vi} (độ tin cậy {confidence}).", items,
+                "“Mua ngay” chỉ khi mọi bước đều có bằng chứng: đúng sản phẩm, giá đọc trên trang nơi bán, nơi bán "
+                "đáng tin và đủ đánh giá tốt. Thiếu bước nào thì bot nói “Cần kiểm thêm” và ghi rõ thiếu gì.")
+
+
+def short(steps: list[dict]) -> list[dict]:
+    """Compact form for the LLM: title, status, summary only (no quotes, no URLs)."""
+    return [{"check": s["title"], "status": s["status"], "found": s["summary"]} for s in steps]

@@ -28,6 +28,7 @@ MAX_DISCUSSION_TURNS = 3
 VERDICT_VI = {
     "MUA_NGAY": "Mua ngay",
     "MUA_CHO_KHAC": "Mua ở chỗ khác",
+    "CAN_KIEM_THEM": "Cần kiểm thêm",
     "CHO": "Chờ",
     "KHONG_MUA": "Không nên mua",
     "CHUA_DU_DU_LIEU": "Chưa đủ dữ liệu",
@@ -67,6 +68,16 @@ WORK_HOURS_PER_DAY = 8
 LOW_PRICE_ANY = 0.5         # < 50% of median: refill/accessory/mis-match, even from an official store
 LOW_PRICE_UNOFFICIAL = 0.7  # < 70% of median from a non-official seller: likely fake/used
 TRUSTED_SELLER = 40         # seller_trust at or above this ranks above unknown sellers
+
+# Evidence gates of the shopping verdict (evidence.py, shop.recommend). "Mua ngay" needs every gate passed; a gate
+# that has too little evidence gives "Cần kiểm thêm" and says which evidence is missing.
+# Every value except REVIEW_GOOD_AVG was already in shop.py before 01/12 (team values, moved here unchanged).
+# REVIEW_GOOD_AVG was picked by Claude on 01/12 and nobody has reviewed it yet.
+REVIEW_MIN_TRUSTED = 3      # reviews with real content needed before the bot says anything about quality
+REVIEW_BAD_AVG = 3.5        # adjusted rating below this, on enough reviews -> "Không nên mua"
+REVIEW_GOOD_AVG = 4.0       # adjusted rating at or above this, on enough reviews -> quality gate passed
+OTHER_SHOP_SAVING = 0.03    # the user's link costs at least 3% more than a trusted confirmed offer -> "Mua ở chỗ khác"
+OTHER_SHOP_TRUST = 70       # the user's link seller scores under this while a trusted offer exists -> "Mua ở chỗ khác"
 
 # Price bands for alternatives (fractions of the search cap), so a swap stays a real option, not a toy-tier item.
 ALT_MIN_SHARE_OF_SAFE = 0.25  # alternatives within safe_to_spend must cost at least 25% of it

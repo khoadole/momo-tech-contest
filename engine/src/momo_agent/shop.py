@@ -13,7 +13,11 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-from .constants import LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, TRUSTED_SELLER
+from . import evidence
+from .constants import (
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
+    REVIEW_MIN_TRUSTED, TRUSTED_SELLER, VERDICT_VI,
+)
 
 DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
 
@@ -119,8 +123,27 @@ store shop qua tang kem hop full box sp san pham loai 1 chiec cai bo set combo d
 den xanh dam hong vang bac xam do tim titan nhat sang toi trong suot""".split())
 
 
+# Words about paying, timing or budget, not about the product. Their numbers ("3 tháng", "dưới 5 triệu") must not be
+# read as model numbers: "airpods pro 2 trả sau 3 tháng" asks about "airpods pro 2" (bug seen 01/12: it resolved to
+# nothing, so a session on another product answered about that other product).
+NOT_PRODUCT = re.compile(
+    r"\b\d+\s*(thang|ky|tuan|ngay|nam|lan)\b"
+    r"|\b(vi tra sau|tra sau|tra gop|tra truoc|tra ngay|tra thang|tien mat|mua dut|lai suat|khong lai)\b"
+    r"|\b(duoi|tam|khoang|tren|toi da|max|it hon|nhieu hon|re hon|dat hon)\s*\d+(?:[.,]\d+)?\s*(tr|trieu|k|nghin|ngan|cu|m)?\b"
+    r"|\b\d+(?:[.,]\d+)?\s*(trieu|nghin|ngan|cu)\b|\b\d+(?:[.,]\d+)?tr\b"
+    r"|\b(co nen mua|nen mua|duoc khong|the nao|ra sao|bao nhieu|o dau|mua o dau|gia bao nhieu)\b"
+)
+
+
+def product_words(text: str) -> str:
+    """The product part of a chat message (accent-folded): payment, timing and budget phrases removed."""
+    return re.sub(r"\s+", " ", NOT_PRODUCT.sub(" ", fold(text))).strip()
+
+
 def resolve(text: str) -> str | None:
     """Map a user product name or link onto a crawled query (MVP: 150 products); retries "iphone15" as "iphone 15"."""
+    if not re.search(r"https?://", text):
+        text = product_words(text)
     q = _resolve(text)
     if q is None and not re.search(r"https?://", text):
         split = re.sub(r"\b([a-z]{2,})(\d)", r"\1 \2", fold(text))  # glued brand+number: iphone15, wh1000xm5 (not 1000xm5)
@@ -176,6 +199,7 @@ def suggest(text: str, k: int = 3) -> list[str]:
     list[str]
         Up to k crawled query strings, best first; empty when nothing shares a meaningful word.
     """
+    text = product_words(text)
     words = {w for w in tokens(text) if w not in STOP}
     scored = []
     for q in set(_queries().values()):
@@ -249,6 +273,24 @@ def seller_trust(o: dict) -> int:
     if o.get("price_is_reference"):
         s -= 10  # price seen via an aggregator, not confirmed on the seller's page
     return max(0, min(100, s))
+
+
+def trust_reasons(o: dict) -> list[str]:
+    """The signals behind seller_trust, in words, so the user sees why a seller ranks where it does."""
+    out = []
+    if o.get("seller") in OFFICIAL:
+        out.append(f"{o['seller']} nằm trong danh sách chuỗi và gian hàng chính hãng của bot")
+    elif o.get("official"):
+        out.append(f"{evidence.source_vi(o.get('source'))} gắn huy hiệu gian hàng chính hãng")
+    if o.get("authentic"):
+        out.append(f"{evidence.source_vi(o.get('source'))} ghi sản phẩm là hàng chính hãng")
+    if (o.get("rating") or 0) >= 4.5 and (o.get("review_count") or 0) >= 20:
+        out.append(f"tin bán được {o['rating']}★ trên {o['review_count']} đánh giá")
+    elif o.get("rating") and o.get("review_count"):
+        out.append(f"tin bán được {o['rating']}★ trên {o['review_count']} đánh giá (chưa đủ mức 4,5★ / 20 đánh giá)")
+    if o.get("price_is_reference"):
+        out.append("giá chỉ thấy qua trang so sánh, chưa thấy trên trang của nơi bán")
+    return out or ["bot chưa đọc được dấu hiệu nào về nơi bán này"]
 
 
 PROMO = re.compile(r"tra cong|tuyen (ctv|cong tac)|nhom zalo|inbox|ket ban|\b0\d{9}\b|kiem tien|link (o|trong) bio")
@@ -340,11 +382,16 @@ def review_summary(reviews: list[dict]) -> dict:
         "effective_n": round(wsum, 1),
         "raw_avg": round(statistics.mean(r["rating"] for r in deduped), 2),
         "weighted_avg": smoothed_avg,
-        "insufficient_trusted": trusted_n < 3,
+        "insufficient_trusted": trusted_n < REVIEW_MIN_TRUSTED,
         "labels": counts,
-        "complaints": [{"rating": r["rating"], "quote": (r["content"] or "")[:180], "review_id": r["review_id"]} for r in complaints[:3]],
-        "praise": [{"rating": r["rating"], "quote": (r["content"] or "")[:180], "review_id": r["review_id"]} for r in praise[:2]],
+        "complaints": [_quote(r) for r in complaints[:3]],
+        "praise": [_quote(r) for r in praise[:2]],
     }
+
+
+def _quote(r: dict) -> dict:
+    return {"rating": r["rating"], "quote": (r["content"] or "")[:180], "review_id": r.get("review_id"),
+            **({"source": r["source"]} if r.get("source") else {})}
 # ---------- recommendation ----------
 
 @dataclass
@@ -359,32 +406,74 @@ class Card:
     caveats: list[str] = field(default_factory=list)
     confidence: str = "thấp"
     coverage: dict = field(default_factory=dict)
+    steps: list[dict] = field(default_factory=list)  # evidence trail, see evidence.py
+    missing: list[str] = field(default_factory=list)  # evidence the verdict still lacks, in words
 
 
 def _vnd(x) -> str:
     return f"{int(x):,}đ".replace(",", ".")
 
 
+def _stop(card: Card, failed_key: str, reason: str) -> Card:
+    """A gate failed: no later check runs and the verdict stays "Chưa đủ dữ liệu"."""
+    card.reasons.append(reason)
+    card.missing.append(reason)
+    evidence.skip_after(card.steps, failed_key)
+    card.steps.append(evidence.verdict_step(VERDICT_VI[card.verdict], card.confidence, [], [reason]))
+    return card
+
+
+def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
+    """Caveats derived from the data actually used (sources that gave nothing, how the price was read)."""
+    out = []
+    if junk:
+        r = min(junk, key=lambda r: r["price"])
+        out.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}), thấp bất thường so với mặt bằng; nguy cơ hàng giả, "
+                   "cũ hoặc phụ kiện nên đã loại.")
+    missing = [evidence.source_vi(s) for s, v in data["sources"].items() if v.get("status") not in ("ok", "stale") or
+               not v.get("n")]
+    if missing:
+        out.append(f"Chưa có tin bán từ {', '.join(missing)} cho món này.")
+    stale = [f"{evidence.source_vi(s)} (đọc lúc {(v.get('stale_from') or '')[11:16]})" for s, v in data["sources"].items()
+             if v.get("status") == "stale"]
+    if stale:
+        out.append(f"Giá {', '.join(stale)} là bản đọc trước đó, có thể đã đổi.")
+    out.append("Giá chưa gồm phí ship và mã giảm giá; kiểm lại trên trang bán trước khi trả tiền.")
+    out.append("Chưa có lịch sử giá nên bot không kết luận “nên chờ sale”.")
+    return out
+
+
 def recommend(data: dict, user_offer_url: str | None = None) -> Card:
+    """Run the evidence-gated checks on one product's crawled data and return the decision card.
+
+    Order: sources -> match -> price -> seller -> reviews -> verdict. A check with no usable evidence stops the chain
+    ("Chưa đủ dữ liệu"). "Mua ngay" needs every check passed; otherwise the card says "Cần kiểm thêm" and lists what is
+    missing in `card.missing`. Each check leaves one step in `card.steps` (evidence.py).
+    """
     q = data["query"]
+    card = Card(verdict="CHUA_DU_DU_LIEU", query=q, coverage=data["sources"])
+
+    # [01]: Sources: any priced offer at all?
+    card.steps.append(evidence.sources_step(data))
+    if not data["offers"]:
+        return _stop(card, "sources", "Chưa nguồn nào có tin bán cho món này.")
+
+    # [02]: Match: exact product and variant only, then drop abnormally cheap listings
     rows = []
     for o in data["offers"]:
-        lvl = match(q, o["name"])
-        rows.append({**{k: o.get(k) for k in ("source", "seller", "name", "price", "url", "price_is_reference", "rating", "review_count")},
-                     "match": lvl, "trust": seller_trust(o), "official": is_official(o)})
+        rows.append({**{k: o.get(k) for k in ("id", "source", "seller", "name", "price", "url", "price_is_reference",
+                                              "rating", "review_count", "fetched_at")},
+                     "match": match(q, o["name"]), "trust": seller_trust(o), "official": is_official(o),
+                     "reasons": trust_reasons(o)})
     same = [r for r in rows if r["match"] == "SAME"]
-    card = Card(verdict="CHUA_DU_DU_LIEU", query=q, coverage=data["sources"])
     card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
                       "why": "khác biến thể (cũ/xách tay/dung lượng)" if r["match"] == "VARIANT" else "khác sản phẩm/phụ kiện"}
                      for r in rows if r["match"] != "SAME"][:6]
-    card.reviews = review_summary(data["reviews"])
-    if not same:
-        card.reasons.append("Không tìm thấy nơi bán nào khớp đúng sản phẩm và biến thể.")
-        return card
-
     junk = []
     for _ in range(3):  # junk listings drag the median down; re-flag against the median of what's left
         rest = [r for r in same if r not in junk]
+        if not rest:
+            break
         med = statistics.median(r["price"] for r in rest)
         for r in rest:
             # official store 30-50% under median = a deal; under 50% = almost always a refill/accessory mis-match
@@ -397,61 +486,111 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
                       "why": "giá thấp bất thường (nghi hàng giả/phụ kiện/cũ)"} for r in junk] + card.excluded
     same = [r for r in same if r not in junk]
+    card.steps.append(evidence.match_step(q, rows, same, junk))
     if not same:
-        card.reasons.append("Chỉ thấy tin bán giá thấp bất thường, không có nơi bán đáng tin.")
-        return card
+        reason = ("Chỉ thấy tin bán giá thấp bất thường, không có nơi bán đáng tin." if junk
+                  else "Không tìm thấy nơi bán nào khớp đúng sản phẩm và biến thể.")
+        return _stop(card, "match", reason)
+
+    # [03]: Price: most trusted seller group first, then the cheapest; a price read on the seller's own page wins
+    # when it is within OTHER_SHOP_SAVING of the cheapest (a comparison-site price may be stale or a wrong match)
     med = statistics.median(r["price"] for r in same)
     pool = [r for r in same if not r["price_flag"]] or same
-    tier = lambda r: seller_tier(r["official"], r["trust"])  # seller identity first; an aggregator price only breaks ties
-    best = min(pool, key=lambda r: (-tier(r), r["price"]))  # most trusted seller group first, then cheapest
-    confirmed = min((r for r in pool if tier(r) == tier(best) and not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
+    tier = lambda r: seller_tier(r["official"], r["trust"])
+    top = [r for r in pool if tier(r) == max(tier(x) for x in pool)]
+    cheapest = min(top, key=lambda r: r["price"])
+    confirmed = min((r for r in top if not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
+    best = confirmed if confirmed and confirmed["price"] <= cheapest["price"] * (1 + OTHER_SHOP_SAVING) else cheapest
+    other = confirmed if best is not confirmed else (cheapest if cheapest is not best else None)
     card.best = best
     cheapest_per_seller = {}
     for r in sorted(same, key=lambda r: r["price"]):
         cheapest_per_seller.setdefault(r["seller"], r)
     card.offers = list(cheapest_per_seller.values())[:8]
-    cheap_risky = junk
+    card.steps.append(evidence.price_step(best, same, other))
 
-    rv = card.reviews
-    if rv.get("trusted_n", 0) >= 3 and rv.get("weighted_avg") is not None and rv["weighted_avg"] < 3.5:
-        card.verdict = "KHONG_MUA"
-        card.reasons.append(f"Điểm review hiệu chỉnh chỉ {rv['weighted_avg']}★ (thô {rv['raw_avg']}★).")
-    elif user_offer_url and (mine := next((r for r in same if r["url"] and r["url"].split("?")[0] in user_offer_url), None)) \
-            and (best["price"] < 0.97 * mine["price"] or mine["trust"] < 70):
-        card.verdict = "MUA_CHO_KHAC"
-        card.reasons.append(f"Link bạn gửi {_vnd(mine['price'])} ({mine['seller']}); {best['seller']} bán {_vnd(best['price'])}.")
+    # [04]: Seller
+    card.steps.append(evidence.seller_step(best, best["reasons"], tier(best)))
+
+    # [05]: Reviews of the matched listings only (accessory, variant and junk listings say nothing about this product)
+    src_by_id = {r["id"]: r["source"] for r in same if r.get("id") is not None}
+    reviews = [{**r, "source": r.get("source") or src_by_id[r["product_id"]]} for r in data["reviews"]
+               if r.get("product_id") in src_by_id]
+    rv = card.reviews = review_summary(reviews)
+    card.steps.append(evidence.reviews_step(rv, sum(1 for r in same if r.get("id") in src_by_id),
+                                            len(data["reviews"]) - len(reviews)))
+
+    # [06]: Verdict from the gates
+    price_ok = not best.get("price_is_reference")
+    seller_ok = tier(best) >= 1
+    enough_reviews = rv.get("trusted_n", 0) >= REVIEW_MIN_TRUSTED and rv.get("weighted_avg") is not None
+    quality_ok = enough_reviews and rv["weighted_avg"] >= REVIEW_GOOD_AVG
+    mine = next((r for r in rows if r["url"] and user_offer_url and r["url"].split("?")[0] in user_offer_url), None)
+    better = None
+    if mine is not None:
+        better = min((r for r in pool if not r.get("price_is_reference") and tier(r) >= 1 and r is not mine),
+                     key=lambda r: (-tier(r), r["price"]), default=None)
+
+    basis = [f"{len(same)} tin bán khớp đúng sản phẩm, giá giữa {_vnd(med)}"]
+    if not price_ok:
+        card.missing.append(f"giá chỉ thấy qua trang so sánh {evidence.source_vi(best.get('source'))}, chưa thấy trên "
+                            "trang của nơi bán")
     else:
+        basis.append(f"giá {_vnd(best['price'])} đọc trên trang của {best['seller']}")
+    if not seller_ok:
+        card.missing.append(f"{best['seller']} chưa có dấu hiệu là nơi bán chính hãng hay uy tín")
+    else:
+        basis.append(f"{best['seller']} là nơi bán {'chính hãng' if tier(best) == 2 else 'uy tín'} "
+                     f"({best['reasons'][0]})")
+    if not enough_reviews:
+        card.missing.append(f"mới có {rv.get('trusted_n', 0)}/{REVIEW_MIN_TRUSTED} đánh giá có nội dung về đúng "
+                            "sản phẩm này")
+    elif not quality_ok and rv["weighted_avg"] >= REVIEW_BAD_AVG:
+        card.missing.append(f"điểm đánh giá sau khi lọc {evidence.star(rv['weighted_avg'])}, chưa tới "
+                            f"{evidence.star(REVIEW_GOOD_AVG)}")
+    if enough_reviews:
+        basis.append(f"{rv['trusted_n']} đánh giá có nội dung, {evidence.star(rv['weighted_avg'])} sau khi lọc")
+
+    if enough_reviews and rv["weighted_avg"] < REVIEW_BAD_AVG:
+        card.verdict = "KHONG_MUA"
+        card.reasons.append(f"Điểm đánh giá sau khi lọc chỉ {evidence.star(rv['weighted_avg'])} (thô "
+                            f"{evidence.star(rv['raw_avg'])}) trên {rv['trusted_n']} đánh giá có nội dung.")
+    elif mine is not None and better is not None and (better["price"] < (1 - OTHER_SHOP_SAVING) * mine["price"]
+                                                       or (mine["trust"] < OTHER_SHOP_TRUST <= better["trust"])):
+        card.verdict = "MUA_CHO_KHAC"
+        card.reasons.append(f"Link bạn gửi {_vnd(mine['price'])} ({mine['seller']}); {better['seller']} bán "
+                            f"{_vnd(better['price'])}.")
+        basis.append(f"so với link bạn gửi: {mine['seller']} {_vnd(mine['price'])}")
+    elif price_ok and seller_ok and quality_ok:
         card.verdict = "MUA_NGAY"
+    else:
+        card.verdict = "CAN_KIEM_THEM"
+        card.reasons.append("Cần kiểm thêm: " + "; ".join(card.missing) + ".")
+
     card.reasons.append(f"Giá tốt nhất ở nơi đáng tin: {_vnd(best['price'])} tại {best['seller']}"
-                        + (" (giá tham khảo qua websosanh, cần xác nhận)" if best.get("price_is_reference") else "") + ".")
-    if best.get("price_is_reference") and confirmed:
-        card.reasons.append(f"Giá đã xác nhận trực tiếp thấp nhất: {_vnd(confirmed['price'])} tại {confirmed['seller']}.")
-    card.reasons.append(f"{len(same)} nơi bán khớp đúng sản phẩm; giá trung vị {_vnd(med)}.")
-    if cheap_risky:
-        r = min(cheap_risky, key=lambda r: r["price"])
-        card.caveats.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}) — thấp hơn {round((1 - LOW_PRICE_UNOFFICIAL) * 100)}% mặt bằng, nguy cơ hàng giả/cũ, đã loại.")
-    if rv.get("n"):
+                        + (f" (thấy qua {evidence.source_vi(best.get('source'))}, cần xác nhận trên trang bán)"
+                           if not price_ok else "") + ".")
+    if other is not None and other.get("price_is_reference"):
+        card.reasons.append(f"{other['seller']} báo {_vnd(other['price'])} qua {evidence.source_vi(other.get('source'))}, "
+                            "chưa xác nhận trên trang bán.")
+    elif other is not None:
+        card.reasons.append(f"Giá đã xác nhận trên trang bán thấp nhất: {_vnd(other['price'])} tại {other['seller']}.")
+    card.reasons.append(f"{len(same)} tin bán khớp đúng sản phẩm; giá giữa {_vnd(med)}.")
+    if enough_reviews:
         low = rv["labels"].get("LOW_INFO", 0) + rv["labels"].get("SUSPICIOUS", 0)
-        if rv.get("insufficient_trusted"):
-            card.caveats.append(
-                f"Chỉ có {rv.get('trusted_n', 0)}/{rv['n']} đánh giá có thông tin chi tiết; điểm {rv['weighted_avg']}★ chỉ để tham khảo."
-            )
-        else:
-            card.reasons.append(
-                f"Review: {rv['n']} đánh giá ({rv.get('trusted_n', 0)} có thông tin chi tiết, giảm trọng số {low} cái) → {rv['weighted_avg']}★."
-            )
-    
-    card.caveats.append("Chưa đủ 7 ngày lịch sử giá nên không kết luận 'nên chờ sale'.")
-    card.caveats.append("Shopee/Lazada không đọc trực tiếp được; giá Shopee (nếu có) là giá tham khảo.")
-    n_conf = sum(1 for r in same if not r.get("price_is_reference"))
-    card.confidence = (
-        "cao"
-        if n_conf >= 2 and rv.get("trusted_n", 0) >= 5
-        else ("trung bình" if len(same) >= 2 else "thấp")
-    )
-    
-    if best.get("price_is_reference"):
-        card.confidence = "thấp"  # headline price not confirmed on the seller's own page
+        card.reasons.append(f"Đánh giá: {rv['n']} cái ({rv['trusted_n']} có nội dung, giảm trọng số {low} cái), "
+                            f"còn {evidence.star(rv['weighted_avg'])} sau khi lọc.")
+    card.caveats = _caveats(data, best, junk)
+
+    # [07]: Confidence follows the evidence: confirmed prices from 2+ places and 5+ content reviews for "cao"
+    n_conf = len({r["seller"] for r in same if not r.get("price_is_reference")})
+    if price_ok and seller_ok and n_conf >= 2 and rv.get("trusted_n", 0) >= 5:
+        card.confidence = "cao"
+    elif price_ok and (len(same) >= 2 or enough_reviews):
+        card.confidence = "trung bình"
+    else:
+        card.confidence = "thấp"
+    card.steps.append(evidence.verdict_step(VERDICT_VI[card.verdict], card.confidence, basis, card.missing))
     return card
 
 # Ordered from specific sub-types to broader ones so earbuds never match speakers

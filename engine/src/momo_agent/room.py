@@ -1,15 +1,16 @@
 """What the two agents say in one chat turn: routing (select_handler), the @muasam + @taichinh room
 (RoomState), and the single-purpose handlers (watchlist, compare, cheaper). No HTTP or storage setup here."""
+import json
 import re
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
-from . import finance, linkcheck, llm, memory, prompts, shop
+from . import evidence, finance, linkcheck, llm, memory, prompts, shop
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHEAPER_HINTS, CHECK_VI, COMPARE_HINTS,
-    FIN_VI, LIST_WATCHLIST_HINTS, MAX_DISCUSSION_TURNS, REJECT_STOPWORDS, REJECTION_CUES, SAVE_WATCHLIST_HINTS,
-    STRATEGY_VI, VERDICT_VI,
+    FIN_VI, LIST_WATCHLIST_HINTS, MAX_DISCUSSION_TURNS, REJECT_STOPWORDS, REJECTION_CUES, REVIEW_MIN_TRUSTED,
+    SAVE_WATCHLIST_HINTS, STRATEGY_VI, VERDICT_VI,
 )
 
 EXAMPLES = ["iphone 15 128gb", "nồi chiên không dầu philips hd9252", "tai nghe sony wh-1000xm5 có nên mua không?",
@@ -58,14 +59,80 @@ def _check(ctx: "ChatContext", price: int, category: str | None) -> finance.Fina
     return finance.check(price, ctx.persona, ctx.payment, ctx.months, strategy=ctx.strategy, category=category)
 
 
+def _card_steps(ctx: "ChatContext", card: shop.Card) -> list[dict]:
+    """The whole evidence trail: what the bot understood, the link check, then shop.recommend's checks."""
+    url = ctx.session.get("url")
+    asked = ctx.session.get("asked") or url or card.query
+    listing = None
+    if url:
+        listing = next((o for o in ctx.session["data"]["offers"]
+                        if o.get("url") and o["url"].split("?")[0] in url), None)
+    steps = [evidence.product_step(asked, card.query, bool(url), listing)]
+    if url:
+        steps.append(evidence.link_step(linkcheck.check_message(url), linkcheck.parse(url).host))
+    else:
+        steps.append(evidence.skipped("link", "Bạn gõ tên món, không gửi link."))
+    return steps + card.steps
+
+
+def _advisor_fallback(card: shop.Card, final: str) -> str:
+    """Rule-written reply for @muasam (no LLM, or the LLM's text failed _advisor_text_ok)."""
+    best = card.best
+    where = f"{best['seller']} {_vnd(best['price'])}" if best else ""
+    if card.verdict == "MUA_NGAY":
+        head = f"Mua được ở {where}: mình đã đủ bằng chứng ở mọi bước kiểm."
+    elif card.verdict == "CAN_KIEM_THEM":
+        head = f"Mình chưa chắc, vì {card.missing[0]}." if card.missing else "Mình chưa chắc, cần kiểm thêm."
+    elif card.verdict == "CHUA_DU_DU_LIEU":
+        head = f"Mình chưa đủ dữ liệu để kết luận: {card.reasons[0][:1].lower() + card.reasons[0][1:]}"
+    else:
+        head = f"{VERDICT_VI[card.verdict]}."
+    if final != card.verdict:  # @taichinh's wallet check changed the final verdict (e.g. wait for payday)
+        head = f"{VERDICT_VI[final]} (theo ví của bạn). Về món hàng: {head[:1].lower() + head[1:]}"
+    rest = [r for r in card.reasons if not r.startswith("Cần kiểm thêm")][:2]
+    return " ".join([head, *rest])
+
+
+# Phrases @muasam must never write, whatever the verdict (accent-folded): the rules cannot prove any of them.
+NEVER_SAY = ("an toan tuyet doi", "dam bao chinh hang", "chac chan chinh hang", "100% chinh hang", "khong co rui ro",
+             "yen tam tuyet doi", "cam ket chinh hang")
+QUALITY_CLAIM = re.compile(r"chat luong (rat )?(tot|on|cao|xin)|danh gia (rat )?(tot|cao)|review (rat )?(tot|cao)"
+                           r"|duoc khen|ai cung khen|ben bi")
+MONEY = re.compile(r"\d{1,3}(?:\.\d{3})+\s?(?:đ|đồng|vnđ|vnd)|\d+(?:[.,]\d+)?\s?(?:triệu|tr|nghìn|ngàn|k)\b", re.I)
+
+
+def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool) -> bool:
+    """Code checks Claude's wording against the verdict code decided: no stronger verdict, no quality claim without
+    enough reviews, no promise the rules cannot keep, and every money amount copied from the facts."""
+    raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
+    text = shop.fold(raw)
+    if any(p in text for p in NEVER_SAY):
+        return False
+    if final != "MUA_NGAY" and re.search(r"(?<!chua nen )(?<!khong nen )(?<!dung )(?<!truoc khi )\bmua ngay\b"
+                                         r"|\bcu (yen tam )?mua\b|\bchot don\b|\byen tam mua\b", text):
+        return False
+    if final != "KHONG_MUA" and "khong nen mua" in text and "khong nen mua ngay" not in text:
+        return False
+    if not quality_known and QUALITY_CLAIM.search(text):
+        return False
+    return all(m.group(0).replace(" ", "") in facts_json.replace(" ", "") for m in MONEY.finditer(raw))
+
+
 def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task: str | None = None) -> dict:
     """@muasam verdict card on the session product (Turn 1)."""
     data = ctx.session["data"]
+    steps = _card_steps(ctx, card)
     card_dict = asdict(card) | {"fetched_at": data["fetched_at"], "category": data.get("category"),
-                                "final_verdict": final, "final_verdict_vi": VERDICT_VI[final]}
-    fallback = f"{VERDICT_VI[final]}. " + " ".join(card.reasons[:3]) + (f" {card.caveats[0]}" if card.caveats else "")
-    facts = {k: card_dict[k] for k in ("final_verdict_vi", "best", "reasons", "caveats", "confidence", "reviews", "category")}
+                                "final_verdict": final, "final_verdict_vi": VERDICT_VI[final], "steps": steps}
+    quality_known = not card.reviews.get("insufficient_trusted", True)
+    facts = {k: card_dict[k] for k in ("final_verdict_vi", "best", "reasons", "caveats", "confidence", "category")}
     facts |= {
+        # Gate in code, not in the prompt: without enough reviews Claude gets no rating and no quotes to praise.
+        "reviews": card.reviews if quality_known else {
+            "status": "chưa đủ đánh giá có nội dung để nói gì về chất lượng",
+            "reviews_with_content": card.reviews.get("trusted_n", 0), "needed": REVIEW_MIN_TRUSTED},
+        "missing_evidence": card.missing,
+        "checks_done": evidence.short(steps),
         "other_offers": _brief(card.offers),
         "excluded": _brief(card.excluded),
         "sources": {s: v.get("n", v["status"]) for s, v in data["sources"].items()},
@@ -74,9 +141,14 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
         "user_payment_intent": {"method": ctx.payment, "months": ctx.months, "handled_by": "finance"},
     }
     best_price = _vnd(card.best["price"]) if card.best else "N/A"
+    task = turn_task or prompts.TASK_ADVISOR_VERDICT
+    facts_json = json.dumps(facts, ensure_ascii=False, default=str)
+    reply = llm.say("advisor", facts, ctx.message, _advisor_fallback(card, final), turn_task=task,
+                    session_memory=_session_memory_view(ctx.session),
+                    check=lambda m: _advisor_text_ok(m, final, facts_json, quality_known))
     return {
         "agent": "advisor",
-        **_say(ctx, "advisor", facts, fallback, turn_task),
+        **reply,
         "structured_summary": f"{card.query}: {VERDICT_VI[final]}, giá tốt nhất {best_price}.",
         "card": card_dict,
     }
@@ -637,7 +709,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         if not query:
             yield _not_found(product_text)
             return
-        ctx.session.update(query=query, url=product_text if "http" in product_text else None)
+        ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = shop.crawl(query)
     elif not ctx.session.get("query"):
         yield _ask_product_prompt()

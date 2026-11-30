@@ -40,9 +40,12 @@ def test_review_labels():
 
 def test_recommend_drops_risky_cheap_offer():
     card = shop.recommend(shop.crawl("iphone 15 128gb"))
-    assert card.verdict == "MUA_NGAY" and card.best["official"]
+    assert card.best["official"]
     assert all(o["price"] > 1_000_000 for o in card.offers if not o["price_flag"])  # 99k "iPhone" listings never pass as a real offer
     assert all(o["match"] == "SAME" for o in card.offers)
+    # since 01/12 "Mua ngay" needs every evidence gate: this product has no review of a matched listing and its
+    # cheapest official price is seen only on websosanh, so the card says what is missing instead
+    assert card.verdict == "CAN_KIEM_THEM" and len(card.missing) == 2
 
 
 def test_finance_checks():

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from threading import Lock
 
 import anthropic
@@ -18,7 +19,7 @@ SERVER_FALLBACK = MODEL in {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fabl
 _client = None
 _client_lock = Lock()
 _disabled = False  # set once when no credentials: skip further calls instead of failing each time
-USAGE = {"calls": 0, "fallbacks": 0, "input_tokens": 0, "output_tokens": 0}
+USAGE = {"calls": 0, "fallbacks": 0, "guarded": 0, "input_tokens": 0, "output_tokens": 0}
 
 def _get_client() -> anthropic.Anthropic:
     """Thread-safe lazy initializer for the shared Anthropic client.
@@ -223,6 +224,7 @@ def say(
     turn_task: str | None = None,
     transcript: list[dict] | None = None,
     session_memory: dict | None = None,
+    check: Callable[[dict], bool] | None = None,
 ) -> dict:
     """Phrase an agent reply from structured facts, optional turn task, and bounded prior summaries.
 
@@ -242,6 +244,8 @@ def say(
         Prior messages emitted in the current group discussion loop.
     session_memory: dict | None
         Bounded cross-turn working memory (recent products, rejections, prior turns).
+    check: Callable[[dict], bool] | None
+        Code check of the LLM's {headline, points}; False -> the fallback text is used (counted in USAGE["guarded"]).
 
     Returns:
     -------
@@ -278,6 +282,10 @@ def say(
             msg["points"] = [p for p in msg.get("points", []) if p.strip()][:3]
         except json.JSONDecodeError:
             msg = None
+    if msg is not None and check is not None and not check(msg):
+        USAGE["guarded"] += 1
+        print(f"[llm] wording check failed, using the rule text: {msg.get('headline', '')[:120]}")
+        msg = None
     msg = msg or _split(fallback)
     return {"text": " ".join([msg["headline"], *msg["points"]]), **msg}
 
