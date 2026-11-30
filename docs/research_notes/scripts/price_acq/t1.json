@@ -1,0 +1,63 @@
+{
+ "tiki": [
+  "https://tiki.vn/api/v2/products?q=iphone%2015%20128gb&limit=5&page=1"
+ ],
+ "lazada": [
+  "https://www.lazada.vn/robots.txt",
+  "https://www.lazada.vn/catalog/?q=iphone+15+128gb&ajax=true"
+ ],
+ "sendo": [
+  "https://www.sendo.vn/robots.txt",
+  "https://www.sendo.vn/tim-kiem?q=iphone+15"
+ ],
+ "tgdd": [
+  "https://www.thegioididong.com/robots.txt",
+  "https://www.thegioididong.com/tim-kiem?key=iphone+15+128gb"
+ ],
+ "dmx": [
+  "https://www.dienmayxanh.com/robots.txt",
+  "https://www.dienmayxanh.com/tim-kiem?key=tu+lanh+samsung"
+ ],
+ "cellphones": [
+  "https://cellphones.com.vn/robots.txt"
+ ],
+ "fptshop": [
+  "https://fptshop.com.vn/robots.txt"
+ ],
+ "hoangha": [
+  "https://hoanghamobile.com/robots.txt"
+ ],
+ "phongvu": [
+  "https://phongvu.vn/robots.txt"
+ ],
+ "gearvn": [
+  "https://gearvn.com/robots.txt",
+  "https://gearvn.com/search?q=chuot+logitech+g102"
+ ],
+ "nguyenkim": [
+  "https://www.nguyenkim.com/robots.txt",
+  "https://www.nguyenkim.com/tim-kiem.html?tu-khoa=iphone+15"
+ ],
+ "hasaki": [
+  "https://hasaki.vn/robots.txt",
+  "https://hasaki.vn/catalogsearch/result/?q=kem+chong+nang+la+roche"
+ ],
+ "guardian": [
+  "https://www.guardian.com.vn/robots.txt"
+ ],
+ "bhx": [
+  "https://www.bachhoaxanh.com/robots.txt"
+ ],
+ "websosanh": [
+  "https://websosanh.vn/robots.txt",
+  "https://websosanh.vn/s/iphone+15+128gb"
+ ],
+ "metric": [
+  "https://metric.vn/robots.txt",
+  "https://metric.vn/"
+ ],
+ "beecost": [
+  "https://beecost.vn/robots.txt",
+  "https://beecost.vn/"
+ ]
+}

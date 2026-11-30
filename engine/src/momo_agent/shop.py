@@ -1,0 +1,578 @@
+"""Shopping data (stand-in for the crawler) + recommendation rules.
+
+Everything here is deterministic: the LLM never decides a match, a trust score or a verdict.
+Input contract = what the shopping agent would hand over: offers + raw reviews for one query.
+"""
+import json
+import os
+import re
+import statistics
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
+
+DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
+
+# ---------- text ----------
+
+def fold(s: str) -> str:
+    s = unicodedata.normalize("NFD", (s or "").lower().replace("đ", "d"))
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+def tokens(s: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", fold(s))
+
+
+ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng dan|dan man|day deo|hop dung|khoa an toan|silicon"
+                       r"|nut tai|dem tai|bo dung cu|ve sinh|gia do|tui dung|applecare|cap sac|day sac|cu sac|loi loc)\b")
+TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
+USED = re.compile(r"\bcu\b|like new|\b9\d%|da qua su dung|trung bay|refurb|tan trang|\bcpo\b|\bkich hoat\b|ban cu")
+GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\block\b")
+SIZE = re.compile(r"(\d+(?:[.,]\d+)?)\s?(tb|gb|ml|l|kg|g|inch|cm|mah|w)\b")
+# generic words that describe the category, colour or listing, not the model
+STOP = set("""chinh hang vn a vna moi 100 nguyen seal dien thoai di dong may tai nghe cho danh voi va the khong day bluetooth wireless
+true loa chuot ban phim tinh laptop xach bang sac cu adapter cong usb type c o cung gan ngoai vong deo tay thong minh kem chong nang
+sua duong da nuoc trang rua mat noi chien dau loc khi xay sinh to com hut bui cam ui hoi am sieu toc giat xa vai den xanh dam hong
+vang bac xam do tim titan nhat sang toi trong suot choang dau mau ban new bh bao hanh thang nam sale tro gia freeship mall official
+store shop qua tang tang kem hop full box sp san pham hang loai 1 chiec cai bo set combo duoc phien chi tiet lam""".split())
+
+TYPE_STOP = STOP | {"chinh", "hang", "vn", "moi", "ban", "gia", "re", "cao", "cap"}
+
+@dataclass
+class Attrs:
+    model: set[str]
+    digits: set[str]
+    tier: set[str]
+    sizes: set[str]
+    used: bool
+    grey: bool
+    accessory: bool
+
+
+CODE = re.compile(r"\b([a-z]{1,4})[- ](\d[a-z0-9]*)\b")  # WH-1000XM5, HD-9252 -> one token, so WF-1000XM5 can't pass
+
+
+def codes(folded: str) -> set[str]:
+    return {a + b for a, b in CODE.findall(folded)}
+
+
+def attrs(name: str) -> Attrs:
+    f = fold(name)
+    sizes = {f"{float(n.replace(',', '.')):g}{u}" for n, u in SIZE.findall(f)}
+    core = re.sub(r"\(.*?\)|\[.*?\]", " ", f)  # codes / promos in brackets are not the model name
+    t = [x for x in tokens(core) if not SIZE.fullmatch(x)]
+    model = {x for x in t if x not in STOP and x not in TIERS}
+    return Attrs(model=model, digits={x for x in model if any(c.isdigit() for c in x) and x not in {"4g", "5g"}}
+                 | {c for c in codes(core) if not SIZE.fullmatch(c)},
+                 tier={x for x in t if x in TIERS}, sizes=sizes, used=bool(USED.search(f)), grey=bool(GREY.search(f)),
+                 accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4])) or re.search(r"\b(danh )?cho\b", f) and ACCESSORY.search(f)))
+
+
+def match(anchor: str, other: str) -> str:
+    """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'."""
+    a, b = attrs(anchor), attrs(other)
+    if a.accessory != b.accessory:
+        return "DIFFERENT"
+    bt = set(tokens(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(other)))) | set(tokens(other)) | codes(fold(other))
+    overlap = len(a.model & bt) / len(a.model) if a.model else 0
+    if not a.digits <= bt or overlap < 0.6 or a.tier != b.tier:
+        return "DIFFERENT"
+    if (a.sizes and b.sizes and not (a.sizes <= b.sizes or b.sizes <= a.sizes)) or b.used != a.used or b.grey != a.grey:
+        return "VARIANT"
+    return "SAME"
+
+
+# ---------- data (the "crawled web") ----------
+
+@cache
+def _offers() -> list[dict]:
+    return [json.loads(l) for l in open(DATASET / "offers.jsonl", encoding="utf-8")]
+
+
+@cache
+def _reviews() -> dict[int, list[dict]]:
+    by: dict[int, list[dict]] = {}
+    for l in open(DATASET / "reviews.jsonl", encoding="utf-8"):
+        r = json.loads(l)
+        by.setdefault(r["product_id"], []).append(r)
+    return by
+
+
+@cache
+def _queries() -> dict[int, str]:
+    return {o["query_idx"]: o["query"] for o in _offers()}
+
+
+# words in STOP that are not a product type (so they can't gate a match): origin, promo, colours, filler
+NON_TYPE = set("""chinh hang vn a vna moi 100 nguyen seal cho danh voi va the khong mau new sale tro gia freeship mall official
+store shop qua tang kem hop full box sp san pham loai 1 chiec cai bo set combo duoc phien chi tiet lam bh bao hanh thang nam
+den xanh dam hong vang bac xam do tim titan nhat sang toi trong suot""".split())
+
+
+def resolve(text: str) -> str | None:
+    """Map a user product name or link onto a crawled query (MVP: 150 products); retries "iphone15" as "iphone 15"."""
+    q = _resolve(text)
+    if q is None and not re.search(r"https?://", text):
+        split = re.sub(r"\b([a-z]{2,})(\d)", r"\1 \2", fold(text))  # glued brand+number: iphone15, wh1000xm5 (not 1000xm5)
+        if split != fold(text):
+            q = _resolve(split)
+    return q
+
+
+def _resolve(text: str) -> str | None:
+    tiki_id = re.search(r"tiki\.vn/\S*?-p(\d+)\.html", text)
+    for o in _offers():
+        if (o.get("url") and o["url"].split("?")[0] in text) or (tiki_id and o["source"] == "tiki" and str(o["id"]) == tiki_id.group(1)):
+            return resolve(o["name"])  # the listing's own name, not the search it happened to show up in
+    m = re.search(r"https?://\S+", text)
+    all_words = set(tokens(re.sub(r"[-/_.]", " ", m.group(0)) if m else text)) - {"https", "http", "www", "vn", "com", "html"}
+    # category words ("tai nghe", "noi chien") don't identify a product, so they never count toward a match...
+    words = all_words - STOP
+    user_type = all_words & STOP - NON_TYPE
+    def model_key(ws):  # model numbers (not sizes, not long ids) + tier words must agree
+        return ({w for w in ws if any(c.isdigit() for c in w) and not SIZE.fullmatch(w) and not (w.isdigit() and len(w) >= 5)},
+                {w for w in ws if w in TIERS})
+    ud, ut = model_key(words)
+    best, score = None, 0.0
+    for q in _queries().values():
+        qa = set(tokens(q))
+        qt = qa - STOP
+        qd, qtier = model_key(qt)
+        if (ud and qd != ud) or qtier != ut:
+            continue
+        q_type = qa & STOP - NON_TYPE
+        if user_type and q_type and not user_type & q_type:  # ...but they do rule out the wrong kind of product
+            continue
+        s = len(qt & words) / len(qt | words) if words else 0
+        if qt <= words:
+            s += 1
+        if s > score:
+            best, score = q, s
+    return best if score >= 0.4 else None
+
+
+def suggest(text: str, k: int = 3) -> list[str]:
+    """Closest crawled products for a query we could not resolve (shared words, model numbers first).
+
+    Arguments:
+    -----------
+    text: str
+        The user's product words.
+    k: int
+        How many suggestions to return.
+
+    Returns:
+    -------
+    list[str]
+        Up to k crawled query strings, best first; empty when nothing shares a meaningful word.
+    """
+    words = {w for w in tokens(text) if w not in STOP}
+    scored = []
+    for q in set(_queries().values()):
+        common = words & set(tokens(q))
+        named = [w for w in common if len(w) >= 4 and not any(c.isdigit() for c in w)]  # "iphone", "sony"; not "lg", "14"
+        kind = (set(tokens(text)) & set(tokens(q)) & STOP) - NON_TYPE  # "noi com dien", "kem chong nang"
+        if named or len(kind) >= 2:
+            scored.append((len(named) * 2 + len(kind) + sum(1 for w in common if any(c.isdigit() for c in w)), q))
+    return [q for _, q in sorted(scored, key=lambda x: (-x[0], x[1]))[:k]]
+
+
+def crawl(query: str) -> dict:
+    """Return candidate offers, raw reviews, per-source status, and product category.
+
+    Arguments:
+    -----------
+    query: str
+        Canonical product query string.
+
+    Returns:
+    -------
+    dict
+        Crawled payload containing query, category, offers, reviews, sources, and fetched_at.
+    """
+    # [01]: Filter valid priced offers and matching Tiki reviews from in-memory dataset
+    offers = [o for o in _offers() if o["query"] == query and o.get("price")]
+    reviews = [r for o in offers if o["source"] == "tiki" for r in _reviews().get(o["id"], [])]
+    sources = Counter(o["source"] for o in offers)
+
+    # [02]: Expose product category so finance rules can apply envelopes and essential exemptions
+    category = offers[0].get("category") if offers else None
+
+    return {
+        "query": query,
+        "category": category,
+        "offers": offers,
+        "reviews": reviews,
+        "sources": {s: {"status": "ok", "n": sources.get(s, 0)} for s in ("tiki", "nguyenkim", "websosanh")}
+        | {"shopee": {"status": "blocked_use_reference_price"}, "lazada": {"status": "blocked_captcha"}},
+        "fetched_at": max((o["fetched_at"] for o in offers), default=None),
+    }
+
+# ---------- seller + review trust ----------
+
+OFFICIAL = {"Tiki Trading", "Nguyễn Kim", "nguyenkim.com", "thegioididong.com", "dienmayxanh.com", "cellphones.com.vn", "fptshop.com.vn",
+            "hoanghamobile.com", "mediamart.vn", "phongvu.vn", "hasaki.vn", "bachhoaxanh.com", "pharmacity.vn",
+            "dienmaycholon.com", "viettelstore.vn", "didongviet.vn", "topzone.vn", "nhathuoclongchau.com.vn", "guardian.com.vn"}
+
+
+def is_official(o: dict) -> bool:
+    return o.get("seller") in OFFICIAL or bool(o.get("official"))
+
+
+def seller_trust(o: dict) -> int:
+    s = 30
+    if is_official(o):
+        s += 40
+    if o.get("authentic"):
+        s += 15
+    if (o.get("rating") or 0) >= 4.5 and (o.get("review_count") or 0) >= 20:
+        s += 10
+    if o.get("price_is_reference"):
+        s -= 10  # price seen via an aggregator, not confirmed on the seller's page
+    return max(0, min(100, s))
+
+
+PROMO = re.compile(r"tra cong|tuyen (ctv|cong tac)|nhom zalo|inbox|ket ban|\b0\d{9}\b|kiem tien|link (o|trong) bio")
+LOGISTICS = set("""giao hang nhanh dong goi ship shipper tiki shop can than ok oke tot dep rat san pham hai long chat luong tuyet voi cam on
+nhe lam qua va duoc da nhan mua lan nay nua se ung ho tiep chinh hao em minh ban cho co khong k ko roi thi la cua nhu gia re hop ly
+hoan tien tra doi cskh don ngay han su dung date het tre cham het tai sao vay ma nhung con van moi den lien he xu ly giai quyet the
+voucher sale khuyen mai mot hai 1 2 3 4 5 sao dung thu chua biet ben thoi gian tuan thang ok van chuyen boc bubble hop thung""".split())
+
+
+SERVICE = re.compile(r"giao|ship|van chuyen|dong goi|cskh|doi tra|hoan tien|don hang|tiki|\bshop\b|xu ly|giai quyet|lien he"
+                     r"|buu|nhan hang|tre|cham|du kien|goi qua|bao bi|hop|thung|khieu nai|tong dai|nhan vien|app")
+PRODUCT = re.compile(r"su dung|dung (tot|on|thu|duoc)|pin|am thanh|\bmui\b|\bvi\b|ben|\bloi\b|hong|nong|em|mem|size|vua|chat lieu"
+                     r"|mau sac|man hinh|hieu qua|\bda\b|thom|ngot|bass|ket noi|sac|nau|chin|xay|hut|lanh|on ao|nhe|nang|kich thuoc"
+                     r"|tem|xuat xu|han su dung|date|han dung|chinh hang|phu kien|chac chan|cung cap|khong co")
+
+
+def review_label(r: dict, dup_in_product: int = 1) -> str:
+    """TRUSTED_INFORMATIVE / LOW_INFO / SUSPICIOUS (weights 1.0 / 0.3 / 0)."""
+    f = fold(r.get("content") or "")
+    t = tokens(f)
+    if PROMO.search(f) or (dup_in_product >= 3 and len(t) < 12):
+        return "SUSPICIOUS"
+    svc, prd = len(SERVICE.findall(f)), len(PRODUCT.findall(f))
+    if len(t) < 6 or len(set(t) - LOGISTICS) < 5 or (svc >= 2 and svc > 2 * prd):
+        return "LOW_INFO"
+    return "TRUSTED_INFORMATIVE"
+
+WEIGHT = {"TRUSTED_INFORMATIVE": 1.0, "LOW_INFO": 0.25, "SUSPICIOUS": 0.0}
+BAYESIAN_PRIOR_M = 5.0
+BAYESIAN_PRIOR_C = 4.0
+
+def review_summary(reviews: list[dict]) -> dict:
+    """Summarize deduplicated reviews with capped low-info influence and Bayesian smoothing.
+
+    Arguments:
+    -----------
+    reviews: list[dict]
+        Raw review records for candidate Tiki listings.
+
+    Returns:
+    -------
+    dict
+        Counts by label, raw/weighted/smoothed averages, trusted_n, and sample quotes.
+    """
+    if not reviews:
+        return {"n": 0, "trusted_n": 0}
+    # [01]: Deduplicate identical non-empty review texts per product before scoring
+    norm = lambda r: " ".join(tokens(r.get("content") or ""))
+    dup = Counter((r["product_id"], norm(r)) for r in reviews if norm(r))
+    seen_texts: set[tuple[int, str]] = set()
+    deduped: list[dict] = []
+    for r in reviews:
+        key = (r["product_id"], norm(r))
+        if key[1] and key in seen_texts:
+            continue
+        if key[1]:
+            seen_texts.add(key)
+        deduped.append(r)
+
+    # [02]: Label each deduplicated review and cap total weight of LOW_INFO so volume cannot drown trusted reviews
+    labeled = [(r, review_label(r, dup.get((r["product_id"], norm(r)), 1))) for r in deduped]
+    counts = dict(Counter(l for _, l in labeled))
+    trusted_n = counts.get("TRUSTED_INFORMATIVE", 0)
+    low_info_n = counts.get("LOW_INFO", 0)
+    low_weight = WEIGHT["LOW_INFO"]
+    if low_info_n > 0:
+        max_low_total_weight = max(1.0, float(trusted_n))
+        low_weight = min(WEIGHT["LOW_INFO"], max_low_total_weight / low_info_n)
+
+    weighted_pairs = [
+        (r["rating"], 1.0 if l == "TRUSTED_INFORMATIVE" else (low_weight if l == "LOW_INFO" else 0.0))
+        for r, l in labeled
+    ]
+    wsum = sum(w for _, w in weighted_pairs)
+    weighted_sum = sum(rating * w for rating, w in weighted_pairs)
+
+    # [03]: Apply Bayesian shrinkage when sample size is small so 1 review never scores 5.0 stars
+    smoothed_avg = (
+        round((BAYESIAN_PRIOR_M * BAYESIAN_PRIOR_C + weighted_sum) / (BAYESIAN_PRIOR_M + wsum), 2)
+        if wsum > 0
+        else None
+    )
+
+    complaints = [r for r, l in labeled if l == "TRUSTED_INFORMATIVE" and r["rating"] <= 2]
+    praise = [r for r, l in labeled if l == "TRUSTED_INFORMATIVE" and r["rating"] >= 4]
+    return {
+        "n": len(deduped),
+        "trusted_n": trusted_n,
+        "effective_n": round(wsum, 1),
+        "raw_avg": round(statistics.mean(r["rating"] for r in deduped), 2),
+        "weighted_avg": smoothed_avg,
+        "insufficient_trusted": trusted_n < 3,
+        "labels": counts,
+        "complaints": [{"rating": r["rating"], "quote": (r["content"] or "")[:180], "review_id": r["review_id"]} for r in complaints[:3]],
+        "praise": [{"rating": r["rating"], "quote": (r["content"] or "")[:180], "review_id": r["review_id"]} for r in praise[:2]],
+    }
+# ---------- recommendation ----------
+
+@dataclass
+class Card:
+    verdict: str  # MUA_NGAY / MUA_CHO_KHAC / CHO / KHONG_MUA / CHUA_DU_DU_LIEU
+    query: str
+    best: dict | None = None
+    offers: list[dict] = field(default_factory=list)
+    excluded: list[dict] = field(default_factory=list)
+    reviews: dict = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
+    caveats: list[str] = field(default_factory=list)
+    confidence: str = "thấp"
+    coverage: dict = field(default_factory=dict)
+
+
+def _vnd(x) -> str:
+    return f"{int(x):,}đ".replace(",", ".")
+
+
+def recommend(data: dict, user_offer_url: str | None = None) -> Card:
+    q = data["query"]
+    rows = []
+    for o in data["offers"]:
+        lvl = match(q, o["name"])
+        rows.append({**{k: o.get(k) for k in ("source", "seller", "name", "price", "url", "price_is_reference", "rating", "review_count")},
+                     "match": lvl, "trust": seller_trust(o), "official": is_official(o)})
+    same = [r for r in rows if r["match"] == "SAME"]
+    card = Card(verdict="CHUA_DU_DU_LIEU", query=q, coverage=data["sources"])
+    card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
+                      "why": "khác biến thể (cũ/xách tay/dung lượng)" if r["match"] == "VARIANT" else "khác sản phẩm/phụ kiện"}
+                     for r in rows if r["match"] != "SAME"][:6]
+    card.reviews = review_summary(data["reviews"])
+    if not same:
+        card.reasons.append("Không tìm thấy nơi bán nào khớp đúng sản phẩm và biến thể.")
+        return card
+
+    junk = []
+    for _ in range(3):  # junk listings drag the median down; re-flag against the median of what's left
+        rest = [r for r in same if r not in junk]
+        med = statistics.median(r["price"] for r in rest)
+        for r in rest:
+            # official store 30-50% under median = a deal; under 50% = almost always a refill/accessory mis-match
+            r["price_flag"] = ("thấp bất thường" if r["price"] < 0.5 * med or (r["price"] < 0.7 * med and not r["official"])
+                               else ("cao bất thường" if r["price"] > 1.6 * med else None))
+        new = [r for r in rest if r["price_flag"] == "thấp bất thường"]
+        if not new:
+            break
+        junk += new
+    card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
+                      "why": "giá thấp bất thường (nghi hàng giả/phụ kiện/cũ)"} for r in junk] + card.excluded
+    same = [r for r in same if r not in junk]
+    if not same:
+        card.reasons.append("Chỉ thấy tin bán giá thấp bất thường, không có nơi bán đáng tin.")
+        return card
+    med = statistics.median(r["price"] for r in same)
+    pool = [r for r in same if not r["price_flag"]] or same
+    tier = lambda r: 2 if r["official"] else (1 if r["trust"] >= 40 else 0)  # seller identity first; an aggregator price only breaks ties
+    best = min(pool, key=lambda r: (-tier(r), r["price"]))  # most trusted seller group first, then cheapest
+    confirmed = min((r for r in pool if tier(r) == tier(best) and not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
+    card.best = best
+    cheapest_per_seller = {}
+    for r in sorted(same, key=lambda r: r["price"]):
+        cheapest_per_seller.setdefault(r["seller"], r)
+    card.offers = list(cheapest_per_seller.values())[:8]
+    cheap_risky = junk
+
+    rv = card.reviews
+    if rv.get("trusted_n", 0) >= 3 and rv.get("weighted_avg") is not None and rv["weighted_avg"] < 3.5:
+        card.verdict = "KHONG_MUA"
+        card.reasons.append(f"Điểm review hiệu chỉnh chỉ {rv['weighted_avg']}★ (thô {rv['raw_avg']}★).")
+    elif user_offer_url and (mine := next((r for r in same if r["url"] and r["url"].split("?")[0] in user_offer_url), None)) \
+            and (best["price"] < 0.97 * mine["price"] or mine["trust"] < 70):
+        card.verdict = "MUA_CHO_KHAC"
+        card.reasons.append(f"Link bạn gửi {_vnd(mine['price'])} ({mine['seller']}); {best['seller']} bán {_vnd(best['price'])}.")
+    else:
+        card.verdict = "MUA_NGAY"
+    card.reasons.append(f"Giá tốt nhất ở nơi đáng tin: {_vnd(best['price'])} tại {best['seller']}"
+                        + (" (giá tham khảo qua websosanh, cần xác nhận)" if best.get("price_is_reference") else "") + ".")
+    if best.get("price_is_reference") and confirmed:
+        card.reasons.append(f"Giá đã xác nhận trực tiếp thấp nhất: {_vnd(confirmed['price'])} tại {confirmed['seller']}.")
+    card.reasons.append(f"{len(same)} nơi bán khớp đúng sản phẩm; giá trung vị {_vnd(med)}.")
+    if cheap_risky:
+        r = min(cheap_risky, key=lambda r: r["price"])
+        card.caveats.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}) — thấp hơn 30% mặt bằng, nguy cơ hàng giả/cũ, đã loại.")
+    if rv.get("n"):
+        low = rv["labels"].get("LOW_INFO", 0) + rv["labels"].get("SUSPICIOUS", 0)
+        if rv.get("insufficient_trusted"):
+            card.caveats.append(
+                f"Chỉ có {rv.get('trusted_n', 0)}/{rv['n']} đánh giá có thông tin chi tiết; điểm {rv['weighted_avg']}★ chỉ để tham khảo."
+            )
+        else:
+            card.reasons.append(
+                f"Review: {rv['n']} đánh giá ({rv.get('trusted_n', 0)} có thông tin chi tiết, giảm trọng số {low} cái) → {rv['weighted_avg']}★."
+            )
+    
+    card.caveats.append("Chưa đủ 7 ngày lịch sử giá nên không kết luận 'nên chờ sale' (12.12 sắp tới).")
+    card.caveats.append("Shopee/Lazada không đọc trực tiếp được; giá Shopee (nếu có) là giá tham khảo.")
+    n_conf = sum(1 for r in same if not r.get("price_is_reference"))
+    card.confidence = (
+        "cao"
+        if n_conf >= 2 and rv.get("trusted_n", 0) >= 5
+        else ("trung bình" if len(same) >= 2 else "thấp")
+    )
+    
+    if best.get("price_is_reference"):
+        card.confidence = "thấp"  # headline price not confirmed on the seller's own page
+    return card
+
+# Ordered from specific sub-types to broader ones so earbuds never match speakers
+SUBTYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("earbuds", ("airpods", "buds", "wf-", "in-ear", "nhet tai", "true wireless")),
+    ("speaker", ("loa ", " loa", "speaker", "flip", "charge", "emberton", "ult field", "nest mini")),
+    ("headphone", ("wh-", "q30", "major", "tune ", "hyperx", "razer", "chup tai", "tai nghe")),
+    ("phone", ("iphone", "galaxy s", "galaxy a", "galaxy z", "redmi note", "xiaomi 15t", "oppo ", "dien thoai")),
+    ("tablet", ("ipad", "galaxy tab", "xiaomi pad", "kindle")),
+    ("laptop", ("macbook", "vivobook", "ideapad", "inspiron", "hp 15s", "tuf gaming", "loq ")),
+    ("monitor", ("man hinh", "ultragear")),
+    ("keyboard", ("ban phim",)),
+    ("mouse", ("chuot ", "mx master")),
+    ("watch", ("watch", "smart band", "forerunner", "dong ho")),
+    ("fryer", ("noi chien",)),
+    ("vacuum", ("hut bui",)),
+    ("air_purifier", ("loc khong khi",)),
+    ("water_purifier", ("loc nuoc",)),
+    ("cooker", ("noi com",)),
+    ("iron", ("ban ui",)),
+    ("hair_dryer", ("say toc",)),
+    ("blender", ("xay sinh to",)),
+    ("kettle", ("am sieu toc",)),
+    ("camera", ("camera ",)),
+    ("fan", ("quat ",)),
+    ("pan", ("chao ",)),
+]
+
+
+def _product_subtype(text: str) -> str | None:
+    """Infer fine-grained product sub-type from folded product name/query.
+
+    Arguments:
+    -----------
+    text: str
+        Product query or listing title.
+
+    Returns:
+    -------
+    str | None
+        Sub-type identifier (e.g. "earbuds", "headphone", "speaker"), or None if unknown.
+    """
+    folded = f" {fold(text)} "
+    for subtype, keywords in SUBTYPE_RULES:
+        if any(kw in folded for kw in keywords):
+            return subtype
+    return None
+
+def find_alternatives(
+    category: str | None,
+    max_budget: int,
+    current_product: str = "",
+    reference_name: str = "",
+    limit: int = 3,
+    min_budget_ratio: float = 0.5,
+) -> list[dict]:
+    """
+    Find alternative products in the same category that fit within max_budget.
+
+    Arguments:
+    -----------
+    category: str | None
+        Product category from crawl output (e.g. "audio", "phone").
+    max_budget: int
+        Maximum affordable budget in VND from the finance agent.
+    current_product: str
+        Canonical query string of the product currently being evaluated.
+    reference_name: str
+        Listing title of the current product for product-type keyword alignment.
+    limit: int
+        Maximum number of alternative products to return.
+    min_budget_ratio: float
+        Ratio w.r.t max_budget that will be considered min_budget
+    Returns:
+    -------
+    list[dict]
+        Up to `limit` matched alternatives in [min_budget_ratio * max_budget, max_budget], or [] if none fit.
+    """
+    # [01]: Early exit if category or positive budget is missing
+    if not category or max_budget <= 0:
+        return []
+
+    min_budget = int(min_budget_ratio * max_budget)
+    current_subtype = _product_subtype(f"{current_product} {reference_name}")
+
+    # [02]: Group same-category offers by canonical query, enforcing matching sub-type
+    grouped: dict[str, list[dict]] = {}
+    for offer in _offers():
+        if offer.get("category") != category or not offer.get("price"):
+            continue
+        candidate_query = offer["query"]
+        if candidate_query == current_product:
+            continue
+        if current_subtype is not None:
+            candidate_subtype = _product_subtype(f"{candidate_query} {offer['name']}")
+            if candidate_subtype != current_subtype:
+                continue
+        if match(candidate_query, offer["name"]) != "SAME":
+            continue
+        grouped.setdefault(candidate_query, []).append(offer)
+    
+    # [03]: Pick one reliable representative offer per candidate product and filter outliers
+    candidates: list[dict] = []
+    for candidate_query, candidate_offers in grouped.items():
+        median_price = statistics.median(offer["price"] for offer in candidate_offers)
+        cleaned_offers = [
+            offer for offer in candidate_offers
+            if offer["price"] >= 0.5 * median_price
+            and (is_official(offer) or offer["price"] >= 0.7 * median_price)
+        ]
+
+        if not cleaned_offers:
+            continue
+        
+        best_offer = min(
+            cleaned_offers,
+            key=lambda offer: (-(2 if is_official(offer) else (1 if seller_trust(offer) >= 40 else 0)), offer["price"]),
+        )
+        price = best_offer["price"]
+        
+        if not (min_budget <= price <= max_budget):
+            continue
+
+        # [04]: Rank same-subtype candidates closest to max_budget, preferring official sellers
+        budget_gap = max_budget - price
+        candidates.append({
+            "query": candidate_query,
+            "name": best_offer["name"],
+            "seller": best_offer["seller"],
+            "price": price,
+            "url": best_offer.get("url"),
+            "official": is_official(best_offer),
+            "price_is_reference": bool(best_offer.get("price_is_reference")),
+            "_score": (budget_gap, 0 if is_official(best_offer) else 1),
+        })
+
+    # [05]: Sort by closest price below max_budget and strip internal sort key
+    candidates.sort(key=lambda item: item["_score"])
+    return [{k: v for k, v in item.items() if k != "_score"} for item in candidates[:limit]]
+

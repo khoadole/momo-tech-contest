@@ -1,0 +1,29 @@
+{
+ "tiki": [
+  "https://tiki.vn/api/v2/reviews?product_id=278628866&limit=5&page=1&sort=score%7Cdesc"
+ ],
+ "lazada": [
+  "https://www.lazada.vn/products/pdp-i2792147558.html"
+ ],
+ "tgdd": [
+  "https://www.thegioididong.com/dtdd/iphone-15"
+ ],
+ "hoangha": [
+  "https://hoanghamobile.com/dien-thoai-di-dong/apple-iphone-15-128gb-chinh-hang-vn-a"
+ ],
+ "phongvu": [
+  "https://phongvu.vn/chuot-gaming-asus-tuf-m3-gen-ii--s230901164"
+ ],
+ "nguyenkim": [
+  "https://www.nguyenkim.com/dien-thoai-di-dong-iphone-15-black-128gb-a3090-vie-10062497"
+ ],
+ "hasaki": [
+  "https://hasaki.vn/sitemap.xml"
+ ],
+ "bhx": [
+  "https://www.bachhoaxanh.com/sitemapnew"
+ ],
+ "websosanh": [
+  "https://websosanh.vn/dien-thoai-iphone-15-128gb/cat-89.htm"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+"tiki": ["https://tiki.vn/api/v2/products?q=iphone%2015%20128gb&category=1789&limit=5&page=1", "https://tiki.vn/api/v2/products?q=iphone%2015%20128gb&limit=5&page=1&sort=top_seller"],
+"lazada": ["https://www.lazada.vn/catalog/?q=iphone+15+128gb&ajax=true&service=official", "https://www.lazada.vn/catalog/?q=iphone+15+128gb&ajax=true&service=official&sort=priceasc"],
+"sendo": ["https://sendo.vn/", "https://www.sendo.vn/"],
+"tgdd": ["https://www.thegioididong.com/dtdd-apple-iphone", "https://www.thegioididong.com/dtdd/iphone-15-128gb"],
+"dmx": ["https://www.dienmayxanh.com/tu-lanh/samsung-inverter-406-lit-rt42cg6584b1sv"],
+"cellphones": ["https://cellphones.com.vn/mobile/apple.html", "https://cellphones.com.vn/iphone-15.html"],
+"fptshop": ["https://fptshop.com.vn/dien-thoai/apple-iphone", "https://fptshop.com.vn/dien-thoai/iphone-15"],
+"hoangha": ["https://hoanghamobile.com/dien-thoai-di-dong/iphone"],
+"phongvu": ["https://phongvu.vn/"],
+"gearvn": ["https://gearvn.com/products/chuot-logitech-g102-lightsync-rgb-black", "https://gearvn.com/products/chuot-logitech-g102-lightsync-rgb-black.js"],
+"nguyenkim": ["https://www.nguyenkim.com/dien-thoai-di-dong-apple-iphone/"],
+"hasaki": ["https://hasaki.vn/danh-muc/chong-nang-da-mat-c11.html"],
+"guardian": ["https://www.guardian.com.vn/"],
+"bhx": ["https://www.bachhoaxanh.com/sua-tuoi"],
+"metric": ["https://metric.vn/api", "https://metric.vn/bang-gia"],
+"beecost": ["https://muathongminh.vn/"]
+}

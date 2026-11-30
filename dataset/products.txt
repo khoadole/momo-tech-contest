@@ -1,0 +1,151 @@
+# category|query  (seed list ~150 models; queries are what a user would type)
+phone|iphone 16 128gb
+phone|iphone 16 pro max 256gb
+phone|iphone 17 256gb
+phone|iphone 17 pro max 256gb
+phone|iphone 15 128gb
+phone|iphone 13 128gb
+phone|samsung galaxy s25 ultra 256gb
+phone|samsung galaxy s25 fe
+phone|samsung galaxy a56 5g
+phone|samsung galaxy a36 5g
+phone|samsung galaxy a17
+phone|samsung galaxy z flip7
+phone|xiaomi redmi note 14 pro
+phone|xiaomi 15t
+phone|oppo reno14
+phone|oppo a5 pro
+audio|airpods pro 2
+audio|airpods 4
+audio|sony wh-1000xm5
+audio|sony wh-1000xm6
+audio|sony wf-1000xm5
+audio|jbl tune 520bt
+audio|jbl flip 6
+audio|jbl charge 5
+audio|samsung galaxy buds3 pro
+audio|soundcore life q30
+audio|marshall major iv
+audio|xiaomi redmi buds 6
+audio|marshall emberton ii
+audio|sony ult field 1
+computer|macbook air m4 13 inch
+computer|macbook air m2
+computer|ipad gen 11 a16
+computer|ipad air m3
+computer|samsung galaxy tab s10 fe
+computer|xiaomi pad 7
+computer|asus vivobook 15 x1504
+computer|lenovo ideapad slim 3
+computer|dell inspiron 15 3520
+computer|hp 15s
+computer|asus tuf gaming f15
+computer|lenovo loq 15
+computer|kindle paperwhite
+computer|logitech mx master 3s
+computer|man hinh dell s2425h
+accessory|cu sac apple 20w usb-c
+accessory|sac anker 20w
+accessory|cap baseus type c
+accessory|sac du phong xiaomi 20000mah
+accessory|anker powercore 10000
+accessory|chuot logitech m331
+accessory|ban phim logitech k380
+accessory|chuot logitech g102
+accessory|tai nghe hyperx cloud ii
+accessory|ssd samsung t7 1tb
+accessory|the nho sandisk 128gb
+accessory|usb sandisk 64gb
+accessory|apple watch se
+accessory|xiaomi smart band 9
+accessory|garmin forerunner 165
+home|noi chien khong dau philips hd9252
+home|noi chien khong dau lock&lock 5.2l
+home|may loc khong khi xiaomi 4 lite
+home|robot hut bui xiaomi
+home|robot hut bui dreame
+home|may say toc panasonic
+home|may xay sinh to philips hr2041
+home|noi com dien cuckoo 1.8l
+home|am sieu toc sunhouse
+home|ban ui hoi nuoc philips
+home|may hut bui cam tay deerma
+home|may loc nuoc kangaroo
+home|camera xiaomi c200
+home|chao chong dinh tefal
+home|quat dieu hoa sunhouse
+beauty|kem chong nang la roche-posay anthelios
+beauty|sua chong nang anessa 60ml
+beauty|sua rua mat cerave 236ml
+beauty|nuoc tay trang cocoon
+beauty|nuoc tay trang bioderma sensibio h2o 500ml
+beauty|paula's choice bha 2%
+beauty|the ordinary niacinamide 10%
+beauty|toner klairs
+beauty|serum some by mi
+beauty|sua rua mat senka
+beauty|serum l'oreal revitalift
+beauty|mascara maybelline
+beauty|son romand juicy lasting tint
+beauty|kem duong cetaphil
+beauty|dau goi tresemme
+grocery|sua ensure gold 850g
+grocery|sua similac 900g
+grocery|sua meiji 800g
+grocery|ta bobby
+grocery|ta merries
+grocery|ta huggies
+grocery|sua tuoi th true milk thung 48
+grocery|sua vinamilk 100% thung
+grocery|ca phe g7 3in1
+grocery|nuoc giat omo 3.6kg
+grocery|nuoc giat ariel
+grocery|nuoc xa vai downy
+grocery|dau an neptune 5l
+grocery|nuoc mam nam ngu
+grocery|mi hao hao thung
+health|may do huyet ap omron hem-7121
+health|nhiet ke dien tu microlife
+health|ban chai dien oral-b
+health|ban chai dien philips sonicare
+health|may tam nuoc waterpik
+health|vitamin c dhc
+health|dau ca omega 3 nature made
+health|blackmores omega
+health|khau trang 3m
+health|can dien tu xiaomi
+health|may massage cam tay
+health|nhiet ke hong ngoai omron
+health|vien sui berocca
+health|men vi sinh enterogermina
+health|may xong mui hong omron
+fashion|giay nike air force 1
+fashion|giay adidas samba
+fashion|giay converse chuck taylor
+fashion|giay biti's hunter
+fashion|balo mikkor
+fashion|vali sakos
+fashion|dep crocs classic
+fashion|giay new balance 530
+fashion|dong ho casio mtp
+fashion|kinh ram rayban
+fashion|tui xach charles & keith
+fashion|ao khoac the north face
+fashion|giay vans old skool
+fashion|balo herschel
+fashion|giay mlb chunky
+gaming|nintendo switch oled
+gaming|nintendo switch 2
+gaming|ps5 slim
+gaming|tay cam xbox wireless
+gaming|tay cam dualsense
+gaming|apple pencil pro
+gaming|router tp-link archer ax23
+gaming|tp-link deco
+gaming|xiaomi tv box s
+gaming|loa google nest mini
+gaming|man hinh lg ultragear 24
+gaming|ban phim co akko
+gaming|tai nghe razer
+gaming|webcam logitech c920
+gaming|ghe gaming e-dra

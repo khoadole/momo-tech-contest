@@ -1,0 +1,135 @@
+# Prior-art check: can a relative confirm, get alerted about, or block an elderly person's transfers in Vietnam? (as of 28/11/2026)
+
+Tags: [primary] = official page of the company or regulator, fetched. [secondary] = press article, fetched. [snippet] = search-result summary only, not fetched or verified.
+Scope: about 33 searches and fetches. An absence claim covers only what these sources show. Where a bank or wallet was checked only through a shared keyword search, that is stated.
+
+## Q1. MoMo Ví MoMo Gia Đình / Ví Phụ and MoMo Nhà Mình: what can the main holder see, limit, lock or approve?
+
+### Takeaway
+MoMo already gives the main holder (the adult child) a lot of control over a parent's sub-wallet: per-transaction and daily caps, full transaction history, and lock/unlock. That is a blocking mechanism. The official page describes no per-transaction hold or approval and no real-time alert to the main holder when the sub-wallet transfers. A Ví Phụ must also be a new wallet that has never linked a bank, so it cannot be the parent's existing main wallet. MoMo Nhà Mình (from 31/03/2026) runs approval the other way: the parent approves money requests from the child. It is built around parents and children, and elderly protection is not mentioned.
+
+### Cited Findings
+**Ví MoMo Gia Đình** — https://www.momo.vn/vi-momo-gia-dinh — undated page (mentions app v3.0.29) — [primary]
+- Intended for relatives: "cho con cái, cha mẹ, vợ chồng". One Ví Chính can open up to 5 Ví Phụ. A Ví Phụ needs only a phone number, with no bank link and no ID check.
+- Eligibility: the Ví Chính must have ID verification and a linked bank. The Ví Phụ must be a new wallet that has never linked a bank or a card and is not linked to another Ví Chính. The Ví Phụ holder must accept the link request.
+- **Limits:** the Ví Chính sets the per-transaction and daily limits for the Ví Phụ, from preset values between 500.000đ and 10.000.000đ. The setting can be changed later under "Thông tin ví phụ → Cài đặt". Spending by Ví Phụ counts against the Ví Chính's own caps of 30tr/day and 100tr/month. **Does:** set a spending cap.
+- **Visibility:** the Ví Chính can see the Ví Phụ's account information and full transaction history. The Ví Phụ can ask to hide its history, and the Ví Chính must agree. **Does:** after-the-fact monitoring.
+- **Lock:** only the Ví Chính can lock or unlock a Ví Phụ (Cài Đặt → Khóa Ví / Mở Khóa Ví). While locked, the balance is frozen. **Does:** a manual kill switch.
+- **Per-transaction approval or alert:** none is described. The only notifications mentioned are for link requests, history-hiding requests, and balance return when unlinking. **Doesn't:** hold a transfer for the main holder to approve, or push a real-time alert (per the page).
+- A Ví Phụ cannot link a bank or card, cannot use Ví Trả Sau, Vay nhanh or Tiết kiệm online, and can be funded only by wallet-to-wallet transfer or a cash deposit.
+- Snippet tie-in: the same limit values (500k–10tr) appear in search results for the same page. — [snippet] same URL
+
+**MoMo Nhà Mình**
+- Launch article dated 02/04/2026, available "Từ 31/03". Features: task rewards (the child submits proof and the parent approves the reward); a family diary; and the "Góc tiếp sức bằng meme" funding request, where the child sends an amount and a reason and **the parent approves part or all of it**. It also mentions "báo cáo chi tiêu minh bạch". To join, every member needs CCCD verification, face verification, a linked bank, and at least 10.000đ topped up. Limits: one group created per account, one group joined, and up to 10 members. — https://www.momo.vn/tin-tuc/thong-bao/sap-ra-mat-homie-tram-ket-noi-gia-dinh-ngay-tren-8574 — 02/04/2026 — [primary]. **Doesn't:** cover transfers to third parties. Approval runs from parent to child request.
+- Landing page: the roles listed are "ba mẹ" and "con", chosen through "Chọn vai trò của bạn". Grandparents and elderly users are not mentioned. FAQ titles include "Ai có thể xem và truy cập các nội dung…" and "Vai trò và mối quan hệ…", but the answers were not retrievable. — https://www.momo.vn/momo-nha-minh — undated — [primary]
+- The April 2026 bulletin says Nhà Mình is "đang được triển khai theo từng đợt cho một nhóm nhỏ gia đình" and describes it as a "không gian chung để bố mẹ và con cái". The same bulletin covers self-set daily and per-transaction payment limits and a 1-year history of limit changes. It describes no relative or call-related security feature. — https://www.momo.vn/tin-tuc/thong-bao/ban-tin-gop-y-va-tinh-nang-moi-thang-4-2026-8724 — 04/2026 — [primary]
+- The September 2026 promotion "tạo MoMo Nhà Mình" (01–30/09/2026) gives no further role or permission detail. — https://www.momo.vn/tin-tuc/khuyen-mai/moi-thang-9-tao-momo-nha-minh-san-vang-macbook-8992 — 09/2026 — [primary]
+
+**Other MoMo security features (for context)**
+- MoMo press release: dozens of AI models score every transaction in real time, and the system warns the user and asks for confirmation before risky transactions. MoMo says more than 10,000 users are warned each day and "99,5% người dùng nhận được cảnh báo… đã dừng lại suy nghĩ". Other items: Flashmask (deepfake detection in eKYC), Graph Network analysis, a security handbook, and a pilot "Nền tảng liên minh phòng thủ chủ động" with telecom and social-media partners. **Doesn't:** involve relatives, and no in-call detection is described. Family appears only as education: "tự bảo vệ bản thân và người thân của họ". — https://www.momo.vn/tin-tuc/thong-cao-bao-chi/cach-lam-khac-biet-de-bao-ve-nguoi-dung-so-tu-8721 — 2026 (exact date not captured) — [primary]
+- The "Sự cố khẩn cấp" FAQ section lists four items: unusual transaction or lost money, temporary lock through the call center, lost phone, and locked account. There is no relative-lock or trusted-contact item. — https://www.momo.vn/hoi-dap/an-toan-bao-mat-ctgr8/su-co-khan-cap — undated — [primary] (titles only)
+- The bulletin's related-news list mentions "Bảo hiểm An toàn chuyển tiền, bồi thường đến 2 triệu đồng" (title only). — same April 2026 bulletin — [snippet-level]
+
+### Inferences
+- The closest existing MoMo match to "the child can block the parent's transfers" is a Ví Phụ with a low cap that the child can lock. It is coarse (caps and a manual lock, no per-transaction hold), and it requires the parent to use a separate, stripped-down sub-wallet that cannot link a bank, instead of their own full wallet. So the candidate's specific design (an opt-in hold on the parent's own wallet, a check-in with the parent, and approve/decline/call actions for the child) is not covered by any MoMo feature described publicly.
+- MoMo already runs pre-transaction AI warnings. The candidate's "hold" step therefore fits an existing pipeline, and judges will likely see it as "extend the risk-warning moment to a trusted contact", not as something new from scratch.
+- Judges from MoMo will know Ví Gia Đình. The pitch should name it and set itself apart from it.
+
+### Gaps
+- Whether the Ví Chính gets a push notification for each Ví Phụ transaction inside the app. The public page does not say. Check in the app.
+- Whether Ví Gia Đình is still offered in 2026 in its documented form. The page is undated and cites app v3.0.29. Its "no ID check" sub-wallet sits awkwardly with the Thông tư 41/2025 requirements on biometric checks and phone verification at wallet opening (see Q3). Status is unverified.
+- The Nhà Mình FAQ answers on roles and visibility, and whether a grandparent or elderly parent can join as the "con" side or a third role. Not retrievable.
+
+## Q2. Vietnamese banks and wallets: relative confirmation, guardian, family alerts, elderly mode, active-call detection
+
+### Takeaway
+No bank or wallet found offers opt-in relative confirmation of, or relative alerts about, an elderly customer's transfers. The elderly-specific features found are UI modes (Vietcombank "An vui"). The 2025–2026 anti-fraud wave centres on warnings and blocks based on the recipient account (SIMO / A05 lists) and device-safety checks. No source found describes a Vietnamese app that detects an active phone call and holds the transfer. Family features found elsewhere are parent→child cards or wallets with caps and history (Techcombank cards for children, VNPAY Ví gia đình from 2021).
+
+### Cited Findings
+- **Vietcombank VCB Digibank "Giao diện An vui"** (from 1/10/2024): large text, clear numbers, a simplified home screen, and a direct call-center link from VCB Digibot. A 2026 article adds pension lookup for 12 months and a notification when the pension arrives. **Doesn't:** involve relatives. — https://vnbusiness.vn/vcb-digibank-co-them-giao-dien-an-vui-chu-to-so-ro-phu-hop-voi-khach-hang-lon-tuoi.html — 2024 — [snippet]; https://cafef.vn/het-canh-loay-hoay-tim-mot-muc-tren-app-ngan-hang-188261101224747153.chn — 01/11/2026 — [snippet]
+- **VNPAY "Ví gia đình"**: the main user creates member wallets for relatives, sets a spending limit per member, and can "tra cứu thông tin tiêu dùng của từng thành viên". The article's example is a couple creating wallets for the husband's parents ("tạo ví cho ông bà"). No approval step or notification is described. — https://znews.vn/chi-tieu-thong-minh-thanh-toan-hien-dai-voi-vi-dien-tu-gia-dinh-post1194419.html — 02/04/2021 — [secondary]. **Doesn't:** per-transaction approval. Current (2026) status is unverified.
+- **Techcombank cards and family banking:** on cards for children, the parent can set limits, lock or unlock the card, and track every card transaction. The "family banking" programme aggregates family assets for tiering. **Doesn't:** cover adults or elderly parents. — https://techcombank.com/khach-hang-ca-nhan/chi-tieu/the/the-thanh-toan/the-thanh-toan-quoc-te-techcombank-cho-con — [snippet]; https://techcombank.com/content/dam/techcombank/public-site/promo_file/tnc-family-banking-techcombank-vie.pdf — [snippet]
+- **Techcombank Android security upgrade (13/06/2026):** the app warns or blocks when the device looks unsafe, when a fake app is installed (block until it is removed), or when unknown-source or unsafe-permission apps are present (warning). **No mention** of phone calls, video calls or screen sharing. — https://techcombank.com/thong-tin/thong-bao/nang-cap-bao-mat-quan-trong-danh-cho-nguoi-dung-android — 13/06/2026 — [primary]
+- **Recipient-account warnings and blocks (industry-wide):** KienlongBank (from 17/8/2026) warns and blocks when the beneficiary shows signs of fraud. ABBank (from 18/9/2026) rejects transfers to accounts on A05's serious-fraud list. LPBank (from 02/11/2026) shows SIMO warnings on the transfer screen without auto-blocking. SIMO had warned more than 4.9 million customers by 6/8/2026, and more than 1.6 million stopped or cancelled, involving over 5,500 tỷ. **Doesn't:** involve relatives or detect calls. — https://soha.vn/tu-nay-ngan-hang-se-chu-dong-chan-giao-dich-neu-khach-hang-chuyen-tien-den-cac-tai-khoan-sau-198260920094151362.htm — 20/09/2026 — [snippet]; https://stockbiz.vn/tin-tuc/ai-dang-dung-vietcombank-vietinbank-bidv-can-nam-ro-tinh-nang-nhan-dien-lua-dao-moi/33653165 — 2026 — [snippet]
+- VIB warns on transfers to suspected-fraud accounts from 23/10/2025. — https://www.vib.com.vn/en/tin-tuc/kinh-doanh/trien-khai-tinh-nang-canh-bao-giao-dich-chuyen-tien-den-tai-khoan-nghi-ngo-gian-lan,-lua-dao — 2025 — [snippet]
+- TPBank (03/2026) put up a Tết "hàng rào số" that warns or blocks when the beneficiary looks risky, using Bộ Công an and SBV data. **Doesn't:** involve relatives. — https://vnba.org.vn/vi/giao-dich-nhanh-mua-tet--tpbank-di-dau-trong-tao--hang-rao-so--bao-ve-nguoi-dung-20903.htm — 2026 — [snippet]
+- **Active-call detection:** two Vietnamese searches and one English search found no Vietnamese app that detects an ongoing call and holds or warns on a transfer. The nearest analogue is Google Android's in-call protection, which flags banking apps opened while screen-sharing with an unknown caller. Google rolled it out to the US, and no Vietnam rollout was confirmed. — https://www.androidcentral.com/apps-software/android-os/google-expands-in-call-spam-protection-to-the-us — [snippet]
+- **Human intervention at the counter is what actually saves elderly victims today.** Agribank staff and commune police stopped about 60tr from leaving an elderly customer (Hưng Yên, 25/11/2026). Similar cases occurred in Cao Bằng (80tr, impersonated police) and Hà Tĩnh (a 700tr savings withdrawal, "cán bộ Công an Trung ương"; police needed nearly 2 days to persuade the couple). — https://suckhoedoisong.vn/bieu-hien-bat-thuong-cua-cu-ba-khi-den-ngan-hang-chuyen-tien-cho-ke-la-mat-169261127093020398.htm — 27/11/2026 — [snippet]; https://gocnhinphaply.nguoiduatin.vn/tin-loi-can-bo-cong-an-trung-uong-vo-chong-gia-ra-suc-tim-cach-chuyen-700-trieu-dong-cong-an-mat-gan-2-ngay-thuyet-phuc-56817.html — 2026 — [snippet]
+- **Existing legal mechanisms for relatives (heavy, not opt-in alerts):**
+  - Ủy quyền: a relative can act for an elderly customer only with a valid written authorisation, and family ties alone give no rights. — https://thoibaonganhang.vn/nguoi-cao-tuoi-khong-the-den-ngan-hang-lam-the-nao-de-thuc-hien-giao-dich-190952.html — 20/11/2026 — [snippet]
+  - Joint payment accounts (tài khoản chung) under Thông tư 17/2024 (amended by 25/2025) exist and cannot be opened electronically. Whether co-signing is required depends on the holders' agreement (co-sign mechanics not verified). — https://thuvienphapluat.vn/van-ban/Tien-te-Ngan-hang/Circular-17-2024-TT-NHNN-on-opening-checking-accounts-at-payment-service-providers-616720.aspx?tab=1 — [snippet]
+  - Bank secrecy (Nghị định 117/2018) means children cannot see a parent's account without consent. — https://cafef.vn/con-cai-co-quyen-biet-tai-san-cua-cha-me-tai-ngan-hang-khong-188261017153333637.chn — 17/10/2026 — [snippet]
+- **ZaloPay:** an unofficial Q&A says users must be 18+ and there are no sub-accounts. — https://ai-hay.vn/zalopay-co-ho-tro-tre-14-tuoi-ko-pN1UmHFRWc8 — [snippet, low reliability]
+- **Agribank, BIDV SmartBanking, VietinBank iPay, MB, VPBank NEO, TPBank (beyond the item above), Viettel Money, VNPT Money:** no relative-confirmation or family-alert feature surfaced in three keyword searches covering them. **Not individually checked** on each official site. — [snippet]
+
+### Inferences
+- The market splits cleanly in two. (a) Parent→child controls (caps, history, lock): MoMo Ví Phụ, VNPAY Ví gia đình, Techcombank cards for children. (b) Platform→user warnings based on the recipient account (SIMO/A05) and the device (fake apps). Nothing found works child→elderly parent on the parent's own account with a transfer-time hold and a check-in. That is the space the candidate would occupy.
+- Recipient-list warnings fail against a fresh mule account. The candidate's check-in plus family-list check covers that case, because it relies on the victim's context rather than the recipient's reputation.
+- The counter cases show the mechanism that works is a person who interrupts and talks to the victim. The candidate's typed check-in is a digital version of the bank teller who stops the transfer. That is a strong framing, with evidence behind it.
+
+### Gaps
+- Per-entity official checks for Agribank, BIDV, VietinBank, MB, VPBank NEO, Viettel Money, VNPT Money and ZaloPay were not done within budget. A family or elderly feature could exist undocumented in the press.
+- Whether any Vietnamese app reads call state (Android TelephonyManager / iOS CallKit) for fraud risk scoring. Not found. Banks may do it silently without announcing it.
+- Whether VNPAY Ví gia đình still exists in 2026.
+
+## Q3. SBV công văn 6190/NHNN-TT (20/7/2026): limits, 24h wait, and what it says about elderly users and family
+
+### Takeaway
+6190 requires **banks and foreign bank branches** to let customers register a transaction limit and a waiting time, by 01/3/2027. If the customer registers nothing, the default is 400 million VND per transaction with a 24-hour minimum wait. The wait applies to transfers to beneficiaries that have not received an amount at or above the limit in the last 12 months. For the elderly it is **advice only**: they "có thể cân nhắc" choosing a suitable limit. Family members "có thể quan tâm, tư vấn, hỗ trợ người thân" in setting up and managing the protections. It **provides no mechanism for a relative to confirm or be notified of transfers**, and the SBV page does not mention e-wallets.
+
+### Cited Findings
+- SBV page: document "Văn bản 6190/NHNN-TT" dated 20/7/2026, published 23/07/2026, quoting Phạm Anh Tuấn, Vụ trưởng Vụ Thanh toán. Banks and foreign bank branches must provide the register-limit-and-wait service and finish by **01/3/2027**. The minimum 24-hour wait applies to "các giao dịch chuyển đến tài khoản thụ hưởng" that have not received at least the registered limit in the prior 12 months. Default if unregistered: 400 triệu with a 24-hour wait, which the customer can change or opt out of. It supplements, and does not replace, biometrics, OTP and fraud monitoring. — https://sbv.gov.vn/en/w/-kh%C3%A1ch-h%C3%A0ng-ch%E1%BB%A7-%C4%91%E1%BB%99ng-l%E1%BB%B1a-ch%E1%BB%8Dn-h%E1%BA%A1n-m%E1%BB%A9c-giao-d%E1%BB%8Bch-v%C3%A0-th%E1%BB%9Di-gian-ch%E1%BB%9D-ph%C3%B9-h%E1%BB%A3p- — 23/07/2026 — [primary]
+  - Elderly, verbatim: "Người cao tuổi, người ít sử dụng dịch vụ ngân hàng điện tử" … "có thể cân nhắc lựa chọn hạn mức phù hợp để tăng thêm một lớp bảo vệ". **Doesn't:** mandate anything specific to the elderly.
+  - Family, verbatim: "Thành viên trong gia đình cũng có thể quan tâm, tư vấn, hỗ trợ người thân trong việc thiết lập và quản lý các tính năng bảo vệ tài khoản". **Doesn't:** provide for relative confirmation or notification.
+  - E-wallets: not mentioned. The only general wording is "tổ chức cung ứng dịch vụ thanh toán sẽ áp dụng hạn mức mặc định".
+- The SBV-sector magazine (Tạp chí Thị trường Tài chính Tiền tệ) article on the same release adds that during the wait the customer can "trao đổi với người thân hoặc liên hệ ngân hàng khi phát hiện dấu hiệu bất thường". This is still advice, with no relative role in the flow. — https://thitruongtaichinhtiente.vn/them-mot-lop-bao-ve-cho-tui-tien-khach-hang-trong-giao-dich-thanh-toan-84469.html — 23/07/2026 — [secondary]
+- Scope details from the press: the rule applies on Internet Banking and Mobile Banking. Banks had to send implementation plans to the SBV by **01/11/2026**. It applies to domestic online transfers at or above the registered limit. During the wait the customer can request a stop. The legal basis is cited as Điều 11 Thông tư 50/2024/TT-NHNN (as amended). The SBV says it does not apply to every transfer over 400tr. — https://thitruongtaichinhtiente.vn/ngan-hang-nha-nuoc-siet-chat-chuyen-tien-online-ap-dung-han-muc-va-thoi-gian-cho-84370.html — 07/2026 — [snippet]; https://www.vietnamplus.vn/giao-dich-chuyen-tien-tu-400-trieu-dong-co-the-phai-cho-24-gio-post1125066.vnp — 07/2026 — [snippet]
+- **E-wallet context:** under Thông tư 40/2024, as amended by Thông tư 41/2025 (effective 05/11/2025), personal e-wallet transactions stay capped at **100 triệu/tháng**, with up to 300 triệu/tháng for essential payments (electricity, water, tuition, hospital, insurance, loans due). Thông tư 41 also adds in-person biometric matching at opening unless eKYC is used, phone-number verification at opening and at transaction time, and storage of biometric data. Neither circular mentions the elderly, relatives or guardians. — https://vnba.org.vn/vi/quy-dinh-moi-ve-vi-dien-tu--tang-an-toan--mo-rong-han-muc--siet-dinh-danh-19550.htm — 10/11/2025 — [secondary]
+
+### Inferences
+- (Labelled inference) Even if 6190 reached e-wallets, its 400-triệu-per-transaction default sits above the 100tr/month e-wallet cap, so the default wait would almost never trigger in a wallet. Typical scams on elderly people in a wallet (tens of millions) fall entirely outside 6190's default. The candidate fills that range.
+- 6190 explicitly puts the family in an advisory role ("tư vấn, hỗ trợ… thiết lập"). The candidate can be pitched as the product form of that SBV message: the family helps set it up, and the system brings them in at the moment of risk. That is aligned with 6190, not in conflict with it.
+- The 24-hour wait relies on the victim reconsidering alone, which fails under scammer isolation ("don't tell anyone"). A check-in that brings in a relative addresses exactly that weakness.
+
+### Gaps
+- The full text of 6190 (the PDF or the công văn itself) was not obtained, only the SBV news page. The exact wording on scope (banks only, or all payment service providers including TGTT/e-wallets) is unconfirmed.
+- Whether the Thông tư 50/2024 Điều 11 regime, which 6190 builds on, covers payment intermediaries. Not verified, and deliberately not filled in from memory.
+- How a customer cancels during the wait. A press snippet says the customer can request a stop, but the SBV page fetch did not show the mechanism.
+
+## Q4. Other SBV / Bộ Công an / Government 2026 guidance on family or trusted-contact mechanisms
+
+### Takeaway
+No SBV, Bộ Công an or Government document was found that mandates or pilots relative confirmation or alerts. The closest is a **proposal by a National Assembly delegate on 13/11/2026**: "cảnh báo nhiều tầng hoặc xác thực liên kết với người thân" for large, unusual transfers from elderly accounts to unfamiliar accounts. The Minister of Public Security did not address it directly. An independent expert's op-ed (02/2026) also proposed a "người giám hộ tài chính" with parallel alerts and co-approval of large transfers. The idea is in public debate, but neither regulated nor built.
+
+### Cited Findings
+- National Assembly delegate **Trần Thị Thanh Lam** (Vĩnh Long), plenary debate on the afternoon of 13/11/2026, on the Chương trình mục tiêu quốc gia phòng, chống ma túy và tội phạm 2026–2035 (2nd session of the 16th National Assembly). She proposed a special protection mechanism for elderly accounts: "cảnh báo nhiều tầng hoặc xác thực liên kết với người thân khi phát sinh giao dịch chuyển số tiền lớn, bất thường tới tài khoản lạ", plus an inter-agency coordination centre for police, banks, payment intermediaries and telecoms. Minister Lương Tam Quang answered on coordination and resources, **not** on relative verification. No SBV response is reported. — https://dantri.com.vn/thoi-su/dai-bieu-de-xuat-xac-thuc-voi-nguoi-than-khi-nguoi-cao-tuoi-chuyen-tien-bat-thuong-20261113161500170.htm — 13/11/2026 — [secondary]
+  - **Source conflict:** a Vietnamnet affiliate's version of the same proposal reads "xác thực liên kết với **người dân**", which may be a typo. It also links the proposal to expanding a cybersecurity warning app to 70% of commune-level units. — https://dantocphattrien.vietnamnet.vn/de-xuat-co-che-bao-ve-dac-thu-cho-tai-khoan-ngan-hang-cua-nguoi-cao-tuoi-80266.html — 13/11/2026 — [secondary]
+- VnEconomy op-ed by H Hồng Hà (independent expert), 05/02/2026: proposes "thiết lập cơ chế người giám hộ, cho phép người thân nhận thông báo song song" and that "Các giao dịch lớn chỉ được thực hiện nếu có sự đồng xác nhận của 'người giám hộ'". It cites Japan's 24–48h delays as foreign practice. **Proposal only.** It names no existing Vietnamese product. — https://vneconomy.vn/an-ninh-tai-chinh-nguoi-cao-tuoi-nang-tam-vi-the-quoc-gia-tu-long-nhan-van-ky-tri.htm — 05/02/2026 — [secondary]
+- Deputy PM Phạm Thị Thanh Trà (chair of the National Committee on Older Persons), 17/8/2026, at the half-year meeting: an oral directive to protect older people online, with the Bộ Công an and the Vietnam Association of Older Persons to speed up a **national database on older persons**, plus digital-skills support ("bình dân học vụ số"). **Doesn't:** mention relatives, trusted contacts or transfer controls. No document number. — https://cafef.vn/hon-15-trieu-nguoi-cao-tuoi-chu-y-cac-kieu-lua-dao-thuong-gap-pho-thu-tuong-cung-vua-ra-chi-dao-188260818160028037.chn — 18/08/2026 — [secondary]
+- A headline says the Bộ Công an and the SBV will pilot a system to trace and recover scam proceeds (headline only, no date or detail). — nguoiquansat.vn "Toàn bộ người dân chú ý thông báo nóng của công an liên quan đến chuyển tiền tại ngân hàng" — [snippet, unverified]
+
+### Inferences
+- The idea has political tailwind (a National Assembly floor proposal 15 days ago, and an expert op-ed), but no regulator owns it yet. A MoMo-built, opt-in version would get ahead of a possible future requirement instead of copying an existing one. That is good positioning for the contest, and the 13/11/2026 Dân trí article is a citable "why now".
+- Because the delegate's wording is about large, unusual transfers to unfamiliar accounts, any future rule would probably be threshold- and new-recipient-based, like 6190. The candidate's AI check-in sits on top of such triggers.
+
+### Gaps
+- No primary SBV or Bộ Công an document found on trusted contacts. The SBV and bocongan.gov.vn sites were not searched directly beyond the 6190 page.
+- Whether the government responded in writing to the delegate's proposal (that would be a later "trả lời kiến nghị cử tri").
+- The national older-persons database could in future flag elderly accounts. Its scope is unknown.
+
+## Verdict (blunt)
+- **Relative approval or notification for elderly transfers is neither built nor mandated in Vietnam** as of 28/11/2026, per all sources found.
+- **Mandated:** no. SBV 6190 only advises elderly users to pick a limit and tells family members to help set it up. It gives relatives no role in the transaction flow, and the SBV page does not mention e-wallets.
+- **Proposed:** yes. A National Assembly delegate proposed exactly this on 13/11/2026 ("xác thực liên kết với người thân"), and an expert op-ed proposed a "người giám hộ tài chính" in 02/2026.
+- **Closest existing products:**
+  - MoMo Ví Gia Đình: the child, as Ví Chính, can cap, view full history, and lock a parent's Ví Phụ.
+  - VNPAY Ví gia đình (2021): caps and spending visibility for members, including grandparents.
+  - Neither holds an individual transfer for the relative to approve, neither alerts the relative in real time (per public pages), and both need the parent on a restricted sub-wallet rather than their own wallet.
+- **Do not claim "no one lets family block transfers".** MoMo's own Ví Phụ lock and caps contradict that, and MoMo judges will know it.
+- **What remains uncovered:**
+  1. An opt-in hold on the parent's own full wallet or bank account, triggered by risk.
+  2. A conversational check-in with the parent at transfer time, designed to break scammer isolation.
+  3. Cross-checking the answers against the ledger and the family list.
+  4. A real-time brief to a trusted contact with approve, decline or call-mom actions.
+  5. Coverage of the tens-of-millions range that falls under 6190's 400tr default and inside the e-wallet 100tr/month cap.
+  6. In-call or screen-share detection: no Vietnamese app found doing it.

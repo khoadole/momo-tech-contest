@@ -1,0 +1,134 @@
+/* Hallmark · genre: modern-minimal · macrostructure: app workspace (rail + conversation) · theme: Coral (custom-tuned:
+ * semantic verdict hues) · enrichment: none · nav: N9 edge-aligned · footer: none (app)
+ * pre-emit critique: P4 H4 E4 S4 R5 V4 */
+@import "tailwindcss";
+
+:root {
+  --hm-paper: oklch(98.2% 0.004 70);
+  --hm-paper-2: oklch(96.2% 0.006 70);
+  --hm-paper-3: oklch(93.6% 0.008 70);
+  --hm-surface: oklch(99.4% 0.002 70);
+  --hm-ink: oklch(23% 0.012 50);
+  --hm-ink-2: oklch(44% 0.012 50);
+  --hm-ink-3: oklch(58% 0.01 50);
+  --hm-rule: oklch(90.5% 0.008 60);
+  --hm-accent: oklch(62% 0.15 35);
+  --hm-accent-soft: oklch(94.5% 0.028 35);
+  --hm-on-ink: oklch(98.5% 0.004 70);
+  --hm-focus: oklch(58% 0.16 35);
+  --hm-good: oklch(52% 0.11 155);
+  --hm-good-soft: oklch(95.5% 0.03 155);
+  --hm-wait: oklch(58% 0.12 70);
+  --hm-wait-soft: oklch(95.5% 0.04 80);
+  --hm-bad: oklch(54% 0.17 25);
+  --hm-bad-soft: oklch(95.5% 0.03 25);
+  --hm-agent-advisor: oklch(56% 0.13 35);
+  --hm-agent-advisor-soft: oklch(95% 0.025 35);
+  --hm-agent-finance: oklch(48% 0.09 295);
+  --hm-agent-finance-soft: oklch(95% 0.022 295);
+  --hm-radius-card: 14px;
+  --hm-radius-input: 12px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-short: 200ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --hm-paper: oklch(18% 0.008 60);
+    --hm-paper-2: oklch(21.5% 0.009 60);
+    --hm-paper-3: oklch(25% 0.01 60);
+    --hm-surface: oklch(20% 0.008 60);
+    --hm-ink: oklch(93% 0.006 70);
+    --hm-ink-2: oklch(76% 0.008 70);
+    --hm-ink-3: oklch(62% 0.008 70);
+    --hm-rule: oklch(30% 0.01 60);
+    --hm-accent: oklch(72% 0.14 35);
+    --hm-accent-soft: oklch(28% 0.04 35);
+    --hm-on-ink: oklch(18% 0.008 60);
+    --hm-focus: oklch(74% 0.14 35);
+    --hm-good: oklch(74% 0.12 155);
+    --hm-good-soft: oklch(27% 0.04 155);
+    --hm-wait: oklch(80% 0.12 80);
+    --hm-wait-soft: oklch(29% 0.05 75);
+    --hm-bad: oklch(72% 0.15 25);
+    --hm-bad-soft: oklch(28% 0.05 25);
+    --hm-agent-advisor: oklch(74% 0.12 35);
+    --hm-agent-advisor-soft: oklch(28% 0.04 35);
+    --hm-agent-finance: oklch(76% 0.08 295);
+    --hm-agent-finance-soft: oklch(28% 0.04 295);
+  }
+}
+
+@theme inline {
+  --color-paper: var(--hm-paper);
+  --color-paper-2: var(--hm-paper-2);
+  --color-paper-3: var(--hm-paper-3);
+  --color-surface: var(--hm-surface);
+  --color-ink: var(--hm-ink);
+  --color-ink-2: var(--hm-ink-2);
+  --color-ink-3: var(--hm-ink-3);
+  --color-rule: var(--hm-rule);
+  --color-accent: var(--hm-accent);
+  --color-accent-soft: var(--hm-accent-soft);
+  --color-on-ink: var(--hm-on-ink);
+  --color-good: var(--hm-good);
+  --color-good-soft: var(--hm-good-soft);
+  --color-wait: var(--hm-wait);
+  --color-wait-soft: var(--hm-wait-soft);
+  --color-bad: var(--hm-bad);
+  --color-bad-soft: var(--hm-bad-soft);
+  --color-advisor: var(--hm-agent-advisor);
+  --color-advisor-soft: var(--hm-agent-advisor-soft);
+  --color-finance: var(--hm-agent-finance);
+  --color-finance-soft: var(--hm-agent-finance-soft);
+  --radius-card: var(--hm-radius-card);
+  --radius-input: var(--hm-radius-input);
+  --font-sans: var(--font-sans);
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+body {
+  background: var(--hm-paper);
+  color: var(--hm-ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-feature-settings: "tnum" 0;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--hm-focus);
+  outline-offset: 2px;
+}
+
+.msg-in {
+  animation: msg-in var(--dur-short) var(--ease-out) both;
+}
+
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.dot-wave span {
+  animation: dot 1.2s var(--ease-out) infinite;
+}
+.dot-wave span:nth-child(2) { animation-delay: 0.15s; }
+.dot-wave span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes dot {
+  0%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-in { animation-duration: 120ms; animation-name: fade; }
+  .dot-wave span { animation: none; opacity: 0.6; }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+}
