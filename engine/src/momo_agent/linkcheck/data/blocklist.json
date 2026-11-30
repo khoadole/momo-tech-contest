@@ -1,0 +1,5 @@
+{
+  "_note": "Danh sách tên miền bị báo lừa đảo mà ứng dụng mang theo (luật R6 trong app/tools/domain_check.py). Hiện để trống có chủ ý: nhóm chưa có nguồn báo cáo lừa đảo thật nào được phép dùng (danh sách tinnhiemmang.vn chưa làm), và ứng dụng không dùng dữ liệu mô phỏng. Khi bật ENABLE_LIVE_REPUTATION=1, bot tra Google Safe Browsing (luật R11) thay cho danh sách này. Mỗi mục thêm vào sau phải ghi nguồn thật trong 'source'.",
+  "as_of": "2026-11-29",
+  "hosts": []
+}

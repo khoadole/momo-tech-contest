@@ -1,0 +1,11 @@
+{
+  "_note": "Chỉ dùng cho test và scripts/run_eval.py, không có trong sản phẩm (trước 2026-11-29 file này nằm ở app/data/). Dữ liệu mô phỏng do đội tạo: tuổi tên miền (số ngày kể từ lúc đăng ký) cho tên miền .example (RFC 2606). Tên miền thật như shopee.vn không có ở đây.",
+  "as_of": "2026-11-29",
+  "origin_vi": "dữ liệu mô phỏng của test",
+  "hosts": {
+    "chomau.example": {"age_days": 3000, "note_vi": "Chợ Mẫu, chợ mô phỏng chính thức"},
+    "ch0mau.example": {"age_days": 6, "note_vi": "trang nhái Chợ Mẫu, thay chữ o bằng số 0"},
+    "giadungxanh.example": {"age_days": 2100, "note_vi": "shop web độc lập lâu năm"},
+    "sieure247.example": {"age_days": 12, "note_vi": "shop web độc lập mới mở"}
+  }
+}

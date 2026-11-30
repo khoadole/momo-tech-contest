@@ -1,0 +1,12 @@
+{
+  "_note": "Chỉ dùng cho test và scripts/run_eval.py, không có trong sản phẩm. tests/fixture_world.py thêm các mục này vào app/data/official_domains.json khi một test yêu cầu dữ liệu mô phỏng. Chợ Mẫu là chợ hư cấu của đội; đuôi .example là tên dành riêng theo RFC 2606, không trỏ tới trang thật. Trước 2026-11-29 các mục này nằm trong app/data/official_domains.json; Khuy quyết định ngày 29/11 sản phẩm không được dùng dữ liệu mô phỏng nên chuyển sang đây.",
+  "brands": {
+    "chomau": {"name": "Chợ Mẫu", "home": "chomau.example"}
+  },
+  "vietnam": [
+    {
+      "host": "chomau.example", "brand": "chomau", "kind": "simulated",
+      "origin": "Chợ mô phỏng của đội, chỉ dùng trong test. Đuôi .example là tên dành riêng theo RFC 2606, không trỏ tới trang thật"
+    }
+  ]
+}

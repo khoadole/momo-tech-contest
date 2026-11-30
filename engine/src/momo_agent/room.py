@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
-from . import finance, llm, memory, prompts, shop
+from . import finance, linkcheck, llm, memory, prompts, shop
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHEAPER_HINTS, CHECK_VI, COMPARE_HINTS,
     FIN_VI, LIST_WATCHLIST_HINTS, MAX_DISCUSSION_TURNS, REJECT_STOPWORDS, REJECTION_CUES, SAVE_WATCHLIST_HINTS,
@@ -657,8 +657,44 @@ INTENT_HANDLERS: dict[str, Callable[[ChatContext], Iterator[dict]]] = {
 }
 
 
+def _link_note(report: linkcheck.ScamReport) -> dict:
+    """@muasam warning for a link with scam signs (rules in linkcheck; the link itself is never opened)."""
+    points = linkcheck.messages(report)
+    if report.level == "red":
+        return _note("advisor", "Dừng lại: link này có dấu hiệu lừa đảo, đừng mua và đừng nhập thông tin.",
+                     points + ["Bạn gõ tên sản phẩm, mình tìm giúp ở nơi bán đáng tin."])
+    return _note("advisor", "Link này có điểm cần cẩn thận trước khi mua.", points)
+
+
+def _warn_then(note: dict, handler: Callable[[ChatContext], Iterator[dict]]) -> Callable[[ChatContext], Iterator[dict]]:
+    """Yield the link warning first, then whatever the routed handler says."""
+    def _handle(ctx: ChatContext) -> Iterator[dict]:
+        yield note
+        yield from handler(ctx)
+
+    return _handle
+
+
 def select_handler(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     """The one place that decides where a message goes. Order matters: first match wins.
+
+    0. unsafe                                 -> refusal
+       link with scam signs (linkcheck)       -> red: the warning only, no search; yellow: the warning, then 1-7
+    1-7: see _route
+    """
+    if ctx.intent["intent"] == "unsafe":
+        return INTENT_HANDLERS["unsafe"]
+    link = linkcheck.check_message(ctx.message)
+    if link is not None and link.level == "red":
+        return _static_handler(_link_note(link))
+    handler = _route(ctx)
+    if link is not None and link.level == "yellow":
+        return _warn_then(_link_note(link), handler)
+    return handler
+
+
+def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
+    """Steps 1-7 of select_handler. Order matters: first match wins.
 
     1. unsafe / smalltalk / off_topic         -> fixed reply
     2. watchlist list / save cue              -> watchlist

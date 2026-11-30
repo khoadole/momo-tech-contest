@@ -1,0 +1,61 @@
+{
+  "_note": "Tên miền của các sàn, dùng cho luật soi lừa đảo trong app/tools/domain_check.py. 'vietnam': link của sàn ở Việt Nam, kể cả link rút gọn; mọi tên miền con (www., s., vt.) cũng tính. 'foreign': tên miền của cùng thương hiệu ở nước khác, bot báo 'sàn thật nhưng ở nước khác' (mức thông tin), không báo đỏ. Mỗi mục ghi nguồn trong 'origin'. Danh sách chưa đủ: Khuy cần xác nhận bằng cách bấm 'chia sẻ' một sản phẩm trong từng app (research soi lừa đảo 29/11, mục 1 và 6).",
+  "as_of": "2026-11-29",
+  "research_note": "Learn-for-everything/Research/purchase-decision-group-chat/findings/2026-11-29_soi-lua-dao-tu-ten-hoac-link.md, mục 3.11",
+  "brands": {
+    "shopee": {"name": "Shopee", "home": "shopee.vn"},
+    "lazada": {"name": "Lazada", "home": "lazada.vn"},
+    "tiki": {"name": "Tiki", "home": "tiki.vn"},
+    "tiktok": {"name": "TikTok Shop", "home": "tiktok.com"}
+  },
+  "vietnam": [
+    {
+      "host": "shopee.vn", "brand": "shopee", "kind": "marketplace",
+      "origin": "Thanh Tra 28/10/2026 dẫn khuyến cáo: người dùng Shopee \"nên truy cập website chính thức shopee.vn\" (research mục 3.11, đã đọc trang)",
+      "url": "https://thanhtra.com.vn/kinh-doanh-90943E907/canh-giac-voi-cac-chieu-tro-lua-dao-moi-khi-mua-sam-truc-tuyen-dip-cuoi-nam-cce975132.html"
+    },
+    {
+      "host": "s.shopee.vn", "brand": "shopee", "kind": "short_link",
+      "origin": "Tên miền con của shopee.vn nên tự thuộc danh sách (research mục 3.11). Dạng link rút gọn này là Claude đề xuất (chưa ai duyệt), chưa bấm 'chia sẻ' trong app để kiểm"
+    },
+    {
+      "host": "shp.ee", "brand": "shopee", "kind": "short_link",
+      "origin": "Claude đề xuất (chưa ai duyệt). crt.sh 29/11/2026 thấy chứng chỉ cho shp.ee, *.shp.ee, br.shp.ee, mx.shp.ee từ 2016-10-12; chứng chỉ không chứng minh chủ sở hữu (research mục 3.11: 'chưa chắc')"
+    },
+    {
+      "host": "lazada.vn", "brand": "lazada", "kind": "marketplace",
+      "origin": "Claude đề xuất (chưa ai duyệt). Research mục 3.11 xếp 'chắc' nhưng không trích nguồn riêng cho tên miền này"
+    },
+    {
+      "host": "s.lazada.vn", "brand": "lazada", "kind": "short_link",
+      "origin": "Tên miền con của lazada.vn nên tự thuộc danh sách (research mục 3.11). Dạng link rút gọn này là Claude đề xuất (chưa ai duyệt)"
+    },
+    {
+      "host": "tiki.vn", "brand": "tiki", "kind": "marketplace",
+      "origin": "Claude đề xuất (chưa ai duyệt). Research mục 3.11 xếp 'chắc' nhưng không trích nguồn riêng; link rút gọn của Tiki chưa kiểm"
+    },
+    {
+      "host": "tiktok.com", "brand": "tiktok", "kind": "marketplace",
+      "paths_note": "Trang sản phẩm TikTok Shop có dạng www.tiktok.com/view/product/<id> hoặc shop.tiktok.com; chưa có nguồn cho các dạng đường dẫn này (research mục 6). Mọi đường dẫn trên tiktok.com đều là tên miền của TikTok.",
+      "origin": "Claude đề xuất (chưa ai duyệt). Research mục 3.11 xếp 'chắc' nhưng không trích nguồn riêng"
+    },
+    {
+      "host": "vt.tiktok.com", "brand": "tiktok", "kind": "short_link",
+      "origin": "Tên miền con của tiktok.com nên tự thuộc danh sách (research mục 3.11). Dạng link rút gọn này là Claude đề xuất (chưa ai duyệt)"
+    }
+  ],
+  "foreign": [
+    {"host": "shopee.sg", "brand": "shopee", "country_vi": "Singapore", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.co.th", "brand": "shopee", "country_vi": "Thái Lan", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.ph", "brand": "shopee", "country_vi": "Philippines", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.com.my", "brand": "shopee", "country_vi": "Malaysia", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.co.id", "brand": "shopee", "country_vi": "Indonesia", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.tw", "brand": "shopee", "country_vi": "Đài Loan", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "shopee.com.br", "brand": "shopee", "country_vi": "Brazil", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Shopee để kiểm"},
+    {"host": "lazada.sg", "brand": "lazada", "country_vi": "Singapore", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Lazada để kiểm"},
+    {"host": "lazada.co.th", "brand": "lazada", "country_vi": "Thái Lan", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Lazada để kiểm"},
+    {"host": "lazada.com.my", "brand": "lazada", "country_vi": "Malaysia", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Lazada để kiểm"},
+    {"host": "lazada.com.ph", "brand": "lazada", "country_vi": "Philippines", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Lazada để kiểm"},
+    {"host": "lazada.co.id", "brand": "lazada", "country_vi": "Indonesia", "origin": "Claude đề xuất (chưa ai duyệt): theo hiểu biết chung của Claude, chưa kiểm; không tải trang Lazada để kiểm"}
+  ]
+}

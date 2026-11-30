@@ -1,0 +1,11 @@
+{
+  "_note": "Chỉ dùng cho test và scripts/run_eval.py, không có trong sản phẩm (trước 2026-11-29 file này nằm ở app/data/; danh sách của sản phẩm giờ để trống). Dữ liệu mô phỏng do đội tạo, chỉ cho tên miền .example (RFC 2606, không trỏ tới trang thật). Không phải báo cáo lừa đảo thật.",
+  "as_of": "2026-11-29",
+  "hosts": [
+    {
+      "host": "chomau-sale.example",
+      "reason_vi": "Người mua báo đã chuyển tiền nhưng không nhận được hàng (báo cáo mô phỏng).",
+      "source": "dữ liệu mô phỏng của đội"
+    }
+  ]
+}

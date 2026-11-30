@@ -1,0 +1,6 @@
+{
+  "_note": "Bảng tuổi tên miền offline (luật R7 trong app/tools/domain_check.py). Hiện để trống có chủ ý: tuổi tên miền đổi mỗi ngày nên một bảng cố định sẽ sai dần, và ứng dụng không dùng dữ liệu mô phỏng. Tuổi tên miền chỉ lấy từ RDAP khi bật ENABLE_LIVE_REPUTATION=1; khi tắt, bot không kiểm tuổi tên miền và không đoán.",
+  "as_of": "2026-11-29",
+  "origin_vi": "bảng tuổi tên miền đi kèm ứng dụng",
+  "hosts": {}
+}
