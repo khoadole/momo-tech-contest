@@ -313,10 +313,16 @@ def load_official_domains() -> dict:
 
 
 def _brand_labels(vietnam: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
-    """(registrable label -> registrable domain shown in messages, registrable label -> brand key)."""
+    """(registrable label -> registrable domain shown in messages, registrable label -> brand key).
+
+    An entry with "brand_label": false is an official host whose label is not used for lookalike matching: shope.ee
+    (Shopee affiliate links) is one letter off "shopee", and as a label of its own it would make "shop.vn" red.
+    """
     to_host: dict[str, str] = {}
     to_brand: dict[str, str] = {}
     for entry in vietnam:
+        if entry.get("brand_label") is False:
+            continue
         _, label, _ = split_host(entry["host"].lower())
         if label and label not in to_host:
             to_host[label] = registrable_domain(entry["host"].lower())

@@ -348,7 +348,7 @@ def test_psl_used_by_rules():
 def test_official_domains_file_lists_required_hosts_with_origins():
     data = json.loads((DATA / "official_domains.json").read_text(encoding="utf-8"))
     vn = {e["host"] for e in data["vietnam"]}
-    assert {"shopee.vn", "s.shopee.vn", "shp.ee", "lazada.vn", "s.lazada.vn", "tiki.vn", "tiktok.com",
+    assert {"shopee.vn", "s.shopee.vn", "shp.ee", "shope.ee", "lazada.vn", "s.lazada.vn", "tiki.vn", "tiktok.com",
             "vt.tiktok.com"} <= vn
     # The simulated market is not in the shipped list since 2026-11-29; sim_world adds it for these tests.
     assert "chomau.example" not in vn and "chomau" not in data["brands"]
