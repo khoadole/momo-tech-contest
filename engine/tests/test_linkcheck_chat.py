@@ -72,6 +72,17 @@ def test_unsafe_request_is_refused_before_the_link_check():
     assert not msgs[0]["headline"].startswith(RED_HEAD)
 
 
+def test_red_link_warning_wins_when_the_llm_labels_it_unsafe(monkeypatch):
+    # With an API key Claude parses the intent; its "unsafe" covers "any illegal" request, so a phishing link may
+    # come back "unsafe". The user must still get the scam warning, not the refusal for illegal goods.
+    from momo_agent import llm
+    monkeypatch.setattr(llm, "parse", lambda message, **kw: {
+        "intent": "unsafe", "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
+        "clarify": ""})
+    msgs = chat("https://shopee.vn.uu-dai-12-12.com/iphone-16-128gb")
+    assert len(msgs) == 1 and msgs[0]["headline"].startswith(RED_HEAD)
+
+
 def test_warning_never_calls_a_site_safe():
     for message in ("https://shopee-sale.vn/x", "https://bit.ly/abc123", "https://sh0pee.vn/x"):
         for m in chat(message, sid=message):

@@ -678,11 +678,13 @@ def _warn_then(note: dict, handler: Callable[[ChatContext], Iterator[dict]]) -> 
 def select_handler(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     """The one place that decides where a message goes. Order matters: first match wins.
 
-    0. unsafe                                 -> refusal
+    0. llm.guard (illegal request, rules)     -> refusal
        link with scam signs (linkcheck)       -> red: the warning only, no search; yellow: the warning, then 1-7
     1-7: see _route
+    The rule guard, not the parsed intent, decides step 0: Claude may label a phishing link "unsafe", and the user
+    should then get the scam warning, not the refusal for illegal goods.
     """
-    if ctx.intent["intent"] == "unsafe":
+    if llm.guard(ctx.message):
         return INTENT_HANDLERS["unsafe"]
     link = linkcheck.check_message(ctx.message)
     if link is not None and link.level == "red":
