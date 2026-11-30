@@ -181,7 +181,7 @@ def price_step(best: dict, same: list[dict], other: dict | None) -> dict:
     user can rely on); when the chosen price is confirmed, a cheaper unconfirmed one (worth a look, not relied on)."""
     med = statistics.median(r["price"] for r in same)
     prices = sorted(r["price"] for r in same)
-    sellers = len({r["seller"] for r in same})
+    sellers = len({r.get("url") if r["seller"].startswith("shop chưa rõ tên") else r["seller"] for r in same})
     confirmed = not best.get("price_is_reference")
     items = [
         ev("Giá chọn", f"{vnd(best['price'])} tại {best['seller']}", best.get("source"), best.get("url"),
@@ -238,7 +238,7 @@ def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
     items.append(ev("Có nội dung / ít nội dung / khả nghi",
                     f"{labels.get('TRUSTED_INFORMATIVE', 0)} / {labels.get('LOW_INFO', 0)} / {labels.get('SUSPICIOUS', 0)}"))
     if rv.get("weighted_avg") is not None:
-        items.append(ev("Điểm", f"{rv['raw_avg']}★ thô, {rv['weighted_avg']}★ sau khi lọc"))
+        items.append(ev("Điểm", f"{star(rv['raw_avg'])} thô, {star(rv['weighted_avg'])} sau khi lọc"))
     for c in rv.get("complaints", [])[:2]:
         items.append(ev(f"Chê {c['rating']}★", c["quote"], c.get("source")))
     for p in rv.get("praise", [])[:1]:
@@ -249,11 +249,11 @@ def reviews_step(rv: dict, n_listings: int, n_dropped: int) -> dict:
                     "luận chất lượng.", items, rule)
     avg = rv["weighted_avg"]
     if avg < REVIEW_BAD_AVG:
-        return step("reviews", "fail", f"{trusted} đánh giá có nội dung, điểm sau khi lọc chỉ {avg}★.", items, rule)
+        return step("reviews", "fail", f"{trusted} đánh giá có nội dung, điểm sau khi lọc chỉ {star(avg)}.", items, rule)
     if avg < REVIEW_GOOD_AVG:
-        return step("reviews", "warn", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {avg}★: tạm được, chưa tốt.",
-                    items, rule)
-    return step("reviews", "pass", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {avg}★.", items, rule)
+        return step("reviews", "warn", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {star(avg)}: tạm được, chưa "
+                    "tốt.", items, rule)
+    return step("reviews", "pass", f"{trusted} đánh giá có nội dung, điểm sau khi lọc {star(avg)}.", items, rule)
 
 
 def verdict_step(verdict_vi: str, confidence: str, basis: list[str], missing: list[str]) -> dict:

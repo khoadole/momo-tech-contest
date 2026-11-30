@@ -143,3 +143,19 @@ def test_link_in_message_adds_a_link_step(monkeypatch, tmp_path):
 
 def test_star_format():
     assert evidence.star(4.68) == "4,7★" and evidence.star(4) == "4,0★"
+
+
+def test_marketplace_rows_without_shop_name_and_with_shop_signals():
+    """Shopee/Lazada rows as momo-price-service writes them: search cards have no shop name, opened pages have
+    shop signals. The card must not print None and must show the signals as evidence."""
+    opened = offer("sp1", seller="Apple Flagship Store", source="shopee", rating=4.9, review_count=3000,
+                   seller_response_rate="100%", seller_joined="8 năm trước", sold="Đã Bán 10k+")
+    card_ = offer("sp2", seller=None, source="shopee", price=7_100_000)
+    card_["url"] = "https://shop.example/sp2"
+    card = shop.recommend(data([opened, card_], reviews("sp1", GOOD, 5)))
+    text = json.dumps([card.steps, card.offers], ensure_ascii=False)
+    assert "None" not in text and "shop chưa rõ tên trên Shopee" in text
+    seller = next(s for s in card.steps if s["key"] == "seller")
+    assert any("tỉ lệ phản hồi của shop 100%" in e["value"] for e in seller["evidence"])
+    assert any("8 năm trước" in e["value"] for e in seller["evidence"])
+    assert card.verdict == "MUA_NGAY" and card.reviews["n"] == 4  # string offer ids join their reviews too

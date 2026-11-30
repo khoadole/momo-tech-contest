@@ -288,8 +288,19 @@ def trust_reasons(o: dict) -> list[str]:
         out.append(f"tin bán được {o['rating']}★ trên {o['review_count']} đánh giá")
     elif o.get("rating") and o.get("review_count"):
         out.append(f"tin bán được {o['rating']}★ trên {o['review_count']} đánh giá (chưa đủ mức 4,5★ / 20 đánh giá)")
+    # shop signals read on Shopee / Lazada product pages by momo-price-service: shown as evidence, not scored (yet)
+    if o.get("seller_rating_text"):
+        out.append(f"Lazada ghi điểm đánh giá shop {o['seller_rating_text']}")
+    if o.get("seller_response_rate"):
+        out.append(f"{evidence.source_vi(o.get('source'))} ghi tỉ lệ phản hồi của shop {o['seller_response_rate']}")
+    if o.get("seller_joined"):
+        out.append(f"shop tham gia {o['seller_joined']}")
+    if o.get("sold") and isinstance(o["sold"], str):
+        out.append(o["sold"][:1].lower() + o["sold"][1:])
     if o.get("price_is_reference"):
         out.append("giá chỉ thấy qua trang so sánh, chưa thấy trên trang của nơi bán")
+    if not o.get("seller"):
+        out.append("tin trên trang tìm kiếm, bot chưa mở trang sản phẩm nên chưa có tên shop")
     return out or ["bot chưa đọc được dấu hiệu nào về nơi bán này"]
 
 
@@ -462,8 +473,10 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     # [02]: Match: exact product and variant only, then drop abnormally cheap listings
     rows = []
     for o in data["offers"]:
-        rows.append({**{k: o.get(k) for k in ("id", "source", "seller", "name", "price", "url", "price_is_reference",
+        rows.append({**{k: o.get(k) for k in ("id", "source", "name", "price", "url", "price_is_reference",
                                               "rating", "review_count", "fetched_at")},
+                     # a Shopee/Lazada search card has no shop name: say so instead of printing None
+                     "seller": o.get("seller") or f"shop chưa rõ tên trên {evidence.source_vi(o.get('source'))}",
                      "match": match(q, o["name"]), "trust": seller_trust(o), "official": is_official(o),
                      "reasons": trust_reasons(o)})
     same = [r for r in rows if r["match"] == "SAME"]
@@ -505,8 +518,8 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     other = confirmed if best is not confirmed else (cheapest if cheapest is not best else None)
     card.best = best
     cheapest_per_seller = {}
-    for r in sorted(same, key=lambda r: r["price"]):
-        cheapest_per_seller.setdefault(r["seller"], r)
+    for r in sorted(same, key=lambda r: r["price"]):  # unnamed shops are not one seller: key them by their link
+        cheapest_per_seller.setdefault(r["seller"] if not r["seller"].startswith("shop chưa rõ tên") else r["url"], r)
     card.offers = list(cheapest_per_seller.values())[:8]
     card.steps.append(evidence.price_step(best, same, other))
 
