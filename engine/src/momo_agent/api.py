@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from . import finance, llm, memory, room, shop
+from . import about, finance, llm, memory, room, shop
 
 app = FastAPI(title="momo-agent")
 MEMORY = memory.MemoryStore()
@@ -78,6 +78,12 @@ def personas():
 @app.get("/api/examples")
 def examples():
     return room.EXAMPLES
+
+
+@app.get("/api/about")
+def api_about():
+    """The "Minh bạch" panel: why use the bot, data sources, rules, limits, where user data goes (about.py)."""
+    return about.about()
 
 
 def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:

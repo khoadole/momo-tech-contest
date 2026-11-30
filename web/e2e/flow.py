@@ -1,4 +1,5 @@
-"""Browser e2e: persona switch, example prompt, @mention menu, private finance reply.
+"""Browser e2e: persona switch (wallet modal), example prompt, evidence trail, Minh bạch panel, @mention menu,
+private finance reply.
 Usage: APP_URL=http://127.0.0.1:3200 [CHROME_PATH=...] uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>"""
 import os
 import sys
@@ -13,13 +14,25 @@ with sync_playwright() as p:
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url + "/", wait_until="domcontentloaded")
-        pg.wait_for_function("document.querySelectorAll('[role=radio]').length >= 3 && document.querySelectorAll('main li button').length > 0")
+        pg.wait_for_function("document.querySelectorAll('main li button').length > 0")
         pg.screenshot(path=f"{out}/{name}-empty.png", full_page=True)
-        if name == "mobile":
-            pg.get_by_role("button", name="Ví", exact=False).first.click()  # the wallet rail is folded on phones
-        pg.get_by_role("radio", name="Sinh viên năm 3 (TP.HCM)").click()
+
+        # persona lives in the wallet modal since 30/11 (commit 1cce903); before, it was a radio list on the page
+        wallet = pg.get_by_role("button", name="Mở ví mô phỏng").or_(pg.get_by_role("button", name="Đổi hồ sơ"))
+        wallet.filter(visible=True).first.click()  # phone: pill with aria-label; desktop: the wallet card
+        pg.get_by_role("radio", name="Sinh viên năm 3", exact=False).click()
+        pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
+
         pg.get_by_role("button", name="iphone 15 128gb").click()
-        pg.wait_for_selector("text=Nơi nên mua", timeout=60000)
+        pg.wait_for_selector("text=Bước đã kiểm", timeout=60000)  # the evidence trail of the decision card
+        pg.get_by_text("Bước đã kiểm").first.click()
+        pg.get_by_text("Xem bằng chứng").nth(3).click()  # the price step's evidence and rule
+        pg.get_by_text("Bước đã kiểm").first.scroll_into_view_if_needed()
+        pg.screenshot(path=f"{out}/{name}-trail.png")
+        pg.get_by_role("button", name="Minh bạch").click()
+        pg.wait_for_selector("text=Bot quyết định thế nào", timeout=30000)
+        pg.screenshot(path=f"{out}/{name}-minh-bach.png")
+        pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
 
         box = pg.get_by_label("Tin nhắn")
         box.fill("")
@@ -30,14 +43,13 @@ with sync_playwright() as p:
         box.press_sequentially("nếu trả sau thì sao?")
         assert box.input_value() == "@taichinh nếu trả sau thì sao?", box.input_value()
         pg.get_by_role("button", name="Gửi").click()
-        pg.wait_for_function("document.body.innerText.split('chỉ mình bạn thấy').length >= 4", timeout=60000)
+        pg.wait_for_function("document.body.innerText.split('chỉ mình bạn thấy').length >= 3", timeout=60000)
         # only the message list scrolls; the page itself never does
         assert pg.evaluate("document.scrollingElement.scrollHeight <= innerHeight + 1"), "page scrolls"
         assert pg.evaluate("[...document.querySelectorAll('main div')].some(d => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY === 'auto')")
         box.fill("hello")
         pg.get_by_role("button", name="Gửi").click()
         pg.wait_for_selector("text=Chào bạn", timeout=60000)
-        pg.locator("summary").first.click()
         pg.screenshot(path=f"{out}/{name}.png")
         assert not errors, errors
         print(name, "ok")

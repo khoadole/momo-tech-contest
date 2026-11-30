@@ -89,7 +89,9 @@ def _advisor_fallback(card: shop.Card, final: str) -> str:
         head = f"{VERDICT_VI[card.verdict]}."
     if final != card.verdict:  # @taichinh's wallet check changed the final verdict (e.g. wait for payday)
         head = f"{VERDICT_VI[final]} (theo ví của bạn). Về món hàng: {head[:1].lower() + head[1:]}"
-    rest = [r for r in card.reasons if not r.startswith("Cần kiểm thêm")][:2]
+    # what the user can do next beats repeating the card's reasons (they are right under the message)
+    rest = [f"Bạn có thể tự kiểm: {c[:1].lower() + c[1:]}." for c in card.next_checks[:2]] or \
+        [r for r in card.reasons if not r.startswith("Cần kiểm thêm")][:2]
     return " ".join([head, *rest])
 
 
@@ -132,6 +134,7 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
             "status": "chưa đủ đánh giá có nội dung để nói gì về chất lượng",
             "reviews_with_content": card.reviews.get("trusted_n", 0), "needed": REVIEW_MIN_TRUSTED},
         "missing_evidence": card.missing,
+        "user_can_check": card.next_checks,
         "checks_done": evidence.short(steps),
         "other_offers": _brief(card.offers),
         "excluded": _brief(card.excluded),

@@ -160,6 +160,11 @@ def parse(
     cleaned = re.sub(r"@\w+", "", message).strip()
     resolved = shop.resolve(cleaned) if cleaned else None
 
+    # [02a]: Fast path without a model call (01/12): a first message that names one crawled product and tags no agent
+    # can only be a product question, and the rules below read the payment words. Saves one Claude call per new chat.
+    if not has_context and resolved and "@" not in message:
+        return _rule_parse(message, current_query, resolved)
+
     # [02]: LLM classification with enough token headroom for structured JSON output
     recent_hint = f" recent_products={recent_products[-3:]}" if recent_products else ""
     out = _call(
@@ -179,6 +184,13 @@ def parse(
             pass
 
     # [03]: Accent-folded rule-based fallback when LLM is unavailable
+    return _rule_parse(message, current_query, resolved)
+
+
+def _rule_parse(message: str, current_query: str | None, resolved: str | None) -> dict:
+    """Intent fields from accent-folded rules: the fallback when Claude is off or fails, and the fast path."""
+    has_context = bool(current_query)
+    cleaned = re.sub(r"@\w+", "", message).strip()
     folded = _fold(message)
     if SMALLTALK.match(folded):
         return {"intent": "smalltalk", "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto", "clarify": ""}
@@ -290,5 +302,11 @@ def say(
     return {"text": " ".join([msg["headline"], *msg["points"]]), **msg}
 
 
+def has_credentials() -> bool:
+    """An Anthropic key or token is set (the SDK reads these two env vars); without one every call falls back."""
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+
 def status() -> dict:
-    return {"model": MODEL, "enabled": not _disabled, **USAGE}
+    # before 01/12 "enabled" was only `not _disabled`, so a server with no key showed Claude as on until the first call
+    return {"model": MODEL, "enabled": not _disabled and has_credentials(), **USAGE}

@@ -74,7 +74,8 @@ AGENT_STYLE = {
         "Nếu đang phản hồi đề nghị của @taichinh hoặc yêu cầu tìm mẫu rẻ hơn, giới thiệu trực tiếp các mẫu trong alternatives. "
         "Kết luận (final_verdict_vi) do code tính từ các bước kiểm trong checks_done; không nói mạnh hơn kết luận đó. "
         "Nếu missing_evidence không rỗng: mở đầu bằng 'Mình chưa chắc, vì ...' nêu đúng bằng chứng còn thiếu, rồi nói "
-        "bạn có thể tự kiểm gì. Nếu reviews có status 'chưa đủ...', không khen hay chê chất lượng sản phẩm. "
+        "bạn có thể tự kiểm gì (lấy từ user_can_check). Nếu reviews có status 'chưa đủ...', không khen hay chê chất "
+        "lượng sản phẩm. "
         "Không bao giờ nói 'an toàn tuyệt đối', 'đảm bảo chính hãng' hay 'không có rủi ro'."
     ),
     "finance": (

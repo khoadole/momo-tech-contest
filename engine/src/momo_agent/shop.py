@@ -408,6 +408,7 @@ class Card:
     coverage: dict = field(default_factory=dict)
     steps: list[dict] = field(default_factory=list)  # evidence trail, see evidence.py
     missing: list[str] = field(default_factory=list)  # evidence the verdict still lacks, in words
+    next_checks: list[str] = field(default_factory=list)  # what the user can check before paying, one per gap
 
 
 def _vnd(x) -> str:
@@ -535,19 +536,27 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     if not price_ok:
         card.missing.append(f"giá chỉ thấy qua trang so sánh {evidence.source_vi(best.get('source'))}, chưa thấy trên "
                             "trang của nơi bán")
+        card.next_checks.append(f"Mở trang {best['seller']} xem giá {_vnd(best['price'])} còn đúng không"
+                                + (f"; nếu không, giá đã xác nhận thấp nhất là {_vnd(other['price'])} tại "
+                                   f"{other['seller']}" if other is not None and not other.get("price_is_reference") else ""))
     else:
         basis.append(f"giá {_vnd(best['price'])} đọc trên trang của {best['seller']}")
     if not seller_ok:
         card.missing.append(f"{best['seller']} chưa có dấu hiệu là nơi bán chính hãng hay uy tín")
+        card.next_checks.append("Xem shop có huy hiệu chính hãng (Mall, LazMall, Tiki Trading) và chính sách đổi trả "
+                                "trước khi trả tiền")
     else:
         basis.append(f"{best['seller']} là nơi bán {'chính hãng' if tier(best) == 2 else 'uy tín'} "
                      f"({best['reasons'][0]})")
     if not enough_reviews:
         card.missing.append(f"mới có {rv.get('trusted_n', 0)}/{REVIEW_MIN_TRUSTED} đánh giá có nội dung về đúng "
                             "sản phẩm này")
+        card.next_checks.append("Đọc vài đánh giá có nội dung (nói về pin, độ bền, lỗi) trên trang bán, bỏ qua các "
+                                "câu chỉ khen giao nhanh")
     elif not quality_ok and rv["weighted_avg"] >= REVIEW_BAD_AVG:
         card.missing.append(f"điểm đánh giá sau khi lọc {evidence.star(rv['weighted_avg'])}, chưa tới "
                             f"{evidence.star(REVIEW_GOOD_AVG)}")
+        card.next_checks.append("Đọc các đánh giá chê trong thẻ để xem lỗi đó có quan trọng với bạn không")
     if enough_reviews:
         basis.append(f"{rv['trusted_n']} đánh giá có nội dung, {evidence.star(rv['weighted_avg'])} sau khi lọc")
 

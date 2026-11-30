@@ -3,11 +3,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
+type Evidence = { label: string; value: string; source?: string; url?: string; as_of?: string };
+type StepStatus = "pass" | "warn" | "fail" | "skip";
+type Step = { key: string; title: string; status: StepStatus; summary: string; evidence: Evidence[]; rule?: string };
 type Card = {
   final_verdict: string; final_verdict_vi: string; query: string; confidence: string; best: Offer | null;
   offers: Offer[]; excluded: { name: string; seller: string; price: number; why: string }[];
   reasons: string[]; caveats: string[]; fetched_at?: string;
-  coverage: Record<string, { status: string; n?: number }>;
+  steps?: Step[]; missing?: string[]; next_checks?: string[];
+  coverage: Record<string, { status: string; n?: number; stale_from?: string }>;
   reviews: { n: number; raw_avg?: number; weighted_avg?: number | null;
   labels?: Record<string, number>; complaints?: { rating: number;
   quote: string }[];
@@ -50,6 +54,15 @@ type Persona = {
   note: string; default_strategy?: StrategyId; envelopes?: Record<string, EnvelopeItem>;
 };
 type Alternative = { query: string; name: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
+type About = {
+  product: string; why_use: string[];
+  data: { summary: string; per_source: Record<string, number>; notes: string[] };
+  rules: { step: string; rule: string; origin: string }[];
+  verdicts: { verdict: string; meaning: string }[];
+  limits: string[];
+  ai: { model: string; on: boolean; does: string; does_not: string };
+  privacy: { sent: { to: string; what: string; why: string }[]; nothing_sent: string | null; stored: string[]; advice: string };
+};
 type StrategyId = "80_20" | "50_30_20" | "envelopes";
 
 const AGENTS: Record<AgentId, { name: string; tag: string; role: string; tone: string; soft: string; Icon: () => ReactNode }> = {
@@ -65,7 +78,7 @@ const STRATEGIES: { id: StrategyId; label: string; desc: string }[] = [
 ];
 const VERDICT_TONE: Record<string, { fg: string; bg: string }> = {
   MUA_NGAY: { fg: "text-good", bg: "bg-good-soft" }, MUA_DUOC: { fg: "text-good", bg: "bg-good-soft" },
-  MUA_CHO_KHAC: { fg: "text-advisor", bg: "bg-advisor-soft" },
+  MUA_CHO_KHAC: { fg: "text-advisor", bg: "bg-advisor-soft" }, CAN_KIEM_THEM: { fg: "text-wait", bg: "bg-wait-soft" },
   CHO_DEN_LUONG: { fg: "text-wait", bg: "bg-wait-soft" }, CHO: { fg: "text-wait", bg: "bg-wait-soft" },
   CAN_NHAC: { fg: "text-wait", bg: "bg-wait-soft" }, NEN_CHO: { fg: "text-wait", bg: "bg-wait-soft" },
   KHONG_MUA: { fg: "text-bad", bg: "bg-bad-soft" }, CHUA_DU_DU_LIEU: { fg: "text-ink-2", bg: "bg-paper-3" },
@@ -130,6 +143,13 @@ export default function Home() {
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [showThreadsModal, setShowThreadsModal] = useState(false);
+  const [about, setAbout] = useState<About | null>(null);
+  const [showAbout, setShowAbout] = useState(false);
+
+  function openAbout() {
+    setShowAbout(true);
+    fetch("/api/about").then((r) => r.json()).then(setAbout).catch(() => {});
+  }
   const [isCustomRule, setIsCustomRule] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   const [showWatchlist, setShowWatchlist] = useState(false);
@@ -677,6 +697,13 @@ export default function Home() {
           <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
           <p className="min-w-0 truncate text-sm font-medium">Bàn mua sắm <span className="font-normal text-ink-3">· 2 trợ lý + bạn</span></p>
           <div className="ml-auto flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={openAbout}
+              className="rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink"
+            >
+              Minh bạch
+            </button>
             {msgs.length > 0 && (
               <button
                 type="button"
@@ -689,7 +716,7 @@ export default function Home() {
             )}
             <span className="flex items-center gap-1.5 text-xs text-ink-3" title="Quyết định luôn do luật tính; AI chỉ hiểu câu hỏi và viết lời">
               {ai && <span className={`h-1.5 w-1.5 rounded-full ${ai.enabled ? "bg-good" : "bg-ink-3"}`} />}
-              {ai ? (ai.enabled ? modelName(ai.model) : "AI tắt · trả lời theo mẫu") : ""}
+              <span className="hidden sm:inline">{ai ? (ai.enabled ? modelName(ai.model) : "AI tắt · trả lời theo mẫu") : ""}</span>
             </span>
           </div>
         </header>
@@ -778,6 +805,8 @@ export default function Home() {
           </div>
         </form>
       </main>
+
+      {showAbout && <AboutModal about={about} onClose={() => setShowAbout(false)} />}
 
       {showWalletModal && (
         <WalletModal
@@ -1286,20 +1315,40 @@ function DecisionCard({ c }: { c: Card }) {
   const labels = rv.labels ?? {};
   const total = (labels.TRUSTED_INFORMATIVE ?? 0) + (labels.LOW_INFO ?? 0) + (labels.SUSPICIOUS ?? 0);
   const quotes = [...(rv.complaints ?? []), ...(rv.praise ?? [])].slice(0, 3);
-  const topReasons = c.reasons.slice(0, 2);
-  const extraReasons = c.reasons.slice(2);
+  const reasons = c.reasons.filter((r) => !r.startsWith("Cần kiểm thêm"));
+  const topReasons = reasons.slice(0, 2);
+  const extraReasons = reasons.slice(2);
+  const missing = c.missing ?? [];
+  const noData = c.final_verdict === "CHUA_DU_DU_LIEU";
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
         <p className={`text-lg font-semibold tracking-tight ${tone.fg}`}>{c.final_verdict_vi}</p>
-        <p className="text-xs text-ink-2">độ tin cậy {c.confidence}</p>
+        <p className="text-xs text-ink-2">{noData ? "không đủ dữ liệu để chấm độ tin cậy" : `độ tin cậy ${c.confidence}`}</p>
         <p className="ml-auto max-w-full truncate text-xs text-ink-3">{c.query}</p>
       </header>
+
+      {missing.length > 0 && (
+        <div className="border-b border-rule bg-wait-soft/40 px-4 py-2.5 text-sm text-ink-2">
+          <p className="text-xs font-medium text-ink">Bot chưa kết luận chắc vì còn thiếu:</p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {missing.map((m) => <li key={m} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-wait" />{m}</li>)}
+          </ul>
+          {(c.next_checks ?? []).length > 0 && (
+            <>
+              <p className="mt-2 text-xs font-medium text-ink">Bạn có thể tự kiểm trước khi trả tiền:</p>
+              <ol className="mt-1 flex list-decimal flex-col gap-0.5 pl-5">
+                {(c.next_checks ?? []).map((n) => <li key={n}>{n}.</li>)}
+              </ol>
+            </>
+          )}
+        </div>
+      )}
 
       {c.best && (
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule px-4 py-4">
           <div className="min-w-0">
-            <p className="text-xs text-ink-3">Nơi nên mua</p>
+            <p className="text-xs text-ink-3">{c.final_verdict === "MUA_NGAY" ? "Nơi nên mua" : "Nơi rẻ nhất trong nhóm đáng tin nhất"}</p>
             <p className="truncate font-semibold">{c.best.seller}</p>
             {c.best.price_is_reference && <p className="text-xs text-wait">giá thấy qua trang so sánh, cần xác nhận</p>}
           </div>
@@ -1314,6 +1363,7 @@ function DecisionCard({ c }: { c: Card }) {
       <ul className="flex flex-col gap-1.5 px-4 py-3 text-sm text-ink-2">
         {topReasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
       </ul>
+      {c.steps && c.steps.length > 0 && <EvidenceTrail steps={c.steps} />}
       {(extraReasons.length > 0 || c.caveats.length > 0) && (
         <Disclosure
           title={c.caveats.length > 0 ? `Lưu ý quan trọng (${c.caveats.length})` : "Xem thêm chi tiết"}
@@ -1385,16 +1435,73 @@ function DecisionCard({ c }: { c: Card }) {
 }
 
 const SOURCE_VI: Record<string, string> = { tiki: "Tiki", nguyenkim: "Nguyễn Kim", websosanh: "websosanh", shopee: "Shopee", lazada: "Lazada" };
+const STEP_TONE: Record<StepStatus, { fg: string; label: string }> = {
+  pass: { fg: "text-good", label: "có bằng chứng" },
+  warn: { fg: "text-wait", label: "bằng chứng còn yếu" },
+  fail: { fg: "text-bad", label: "không có bằng chứng" },
+  skip: { fg: "text-ink-3", label: "không chạy" },
+};
+const when = (at: string) => `${at.slice(11, 16)} ${at.slice(8, 10)}/${at.slice(5, 7)}`;
 
 function Sources({ coverage, at }: { coverage: Card["coverage"]; at?: string }) {
-  const ok = Object.entries(coverage).filter(([, v]) => v.status === "ok");
-  const blocked = Object.entries(coverage).filter(([, v]) => v.status !== "ok").map(([k]) => SOURCE_VI[k] ?? k);
+  const entries = Object.entries(coverage);
+  const read = entries.filter(([, v]) => (v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0);
+  const none = entries.filter(([, v]) => !((v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0)).map(([k]) => SOURCE_VI[k] ?? k);
   return (
     <p className="tnum border-b border-rule px-4 py-2 text-xs text-ink-3">
-      Đã quét {ok.map(([k, v]) => `${SOURCE_VI[k] ?? k} ${v.n ?? 0}`).join(" · ")}
-      {blocked.length > 0 && <> · {blocked.join(", ")} chặn đọc</>}
-      {at && <> · lúc {at.slice(11, 16)} {at.slice(8, 10)}/{at.slice(5, 7)}</>}
+      Đã quét {read.map(([k, v]) => `${SOURCE_VI[k] ?? k} ${v.n ?? 0}${v.status === "stale" && v.stale_from ? ` (bản lúc ${when(v.stale_from)})` : ""}`).join(" · ") || "chưa nguồn nào"}
+      {none.length > 0 && <> · chưa có tin từ {none.join(", ")}</>}
+      {at && <> · dữ liệu lúc {when(at)}</>}
     </p>
+  );
+}
+
+function StepIcon({ status }: { status: StepStatus }) {
+  if (status === "pass") return <CheckIcon />;
+  if (status === "skip") return <svg {...svg}><path d="M7 12h10" /></svg>;
+  return <AlertIcon />;
+}
+
+function EvidenceTrail({ steps }: { steps: Step[] }) {
+  const ran = steps.filter((s) => s.status !== "skip");
+  const passed = ran.filter((s) => s.status === "pass").length;
+  const weak = ran.length - passed;
+  return (
+    <Disclosure title={`Bước đã kiểm: ${passed}/${ran.length} có bằng chứng${weak ? `, ${weak} cần xem` : ""}`}>
+      <ol className="-mx-1 flex flex-col">
+        {steps.map((s, i) => (
+          <li key={s.key} className="relative flex gap-3 px-1 pb-3">
+            {i < steps.length - 1 && <span className="absolute left-[0.6rem] top-6 bottom-0 w-px bg-rule" aria-hidden />}
+            <span className={`relative mt-0.5 shrink-0 ${STEP_TONE[s.status].fg}`} aria-label={STEP_TONE[s.status].label} title={STEP_TONE[s.status].label}>
+              <StepIcon status={s.status} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm"><span className="font-medium text-ink">{s.title}</span> <span className={`text-xs ${STEP_TONE[s.status].fg}`}>· {STEP_TONE[s.status].label}</span></p>
+              <p className="mt-0.5 text-sm leading-relaxed text-ink-2">{s.summary}</p>
+              {(s.evidence.length > 0 || s.rule) && (
+                <details className="group/ev mt-1">
+                  <summary className="cursor-pointer list-none text-xs text-ink-3 underline decoration-rule underline-offset-4 hover:text-ink-2">
+                    Xem bằng chứng{s.evidence.length > 0 ? ` (${s.evidence.length})` : ""} và luật
+                  </summary>
+                  <ul className="mt-1.5 flex flex-col gap-1 rounded-[10px] bg-paper-2 px-3 py-2 text-xs text-ink-2">
+                    {s.evidence.map((e, j) => (
+                      <li key={j} className="flex flex-wrap gap-x-1.5">
+                        <span className="text-ink-3">{e.label}:</span>
+                        <span className="min-w-0 break-words text-ink">{e.value}</span>
+                        {e.source && <span className="text-ink-3">· {SOURCE_VI[e.source] ?? e.source}</span>}
+                        {e.as_of && <span className="tnum text-ink-3">· {when(e.as_of)}</span>}
+                        {e.url && <a href={e.url} target="_blank" rel="noopener noreferrer" className="text-ink-2 underline decoration-rule underline-offset-4 hover:decoration-ink-2">mở</a>}
+                      </li>
+                    ))}
+                    {s.rule && <li className="mt-1 border-t border-rule pt-1.5 text-ink-3">Luật: {s.rule}</li>}
+                  </ul>
+                </details>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Disclosure>
   );
 }
 
@@ -1470,6 +1577,80 @@ function FinancePanel({
         </div>
       )}
     </article>
+  );
+}
+
+function AboutModal({ about, onClose }: { about: About | null; onClose: () => void }) {
+  const section = "border-t border-rule px-5 py-4";
+  const h = "mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3";
+  const bullets = (items: string[]) => (
+    <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
+      {items.map((t) => <li key={t} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{t}</li>)}
+    </ul>
+  );
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div
+        role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={(e) => e.stopPropagation()}
+        className="msg-in flex max-h-[86dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
+      >
+        <header className="flex items-start justify-between gap-3 px-5 py-4">
+          <div className="min-w-0">
+            <h2 id="about-title" className="text-base font-semibold text-ink">Minh bạch</h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink-2">{about?.product ?? "Đang tải..."}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Đóng" className="shrink-0 rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 hover:bg-paper-2">Đóng</button>
+        </header>
+        {about && (
+          <div className="min-h-0 overflow-y-auto overscroll-contain">
+            <section className={section}><p className={h}>Vì sao nên dùng</p>{bullets(about.why_use)}</section>
+            <section className={section}>
+              <p className={h}>Dữ liệu lấy từ đâu</p>
+              <p className="text-sm text-ink">{about.data.summary}</p>
+              <p className="tnum mt-1 text-xs text-ink-3">{Object.entries(about.data.per_source).map(([k, n]) => `${k} ${n.toLocaleString("vi-VN")}`).join(" · ")}</p>
+              <div className="mt-2">{bullets(about.data.notes)}</div>
+            </section>
+            <section className={section}>
+              <p className={h}>Bot quyết định thế nào</p>
+              <ul className="flex flex-col gap-2 text-sm">
+                {about.rules.map((r, i) => (
+                  <li key={i} className="leading-relaxed">
+                    <span className="font-medium text-ink">{r.step}.</span> <span className="text-ink-2">{r.rule}</span>{" "}
+                    <span className="text-xs text-ink-3">({r.origin})</span>
+                  </li>
+                ))}
+              </ul>
+              <table className="mt-3 w-full text-sm">
+                <tbody>
+                  {about.verdicts.map((v) => (
+                    <tr key={v.verdict} className="border-t border-rule">
+                      <td className="w-40 py-1.5 pr-3 font-medium text-ink">{v.verdict}</td>
+                      <td className="py-1.5 text-ink-2">{v.meaning}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+            <section className={section}>
+              <p className={h}>Vai trò của AI</p>
+              <p className="text-sm text-ink-2"><span className="font-medium text-ink">{about.ai.on ? `Đang bật (${about.ai.model}).` : "Đang tắt: lời trả lời là câu mẫu."}</span> {about.ai.does}</p>
+              <p className="mt-1 text-sm text-ink-2">{about.ai.does_not}</p>
+            </section>
+            <section className={section}><p className={h}>Giới hạn</p>{bullets(about.limits)}</section>
+            <section className={section}>
+              <p className={h}>Dữ liệu của bạn đi đâu</p>
+              {about.privacy.sent.length > 0 ? (
+                <ul className="flex flex-col gap-1.5 text-sm text-ink-2">
+                  {about.privacy.sent.map((s) => <li key={s.to}><span className="font-medium text-ink">{s.to}</span> ({s.why}): {s.what}</li>)}
+                </ul>
+              ) : <p className="text-sm text-ink-2">{about.privacy.nothing_sent}</p>}
+              <div className="mt-2">{bullets(about.privacy.stored)}</div>
+              <p className="mt-2 text-sm font-medium text-ink">{about.privacy.advice}</p>
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 

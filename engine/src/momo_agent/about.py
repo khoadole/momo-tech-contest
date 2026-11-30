@@ -1,0 +1,159 @@
+"""GET /api/about: the "Minh bạch" page. Why use the bot, where its data comes from, how it decides, what it cannot do,
+and where the user's data goes. Computed from the running code and configuration at call time, so the text follows the
+thresholds in constants.py and the switches that are on. Calls nothing outside.
+
+Requirement (Khuy, 29/11/2026): "nếu bạn muốn người khác sử dụng sản phẩm của mình bạn phải giải thích được cho họ lý
+do sử dụng và các điểm minh bạch".
+"""
+import os
+from collections import Counter
+
+from . import evidence, linkcheck, llm, memory, shop
+from .constants import (
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
+    REVIEW_MIN_TRUSTED, TRUSTED_SELLER,
+)
+
+
+def _pct(x: float) -> str:
+    return f"{round(x * 100)}%"
+
+
+def _num(x: float) -> str:
+    return f"{x:g}".replace(".", ",")
+
+
+def _dataset() -> dict:
+    """What the offline dataset holds: offers per source and the days they were read."""
+    offers = shop._offers()
+    per_source = Counter(o["source"] for o in offers)
+    days = sorted({o["fetched_at"][:10] for o in offers if o.get("fetched_at")})
+    n_reviews = sum(len(v) for v in shop._reviews().values())
+    review_sources = sorted({o["source"] for o in offers if o.get("id") in shop._reviews()})
+    return {
+        "products": shop.product_count(),
+        "offers": len(offers),
+        "per_source": {evidence.source_vi(s): n for s, n in per_source.most_common()},
+        "read_on": days,
+        "reviews": n_reviews,
+        "review_sources": [evidence.source_vi(s) for s in review_sources],
+    }
+
+
+def _rules() -> list[dict]:
+    """Every rule that moves a verdict, with its threshold and who set it."""
+    team, claude = "Quy tắc của nhóm", "Claude đề xuất 01/12, nhóm chưa duyệt"
+    return [
+        {"step": "Lọc đúng sản phẩm", "rule": "Tin bán phải trùng số model, dung lượng, phiên bản (Pro, Max...), tình "
+         "trạng (mới hay cũ) và nguồn hàng (chính hãng hay xách tay). Tin khác biến thể được tách riêng, phụ kiện bị loại.",
+         "origin": team},
+        {"step": "Lọc đúng sản phẩm", "rule": f"Tin có giá dưới {_pct(LOW_PRICE_ANY)} giá giữa, hoặc dưới "
+         f"{_pct(LOW_PRICE_UNOFFICIAL)} giá giữa khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc "
+         "phụ kiện.", "origin": team},
+        {"step": "So giá", "rule": "Chọn nơi rẻ nhất trong nhóm nơi bán đáng tin nhất; giá đọc trên trang của nơi bán "
+         f"được ưu tiên khi chỉ đắt hơn tối đa {_pct(OTHER_SHOP_SAVING)}.", "origin": claude},
+        {"step": "Độ tin nơi bán", "rule": f"Chính hãng: chuỗi hoặc gian hàng chính hãng trong danh sách của bot, hoặc "
+         f"có huy hiệu chính hãng của sàn. Uy tín: từ {TRUSTED_SELLER}/100 điểm (nền 30, ghi hàng chính hãng +15, từ "
+         "4,5 sao trên ít nhất 20 đánh giá +10, giá chỉ thấy qua trang so sánh -10).", "origin": team},
+        {"step": "Đọc đánh giá", "rule": "Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá trùng nguyên văn "
+         "chỉ tính một lần; đánh giá ít nội dung (chỉ khen giao nhanh, đóng gói) giảm trọng số; đánh giá tuyển cộng tác "
+         "viên, lặp nhiều lần bị bỏ. Điểm được kéo về 4 sao khi còn ít đánh giá.", "origin": team},
+        {"step": "Đọc đánh giá", "rule": f"Cần ít nhất {REVIEW_MIN_TRUSTED} đánh giá có nội dung mới nói về chất lượng. "
+         f"Dưới {_num(REVIEW_BAD_AVG)} sao sau khi lọc là “Không nên mua”.", "origin": team},
+        {"step": "Kết luận", "rule": f"“Mua ngay” chỉ khi mọi bước có bằng chứng: đúng sản phẩm, giá đọc trên trang nơi "
+         f"bán, nơi bán chính hãng hoặc uy tín, và từ {_num(REVIEW_GOOD_AVG)} sao trên đủ đánh giá có nội dung. Thiếu "
+         "bước nào thì “Cần kiểm thêm” kèm điều còn thiếu.", "origin": claude},
+        {"step": "Kết luận", "rule": f"“Mua ở chỗ khác” khi link bạn gửi đắt hơn ít nhất {_pct(OTHER_SHOP_SAVING)} so với "
+         f"một nơi bán đáng tin có giá đã xác nhận, hoặc nơi bán trong link dưới {OTHER_SHOP_TRUST}/100 điểm.",
+         "origin": team},
+        {"step": "Độ tin cậy", "rule": "Cao: giá đã xác nhận ở ít nhất 2 nơi bán, nơi bán đáng tin và từ 5 đánh giá có "
+         "nội dung. Trung bình: giá đã xác nhận và có ít nhất 2 tin bán hoặc đủ đánh giá. Còn lại: thấp.",
+         "origin": claude},
+    ]
+
+
+def _privacy() -> dict:
+    """What leaves the server, and what is kept where, with the running configuration."""
+    sent = []
+    st = llm.status()
+    if st["enabled"]:
+        sent.append({"to": f"Anthropic (Claude, mẫu {st['model']})",
+                     "what": "Tin nhắn bạn gõ, tên sản phẩm và các dữ kiện code đã tính cho câu trả lời; với "
+                             "@taichinh cả các số của hồ sơ tài chính mẫu đang chọn.",
+                     "why": "hiểu câu hỏi và viết lời trả lời"})
+    if linkcheck.domain_check.live_reputation_enabled():
+        sent.append({"to": "Máy chủ RDAP của đuôi tên miền", "what": "Tên miền của link bạn dán.",
+                     "why": "tra tuổi tên miền"})
+        if os.environ.get("GOOGLE_SAFE_BROWSING_KEY", "").strip():
+            sent.append({"to": "Google Safe Browsing", "what": "Toàn bộ link bạn dán.", "why": "tra trang lừa đảo"})
+    return {
+        "sent": sent,
+        "nothing_sent": None if sent else "Với cấu hình đang chạy, máy chủ không gửi gì bạn gõ ra ngoài.",
+        "stored": [
+            f"Máy chủ lưu bộ nhớ phiên trong một file SQLite ({memory.DEFAULT_DB_PATH.name}): món đang xem, link, cách "
+            f"trả tiền, tối đa {memory.MAX_RECENT_PRODUCTS} món vừa xem, các mẫu bạn đã bỏ qua, và tóm tắt "
+            f"{memory.MAX_RECENT_TURNS} lượt chat gần nhất (mỗi câu của bạn cắt còn 140 ký tự). Xoá cuộc trò chuyện "
+            "trong danh sách cuộc trò chuyện thì phần này trên máy chủ cũng bị xoá.",
+            "Danh sách chờ nguội lưu trên máy chủ theo hồ sơ mẫu, tới khi bạn xoá.",
+            "Trình duyệt của bạn giữ tối đa 20 cuộc trò chuyện gần nhất (localStorage), không gửi đi đâu.",
+        ],
+        "advice": "Đừng gõ họ tên, số điện thoại, địa chỉ hay số tài khoản: bot không cần những thông tin đó.",
+    }
+
+
+def about() -> dict:
+    ds = _dataset()
+    days = ds["read_on"]
+    when = (days[0] if len(days) == 1 else f"{days[0]} đến {days[-1]}") if days else "không rõ"
+    return {
+        "product": ("Tổ Mua Sắm: trước khi bạn trả tiền, @muasam soi link, so giá nhiều nơi bán, lọc đúng sản phẩm, "
+                    "xem độ tin của nơi bán và đọc đánh giá; @taichinh xem món đó có vừa ví bạn lúc này không."),
+        "why_use": [
+            "Bot cho bạn xem từng bước đã kiểm và bằng chứng của bước đó (nguồn, link, giờ đọc), chứ không chỉ một câu "
+            "kết luận.",
+            "Thiếu bằng chứng thì bot nói “Cần kiểm thêm” và chỉ rõ thiếu gì, không nói “Mua ngay” cho có.",
+            "Mọi con số và kết luận do code tính theo luật công khai bên dưới; AI chỉ hiểu câu hỏi và viết lời, và code "
+            "kiểm lời của AI trước khi gửi.",
+            "Không xếp hạng theo tiền quảng cáo hay hoa hồng: thứ tự nơi bán chỉ theo độ tin và giá.",
+        ],
+        "data": {
+            "summary": (f"{ds['offers']} tin bán của {ds['products']} sản phẩm, đọc ngày {when}; {ds['reviews']} đánh giá "
+                        f"từ {', '.join(ds['review_sources']) or 'chưa nguồn nào'}."),
+            "per_source": ds["per_source"],
+            "notes": [
+                "websosanh là trang so sánh giá: giá ở đó chỉ để tham khảo và có thể lệch so với trang của nơi bán, "
+                "nên bot ghi “chưa xác nhận” và không dùng nó để nói “Mua ngay”.",
+                *([] if {"Shopee", "Lazada"} <= set(ds["per_source"]) else [
+                    "Bản dữ liệu này chưa có tin bán đọc trực tiếp từ "
+                    + " và ".join(s for s in ("Shopee", "Lazada") if s not in ds["per_source"])
+                    + "; thẻ kết quả ghi rõ nguồn nào thiếu."]),
+                "Dữ liệu là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc.",
+            ],
+        },
+        "rules": _rules(),
+        "verdicts": [
+            {"verdict": "Mua ngay", "meaning": "Đủ bằng chứng ở mọi bước."},
+            {"verdict": "Mua ở chỗ khác", "meaning": "Link bạn gửi đắt hơn hoặc kém tin cậy hơn một nơi bán khác."},
+            {"verdict": "Cần kiểm thêm", "meaning": "Chưa đủ bằng chứng ở ít nhất một bước; bot nói rõ bước nào."},
+            {"verdict": "Không nên mua", "meaning": "Đủ đánh giá có nội dung và điểm sau khi lọc thấp."},
+            {"verdict": "Chưa đủ dữ liệu", "meaning": "Không tìm được tin bán đúng sản phẩm để so."},
+            {"verdict": "Chờ đến ngày lương", "meaning": "@taichinh thấy món này chưa vừa ví lúc này."},
+        ],
+        "limits": [
+            "Bot chỉ tư vấn: không có nút thanh toán, bạn tự quyết và tự trả tiền trên trang của nơi bán.",
+            "Giá chưa gồm phí ship và mã giảm giá; voucher phụ thuộc tài khoản của bạn nên bot không thấy.",
+            "Chưa có lịch sử giá, nên bot không nói được giảm giá là thật hay ảo, và không khuyên “chờ sale”.",
+            "“Chưa thấy dấu hiệu lừa đảo” không có nghĩa là an toàn: soi link chỉ đọc chữ của link, không mở trang.",
+            "Độ tin nơi bán dựa trên dấu hiệu bot đọc được (danh sách chính hãng, huy hiệu, số sao), không phải lời "
+            "bảo đảm về shop.",
+            "Hồ sơ tài chính là 3 hồ sơ mẫu, không phải tài khoản MoMo thật của bạn.",
+        ],
+        "ai": {
+            "model": llm.status()["model"],
+            "on": llm.status()["enabled"],
+            "does": "Hiểu câu bạn hỏi (món gì, hỏi ai, trả sau hay trả góp) và viết lời trả lời từ dữ kiện code đã tính.",
+            "does_not": "Không tính giá, không chọn nơi bán, không ra kết luận. Lời có số tiền không có trong dữ kiện, "
+                        "nói mạnh hơn kết luận, hay khen chất lượng khi chưa đủ đánh giá thì bị thay bằng câu mẫu.",
+        },
+        "privacy": _privacy(),
+    }

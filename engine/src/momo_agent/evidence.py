@@ -165,8 +165,8 @@ def match_step(query: str, rows: list[dict], same: list[dict], junk: list[dict])
         items.append(ev("Giá thấp bất thường, đã loại", f"{vnd(r['price'])} · {r['seller']}", r.get("source"),
                         r.get("url")))
     rule = (f"Tin bán phải trùng số model, dung lượng, phiên bản, tình trạng (mới/cũ) và nguồn hàng (chính hãng/xách "
-            f"tay). Tin rẻ hơn {round(LOW_PRICE_ANY * 100)}% giá giữa, hoặc rẻ hơn {round(LOW_PRICE_UNOFFICIAL * 100)}% "
-            f"khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc phụ kiện.")
+            f"tay). Tin có giá dưới {round(LOW_PRICE_ANY * 100)}% giá giữa, hoặc dưới {round(LOW_PRICE_UNOFFICIAL * 100)}% "
+            f"giá giữa khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc phụ kiện.")
     if not same:
         why = "chỉ còn tin giá thấp bất thường" if junk else "không tin nào khớp đúng sản phẩm và biến thể"
         return step("match", "fail", f"Không đủ bằng chứng là cùng sản phẩm: {why}.", items, rule)
