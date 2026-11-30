@@ -12,7 +12,7 @@ export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
 cd web && npm run build && npm run start -- -p 3200
 
 # kiểm thử
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 272 test (01/12): luật + chiến thuật + luồng chat + soi link (không cần key; Windows thêm --with tzdata)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 274 test (01/12): luật + chiến thuật + luồng chat + soi link (không cần key; Windows thêm --with tzdata)
 cd engine && uv run python -m momo_agent.eval -v         # chấm luật trên tập nhãn
 uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>   # e2e trình duyệt, cần web + engine đang chạy
 ```
@@ -57,4 +57,4 @@ Chi phí Claude đo thật 29/11: ~2.000 token vào + ~800 token ra mỗi lượ
 - Phiên chat lưu trong RAM của engine (`SESSIONS`).
 
 ## Tài sản có sẵn / công cụ
-FastAPI, Anthropic Python SDK, Next.js 16, Tailwind 4. Code viết cùng Claude Code. Không dùng lại code từ dự án khác; riêng `engine/src/momo_agent/linkcheck/` chuyển từ repo `momo-techday-2026` của Khuy, cũng viết trong thời gian thi (commit đầu 29/11/2026).
+FastAPI, Anthropic Python SDK, Next.js 16, Tailwind 4. Code viết cùng Claude Code. Không dùng lại code từ dự án khác; riêng `engine/src/momo_agent/linkcheck/` chuyển từ repo `momo-techday-2026` của Khuy (commit đầu của repo đó ngày 29/11/2026; chờ Khuy xác nhận có dùng code viết trước cuộc thi không).
