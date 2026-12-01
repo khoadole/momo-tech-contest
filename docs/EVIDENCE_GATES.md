@@ -128,6 +128,10 @@ compared each answer with the raw service data and the rules above. The fixes ar
 - **First real reads (01/12).** iPhone 16 128GB: Viettel Store 21.990.000đ, MediaMart 22.990.000đ, Hoàng Hà
   24.090.000đ. websosanh had shown MediaMart at 18.990.000đ, and that price was the card's "best price" in the real
   retest.
+- **The map (01/12).** 110 confirmed page prices for 37 of the 150 products. The first run without
+  `shop.page_is_product` accepted 131 wrong pages, for example a Philips hair dryer for "bàn ủi hơi nước philips" and a
+  JBL Go 5 for "jbl charge 5". A product without a model number gets no retailer price. With the map prices, the 150
+  products give Mua ngay 30, Cần kiểm thêm 117, Chưa đủ dữ liệu 3; 26 cards change their chosen price.
 
 **Reviews.**
 - Ads posted as reviews count for nothing: Vietlott jackpot, "sỉ lẻ", "mình bán", hashtag runs, links. All 8 hits in

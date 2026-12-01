@@ -14,6 +14,18 @@
   - bảo hành chỉ hiển thị, không chặn kết luận (Khuy chốt).
 - **Giá trên trang chuỗi bán lẻ** (`ENABLE_RETAIL_PAGES=1`, gói `engine/src/momo_agent/retail/`, bản đồ
   `dataset/retail_pages.jsonl`): chi tiết ở `docs/EVIDENCE_GATES.md`, mục "Retailer pages".
+  - **Bản đồ:** 110 giá đã xác nhận trên trang cho 37 trên 150 món, ở 7 site.
+  - **Máy 84** đang chạy `main` fe98707 với `ENABLE_RETAIL_PAGES=1` trong `momo-run/live.env`; 374 test qua.
+  - **Thử thật 7 câu qua cổng 3201 (12:05 và 12:22):** 9,7-23 giây mỗi câu. Kết quả:
+    - WH-1000XM5: "Mua ngay" ở MediaMart 6.480.000đ, có dòng "Bảo hành: 12 Tháng (trang MediaMart ghi)";
+    - S25 Ultra: "Mua ngay" ở MediaMart 23.990.000đ;
+    - iPhone 16: "Mua ngay" ở Apple Flagship Store trên Shopee 21.990.000đ;
+    - nồi chiên HD9252: "Mua ngay" ở FPT Shop 1.990.000đ;
+    - iPhone 15: "Cần kiểm thêm", vì giá rẻ nhất chỉ thấy qua websosanh.
+  - **Dựng lại bản đồ** (khoảng 16 phút, các site chạy song song): `cd engine && ENABLE_RETAIL_PAGES=1 uv run python
+    ../dataset/build_retail_map.py`. Chạy tiếp được, vì script bỏ qua những cặp món và site đã ghi. Sau khi đổi luật
+    khớp, chạy `... build_retail_map.py recheck` (không gửi request) để áp luật mới lên các dòng đã có.
+  - **Tắt tính năng:** xoá dòng `ENABLE_RETAIL_PAGES=1` trong `live.env`, rồi khởi động lại tmux `huy-engine`.
 
 ## Trạng thái (01/12, ~10:30): giá trực tiếp BẬT, dùng service mới của Khuy
 
