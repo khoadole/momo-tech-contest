@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import evidence
 from .constants import (
@@ -242,8 +243,11 @@ def _resolve(text: str) -> str | None:
         if (o.get("url") and o["url"].split("?")[0] in text) or (tiki_id and o["source"] == "tiki" and str(o["id"]) == tiki_id.group(1)):
             return resolve(o["name"])  # the listing's own name, not the search it happened to show up in
     m = re.search(r"https?://\S+", text)
-    all_words = set(tokens(glue_units(re.sub(r"[-/_.]", " ", fold(m.group(0)))) if m else glue_units(fold(text)))) \
-        - {"https", "http", "www", "vn", "com", "html"}
+    # a Shopee slug arrives percent-encoded ("%C4%90i%E1%BB%87n-tho%E1%BA%A1i-Apple-iPhone-16-128GB"): decode it first,
+    # else no word of the link is readable (real retest 01/12: the Apple Flagship Store iPhone 16 link resolved to none)
+    src = re.sub(r"[-/_.]", " ", fold(unquote(m.group(0)))) if m else fold(text)
+    all_words = set(tokens(glue_units(src))) - {"https", "http", "www", "vn", "com", "html"}
+    user_kind = _product_subtype(src)
     # category words ("tai nghe", "noi chien") don't identify a product, so they never count toward a match...
     words = all_words - STOP
     user_type = all_words & STOP - NON_TYPE
@@ -260,6 +264,10 @@ def _resolve(text: str) -> str | None:
             continue
         q_type = qa & STOP - NON_TYPE
         if user_type and q_type and not user_type & q_type:  # ...but they do rule out the wrong kind of product
+            continue
+        # same idea with the product sub-types: "nồi chiên không dầu xiaomi" is a fryer and must not become the phone
+        # "xiaomi 15t" (real retest 01/12), even though that query has no type word of its own
+        if user_kind and (q_kind := _product_subtype(q)) and q_kind != user_kind:
             continue
         s = len(qt & words) / len(qt | words) if words else 0
         if qt <= words:
@@ -284,7 +292,7 @@ def suggest(text: str, k: int = 3) -> list[str]:
     list[str]
         Up to k crawled query strings, best first; empty when nothing shares a meaningful word.
     """
-    text = product_words(text)
+    text = product_words(re.sub(r"[-/_.]", " ", unquote(text)) if re.search(r"https?://", text) else text)
     words = {w for w in tokens(text) if w not in STOP}
     scored = []
     for q in set(_queries().values()):

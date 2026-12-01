@@ -92,7 +92,7 @@ def review_row(r: dict, k: int) -> dict:
 
 def _sources(resp: dict) -> dict:
     return {s: {k: v for k, v in (resp.get("sources", {}).get(s) or {"status": "disabled", "n": 0}).items()
-                if k in ("status", "n", "stale_from", "note", "cached")} for s in SITES}
+                if k in ("status", "n", "stale_from", "note", "cached", "unpriced")} for s in SITES}
 
 
 def merge(data: dict, resp: dict) -> dict:
@@ -103,8 +103,14 @@ def merge(data: dict, resp: dict) -> dict:
     reviews = [r for r in data["reviews"] if r.get("source", "tiki") not in SITES]
     reviews += [review_row(r, k) for k, r in enumerate(resp.get("reviews", [])) if r.get("source") in SITES]
     times = [t for t in [data.get("fetched_at"), *(o.get("fetched_at") for o in offers)] if t]
+    sources = _sources(resp)
+    for s in SITES:  # count what the card can use: a page read with no price is not an offer (real retest 01/12)
+        priced = sum(1 for o in offers if o["source"] == s)
+        if (sources[s].get("n") or 0) > priced:
+            sources[s]["unpriced"] = sources[s]["n"] - priced
+        sources[s]["n"] = priced
     return {**data, "offers": offers, "reviews": reviews,
-            "sources": {k: v for k, v in data["sources"].items() if k not in SITES} | _sources(resp),
+            "sources": {k: v for k, v in data["sources"].items() if k not in SITES} | sources,
             "fetched_at": max(times) if times else None}
 
 

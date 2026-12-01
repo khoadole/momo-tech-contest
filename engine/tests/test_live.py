@@ -120,10 +120,34 @@ def test_no_model_number_asks_which_model_instead_of_comparing(monkeypatch, tmp_
     assert "T2109VSAB" in msgs[0]["points"][0]  # shows models it saw, cheapest first
 
 
+def test_retest_0112_links_kinds_and_unpriced_pages(monkeypatch, tmp_path):
+    """Found in the real retest of 01/12 against the new price service."""
+    shopee_link = "https://shopee.vn/%C4%90i%E1%BB%87n-tho%E1%BA%A1i-Apple-iPhone-16-128GB-i.88201679.27110898667"
+    assert shop.resolve(shopee_link) == "iphone 16 128gb"  # percent-encoded slug decoded before reading words
+    assert shop.resolve("nồi chiên không dầu xiaomi") is None  # a fryer request never becomes the phone "xiaomi 15t"
+    assert shop.resolve("nồi chiên philips") == "noi chien khong dau philips hd9252"  # brand + type still enough
+    page_no_price = answer([{**sp(1, seller=None), "price": None, "opened": True}],
+                           sources={"shopee": {"status": "ok", "n": 1}, "lazada": {"status": "paused", "n": 0}})
+    data = live.merge(shop.crawl("iphone 16 128gb"), page_no_price)
+    assert data["sources"]["shopee"] == {"status": "ok", "n": 0, "unpriced": 1}
+    assert "không thấy giá" in json.dumps(shop.recommend(data).steps[0], ensure_ascii=False)
+    monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path / "m.db"))
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    enable(monkeypatch, lambda text: answer([], sources={"shopee": {"status": "disabled", "n": 0},
+                                                         "lazada": {"status": "paused", "n": 0}}))
+    msgs = TestClient(api.app).post("/api/chat", json={"session_id": "lv5", "message":
+                                                       "https://www.lazada.vn/products/pdp-i3246084334.html"}).json()["messages"]
+    head = msgs[-1]["headline"]
+    assert "link Lazada bạn gửi" in head and "https://" not in head  # never a raw URL as the product name
+    assert "Lazada đang tạm dừng" in " ".join(msgs[-1]["points"])
+
+
 def test_nothing_live_either_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path / "m.db"))
     monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
     enable(monkeypatch, lambda text: answer([], sources={"shopee": {"status": "captcha", "n": 0},
                                                          "lazada": {"status": "empty", "n": 0}}))
     msgs = TestClient(api.app).post("/api/chat", json={"session_id": "lv3", "message": "máy giặt lg 9kg"}).json()["messages"]
-    assert "chưa có dữ liệu" in msgs[0]["headline"] and "đã hỏi thêm Shopee" in " ".join(msgs[0]["points"])
+    points = " ".join(msgs[0]["points"])
+    assert "chưa có dữ liệu" in msgs[0]["headline"]
+    assert "Shopee bị chặn bằng captcha" in points and "Lazada không thấy tin bán" in points  # why, site by site

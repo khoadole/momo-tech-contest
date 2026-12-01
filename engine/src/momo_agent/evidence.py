@@ -141,6 +141,8 @@ def sources_step(data: dict) -> dict:
         if status in ("ok", "stale") and n:
             ok_names.append(f"{source_vi(src)} {n}")
             value = f"{n} tin bán" + (f" ({label})" if status != "ok" else "")
+        elif status == "ok" and info.get("unpriced"):
+            value = f"đọc được {info['unpriced']} tin nhưng không thấy giá"
         elif status == "ok":
             value = "đã tìm, không có tin bán món này"
         else:

@@ -271,14 +271,37 @@ def _price_check(ctx: "ChatContext", label: str, price: int) -> dict:
     return _finance_msg(ctx, _check(ctx, price, None), item, turn_task=task)
 
 
-def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False) -> dict:
+def _live_status_vi(sources: dict) -> str:
+    """Why the live sites gave nothing, site by site: "Shopee đọc được trang nhưng không thấy giá; Lazada đang tạm dừng"."""
+    parts = []
+    for s, v in (sources or {}).items():
+        st, n = v.get("status"), v.get("n") or 0
+        if st == "disabled":
+            continue
+        if st in ("ok", "stale") and (n or v.get("unpriced")):
+            parts.append(f"{evidence.source_vi(s)} đọc được {n or v.get('unpriced')} tin nhưng không tin nào có giá")
+        elif st in ("ok", "empty"):
+            parts.append(f"{evidence.source_vi(s)} không thấy tin bán")
+        else:
+            parts.append(f"{evidence.source_vi(s)} {evidence.SOURCE_STATUS_VI.get(st, st)}")
+    return "; ".join(parts)
+
+
+def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None) -> dict:
     """Reply when the product is not in the crawled data: check a price the user wrote, else say so and offer the
     nearest items or a wallet question.
 
-    live_tried: Shopee and Lazada were asked live (live.py) and gave no priced listing either."""
-    label = _item_label(product_text) or product_text[:60]
+    live_tried: Shopee and Lazada were asked live (live.py) and gave no priced listing either; live_sources says why.
+    A pasted link is called "link bạn gửi", never echoed raw (real retest 01/12 showed a 100-character URL)."""
+    link = re.search(r"https?://\S+", product_text)
+    if link:
+        site = next((name for host, name in (("shopee", "Shopee "), ("lazada", "Lazada "), ("tiki", "Tiki "))
+                     if host in link.group(0)), "")
+        label = f"link {site}bạn gửi"
+    else:
+        label = _item_label(product_text) or product_text[:60]
     price = shop.parse_vnd(ctx.message)
-    if price:
+    if price and not link:
         return _price_check(ctx, label, price)
     near = shop.suggest(product_text)
     if near and not any(ch.isdigit() for ch in product_text):  # brand or type without a model: ask which one
@@ -286,12 +309,16 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False) 
                                                       "Gõ tên mẫu hoặc dán link để mình so giá chính xác."])
     # before 01/12 this invited a Tiki/Lazada link (the engine cannot read a link outside its data) and a typed price
     # (Khuy decided on 29/11 never to ask users to type prices)
-    where = ("Mình đã hỏi thêm Shopee và Lazada nhưng chưa thấy tin bán có giá cho món này, và mình không đoán giá."
+    status = _live_status_vi(live_sources) if live_tried else ""
+    where = (f"Mình đã hỏi trực tiếp: {status}. Mình không đoán giá; bạn thử lại sau ít phút hoặc gõ tên kèm số model."
+             if status else
+             "Mình đã hỏi thêm Shopee và Lazada nhưng chưa thấy tin bán có giá cho món này, và mình không đoán giá."
              if live_tried else
              "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.")
     points = ([f"Gần nhất mình có: {', '.join(near)}."] if near else []) + [
         where, "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này."]
-    return _note("advisor", f"Mình chưa có dữ liệu cho “{label}” (bản thử mới quét {shop.product_count()} món).", points)
+    scope = "" if live_tried else f" (bản thử mới quét {shop.product_count()} món)"
+    return _note("advisor", f"Mình chưa có dữ liệu cho “{label}”{scope}.", points)
 
 
 def _ask_model(product_text: str, query: str, data: dict) -> dict:
@@ -738,7 +765,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
                 if not query or not live.has_offers(data):
-                    yield _not_found(ctx, product_text, live_tried=True)
+                    yield _not_found(ctx, product_text, live_tried=True, live_sources=resp.get("sources"))
                     return
                 if not link and not shop.model_numbers(query):
                     # same rule as the dataset path: no model number, no price comparison. Seen 01/12 on the real
