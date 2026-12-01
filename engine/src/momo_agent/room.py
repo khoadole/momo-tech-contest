@@ -111,11 +111,20 @@ def with_retail(query: str, data: dict) -> dict:
     return pages.merge(data, rows, status)
 
 
+def _guessed_model(ctx: "ChatContext", query: str) -> bool:
+    """The user typed no model number and the bot took the one such product of its data ("nồi chiên philips" ->
+    HD9252). Khuy 01/12: such a card shows the guess and never reaches "Mua ngay"."""
+    url = ctx.session.get("url")
+    asked = ctx.session.get("asked") or url or query
+    return not url and not shop.model_numbers(shop.product_words(asked)) and bool(shop.model_numbers(query))
+
+
 def _recommend(ctx: "ChatContext", data: dict) -> shop.Card:
     """shop.recommend on the session's data and link; a link with scam signs is never offered as one to open."""
     url = ctx.session.get("url")
     report = linkcheck.check_message(url) if url else None
-    return shop.recommend(data, url, link_warning=report is not None and report.level in ("yellow", "red"))
+    return shop.recommend(data, url, link_warning=report is not None and report.level in ("yellow", "red"),
+                          guessed_model=_guessed_model(ctx, data["query"]))
 
 
 def _card_steps(ctx: "ChatContext", card: shop.Card) -> list[dict]:
@@ -123,7 +132,7 @@ def _card_steps(ctx: "ChatContext", card: shop.Card) -> list[dict]:
     url = ctx.session.get("url")
     asked = ctx.session.get("asked") or url or card.query
     listing = shop.linked_offer(ctx.session["data"]["offers"], url)
-    guessed = not url and not shop.model_numbers(shop.product_words(asked)) and bool(shop.model_numbers(card.query))
+    guessed = _guessed_model(ctx, card.query)
     steps = [evidence.product_step(asked, card.query, bool(url), listing, guessed_model=guessed)]
     if url:
         steps.append(evidence.link_step(linkcheck.check_message(url), linkcheck.parse(url).host))
@@ -645,7 +654,8 @@ class RoomState:
             task = prompts.TASK_COUNTER_WITHIN_CAP.format(cap=_vnd(self.alt_budget_cap))
         else:
             task = prompts.TASK_COUNTER_LIGHTER.format(
-                product=self.card.query, fit=prompts.FIT_PASSED if self.passed_alts else prompts.FIT_FAILED)
+                safe=_vnd(max(0, self.fin.safe_to_spend)), product=self.card.query,
+                fit=prompts.FIT_PASSED if self.passed_alts else prompts.FIT_FAILED)
         return [_advisor_alts_msg(self.ctx, self.card, self.active_alternatives, self.alt_budget_cap, task,
                                   transcript=self.transcript, wallet_ok=bool(self.passed_alts))]
 

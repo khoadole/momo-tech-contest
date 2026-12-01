@@ -298,10 +298,11 @@ def seller_step(best: dict, reasons: list[str], tier: int, red_flags: list[dict]
     rule = (f"Chính hãng: chuỗi hoặc gian hàng chính hãng có trong danh sách của bot, hoặc sàn gắn huy hiệu chính hãng. "
             f"Uy tín: từ {TRUSTED_SELLER}/100 điểm (nền 30, sàn ghi hàng chính hãng +15, từ 4,5 sao trên ít nhất 20 "
             "đánh giá +10, giá chỉ thấy qua trang so sánh -10). Đây là các dấu hiệu bot đọc được, không phải lời bảo "
-            "đảm về shop. Bảo hành và lời chê hàng giả, bảo hành của người mua được ghi ra để bạn xem, không đổi kết luận.")
+            "đảm về shop. Có đánh giá từ 3★ trở xuống nói hàng giả, hàng cũ hoặc thiếu bảo hành ở nơi bán này thì không "
+            "nói “Mua ngay”. Bảo hành chỉ được ghi ra để bạn xem.")
     note = (f" Lưu ý: {len(red_flags)} đánh giá từ 3★ trở xuống nói hàng giả, hàng cũ hoặc thiếu bảo hành ở nơi bán này."
             if red_flags else "")
-    if tier == 0:
+    if tier == 0 or red_flags:  # complaints at this seller block "Mua ngay" (Khuy 01/12), so the step is not a pass
         return step("seller", "warn", f"{best['seller']} là {label}.{note}", items, rule)
     return step("seller", "pass", f"{best['seller']} là {label}.{note}", items, rule)
 

@@ -118,11 +118,11 @@ TASK_ADVISOR_VERDICT = (
     "Trả lời câu hỏi của người dùng về sản phẩm này theo kết luận code đã tính, dựa trên các bước kiểm trong checks_done."
 )
 TASK_COUNTER_WITHIN_CAP = "Trả lời đề nghị của @taichinh, giới thiệu các mẫu trong tầm {cap}."
-# No money figure of the wallet here: @muasam's message is not private. The fit sentence is chosen in code
-# (room._turn_alternatives): given as a condition, Claude wrote "chưa vừa tiền rảnh" for options that had passed the
-# wallet check, right before @taichinh confirmed one of them (real retest 01/12).
+# The free-cash figure stays in @muasam's text (Khuy 01/12: "giữ như hiện tại"; the room is the user and the two bots).
+# The fit sentence is chosen in code (room._turn_alternatives): given as a condition, Claude wrote "chưa vừa tiền rảnh"
+# for options that had passed the wallet check, right before @taichinh confirmed one of them (real retest 01/12).
 TASK_COUNTER_LIGHTER = (
-    "Nghe @taichinh báo chưa đủ tiền mặt ngay, chủ động gợi ý các mẫu cùng loại nhẹ ví hơn hẳn {product}. {fit} "
+    "Nghe @taichinh báo chưa đủ tiền mặt ngay ({safe}), chủ động gợi ý các mẫu cùng loại nhẹ ví hơn hẳn {product}. {fit} "
     "Mẫu nào price_seen_only_on_comparison_site là true thì nói giá thấy qua trang so sánh, cần xác nhận. "
     "Không khen cấu hình hay chất lượng: facts không có thông tin đó."
 )

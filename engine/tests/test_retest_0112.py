@@ -141,6 +141,8 @@ def test_guessed_model_is_shown_as_a_guess(monkeypatch, tmp_path):
     card = next(m["card"] for m in c.post("/api/chat", json={"session_id": "g1", "message": "nồi chiên philips"})
                 .json()["messages"] if "card" in m)
     assert card["steps"][0]["status"] == "warn" and "chưa nói số model" in card["steps"][0]["summary"]
+    # Khuy 01/12: a model the bot picked itself never reaches "Mua ngay"
+    assert card["final_verdict"] != "MUA_NGAY" and any(m.startswith("bạn chưa nói số model") for m in card["missing"])
     card = next(m["card"] for m in c.post("/api/chat", json={"session_id": "g2", "message": "iphone 16 128gb"})
                 .json()["messages"] if "card" in m)
     assert card["steps"][0]["status"] == "pass"
@@ -235,6 +237,25 @@ def test_warranty_written_in_a_title_is_shown_as_the_sellers_claim():
     assert not any(n.startswith("Hỏi rõ bảo hành") for n in card.next_checks)
     card = shop.recommend(washer([row(2, 8_300_000)]))
     assert any(n.startswith("Hỏi rõ bảo hành") for n in card.next_checks)  # unknown: the user is told to ask
+
+
+def test_a_fake_goods_complaint_at_the_chosen_seller_blocks_buy_now():
+    """Khuy 01/12: such a complaint is counter-evidence, so the card says "Cần kiểm thêm" and quotes it."""
+    good = ["Pin dùng được 2 ngày, âm thanh bass hơi yếu, đeo lâu bị nóng tai nhưng kết nối ổn định",
+            "Chống ồn rất tốt khi đi máy bay, đệm tai êm, pin hơn 25 tiếng, kết nối hai máy cùng lúc ổn",
+            "Âm thanh chi tiết, bass chắc, mic đàm thoại rõ, gập gọn bỏ túi được, chất liệu nhựa hơi dễ trầy"]
+    offers = [{"id": 1, "source": "tiki", "seller": "Tiki Trading", "name": "Tai nghe Sony WH-1000XM5 chính hãng",
+               "price": 7_000_000, "url": "https://tiki.example/p1"}]
+    revs = [{"product_id": 1, "review_id": k, "rating": 5, "content": t} for k, t in enumerate(good)]
+    data = {"query": "sony wh-1000xm5", "category": "audio", "offers": offers, "reviews": revs,
+            "sources": {"tiki": {"status": "ok", "n": 1}}, "fetched_at": None}
+    assert shop.recommend(data).verdict == "MUA_NGAY"
+    data["reviews"] = revs + [{"product_id": 1, "review_id": 9, "rating": 1,
+                               "content": "Hàng giả, không phải Sony, app không nhận tai nghe là hàng giả"}]
+    card = shop.recommend(data)
+    assert card.verdict == "CAN_KIEM_THEM" and any("nói hàng giả" in m for m in card.missing)
+    seller = next(s for s in card.steps if s["key"] == "seller")
+    assert seller["status"] == "warn" and any(e["label"].startswith("Người mua chê") for e in seller["evidence"])
 
 
 def test_reviews_step_says_where_reviews_were_read():

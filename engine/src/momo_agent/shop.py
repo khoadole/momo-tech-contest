@@ -731,13 +731,15 @@ def shopee_shop(url: str | None) -> str | None:
     return ids[1] if ids and ids[0] == "shopee" else None
 
 
-def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool = False) -> Card:
+def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool = False,
+              guessed_model: bool = False) -> Card:
     """Run the evidence-gated checks on one product's crawled data and return the decision card.
 
     Order: sources -> match -> price -> seller -> reviews -> verdict. A check with no usable evidence stops the chain
     ("Chưa đủ dữ liệu"). "Mua ngay" needs every check passed; otherwise the card says "Cần kiểm thêm" and lists what is
     missing in `card.missing`. Each check leaves one step in `card.steps` (evidence.py).
     link_warning: linkcheck found scam signs in the user's link (yellow); the card then never tells them to open it.
+    guessed_model: the user named no model and the bot picked this product itself; the card cannot say "Mua ngay".
     """
     q = data["query"]
     card = Card(verdict="CHUA_DU_DU_LIEU", query=q, coverage=data["sources"])
@@ -935,10 +937,17 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
         card.next_checks.append("Đọc các đánh giá chê trong thẻ để xem lỗi đó có quan trọng với bạn không")
     if enough_reviews:
         basis.append(f"{rv['trusted_n']} đánh giá có nội dung, {evidence.star(rv['weighted_avg'])} sau khi lọc")
-    # shown, not gates (Khuy 01/12: warranty "chỉ hiển thị, không chặn"; complaints "đưa lên phần nơi bán")
+    # Khuy 01/12: a buyer's fake / used / no-warranty complaint at the chosen seller blocks "Mua ngay" (counter-evidence);
+    # the warranty itself is shown only ("chỉ hiển thị, không chặn")
     if flags:
+        card.missing.append(f"có {len(flags)} đánh giá từ 3★ trở xuống nói hàng giả, hàng cũ hoặc thiếu bảo hành ở "
+                            f"{best['seller']}")
         card.next_checks.append(f"Đọc {len(flags)} đánh giá chê hàng giả hoặc bảo hành ở {best['seller']} (trích ở bước "
                                 "Độ tin nơi bán) trước khi trả tiền")
+    # Khuy 01/12: a model the bot picked itself (the user named none) never reaches "Mua ngay"
+    if guessed_model:
+        card.missing.append(f"bạn chưa nói số model; bot đang xem mẫu “{q}”, mẫu cùng hãng, cùng loại có trong dữ liệu")
+        card.next_checks.append("Gõ lại tên kèm số model nếu đây không phải mẫu bạn định mua")
     if not best.get("warranty"):
         card.next_checks.append("Hỏi rõ bảo hành trước khi trả tiền: bao lâu, bảo hành ở hãng hay ở shop, có cần giữ "
                                 "hóa đơn không")
