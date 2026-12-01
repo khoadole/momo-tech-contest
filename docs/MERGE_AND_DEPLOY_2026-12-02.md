@@ -15,7 +15,17 @@
 - **Giá trên trang chuỗi bán lẻ** (`ENABLE_RETAIL_PAGES=1`, gói `engine/src/momo_agent/retail/`, bản đồ
   `dataset/retail_pages.jsonl`): chi tiết ở `docs/EVIDENCE_GATES.md`, mục "Retailer pages".
   - **Bản đồ:** 110 giá đã xác nhận trên trang cho 37 trên 150 món, ở 7 site.
-  - **Máy 84** đang chạy `main` fe98707 với `ENABLE_RETAIL_PAGES=1` trong `momo-run/live.env`; 374 test qua.
+  - **Máy 84** đang chạy `main` 7c7c1e8 với `ENABLE_RETAIL_PAGES=1` trong `momo-run/live.env`; 376 test qua.
+    - `web/e2e/flow.py` qua đường hầm tới cổng 3201: desktop và mobile đạt, 0 lỗi JavaScript.
+    - Câu ví dụ đầu "tai nghe airpods 4" ra "Mua ngay" (7/7 bước) ở Hoàng Hà 2.990.000đ, giá đọc trên trang.
+    - Câu 4, 5, 7, 8 của bộ 9 câu chạy lại lúc 12:35, đều dưới 13 giây. Lượt dài hơn 30 giây chưa xảy ra lại trên
+      đường thật; bản sửa proxy mới được kiểm bằng test.
+  - **Giới hạn đã biết:**
+    - Luật cùng shop chỉ có tác dụng khi tin rẻ bất thường của shop đó nằm trong cùng câu trả lời của service. Lúc
+      12:35, service không trả tin 4.980.000đ nữa, nên thẻ máy giặt FV1409S4M1 lại chọn tin 6.497.857đ của shop đó.
+      Thẻ vẫn ghi đây là shop chưa xác minh và giá đọc từ trang tìm kiếm.
+    - Món không ghi cấu hình mà các tin bán ghi nhiều cấu hình khác nhau (13 trên 150 món, như Galaxy A17) thì thẻ
+      nói rõ là đang lẫn cấu hình và ra "Cần kiểm thêm".
   - **Thử thật 7 câu qua cổng 3201 (12:05 và 12:22):** 9,7-23 giây mỗi câu. Kết quả:
     - WH-1000XM5: "Mua ngay" ở MediaMart 6.480.000đ, có dòng "Bảo hành: 12 Tháng (trang MediaMart ghi)";
     - S25 Ultra: "Mua ngay" ở MediaMart 23.990.000đ;
