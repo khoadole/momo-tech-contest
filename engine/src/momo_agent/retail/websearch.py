@@ -29,6 +29,7 @@ from collections import deque
 from typing import Any, Callable
 
 from .. import llm
+from . import store
 from .config import load_config
 from .fetch import strip_query
 
@@ -125,6 +126,13 @@ def _search(key: str, query: str, domains: list[str] | None, keep: Callable[[lis
         hit = _cache.get(key)
         if hit and _clock() - hit[0] < CACHE_H * 3600:
             return list(hit[1]), {"status": "cached", count: len(hit[1])}
+    saved = store.get_search(key)  # searched before, even before a restart: never paid for twice (Khuy 01/12)
+    if saved is not None:
+        with _lock:
+            _cache[key] = (_clock(), list(saved["urls"]))
+        return list(saved["urls"]), {"status": "stored", count: len(saved["urls"]), "results": saved["results"],
+                                     "searched_at": saved["searched_at"]}
+    with _lock:
         while _recent and _clock() - _recent[0] >= 3600:
             _recent.popleft()
         if len(_recent) >= SEARCHES_PER_HOUR:
@@ -149,6 +157,7 @@ def _search(key: str, query: str, domains: list[str] | None, keep: Callable[[lis
     kept = keep(urls)
     with _lock:
         _cache[key] = (_clock(), kept)
+    store.put_search(key, query, "domains" if domains else "open", kept, len(urls), searches)
     return kept, {"status": "ok", count: len(kept), "searches": searches, "results": len(urls),
                   "seconds": round(time.monotonic() - t0, 1)}
 

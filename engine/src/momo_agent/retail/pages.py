@@ -31,7 +31,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import jsonld
+from . import jsonld, store
 from .config import Site, kill_switch_on, load_config
 from .fetch import PoliteFetcher, strip_query
 
@@ -94,12 +94,36 @@ def warranty_in_page(text: str) -> Optional[str]:
 MAX_PRODUCT_REVIEW_COUNT = 20_000
 
 
+# Outcomes that describe the page itself, saved and reused; any other status (blocked, busy, network...) says
+# nothing about the product and is never saved over a good read.
+SAVED_OUTCOMES = {"ok", "out_of_stock", "no_price", "variant_unclear", "no_product"}
+
+
 def read_page(url: str, query: str, same: Callable[[str, str], bool], fetcher: Optional[PoliteFetcher] = None) -> dict:
-    """Read one product page for `query`. `same(query, name)`: the offer name is exactly the product (caller's rule).
+    """Read one product page for `query`, through the database (store.py, Khuy 01/12): a read saved less than
+    store.PAGE_TTL_S ago is returned as it was ("from_store": True) without a request; otherwise the page is read now
+    and the result saved. When that new read is blocked or fails, the last saved result comes back with "stale": True
+    and its own fetched_at, so the card shows its date instead of nothing. `same(query, name)`: the offer name is
+    exactly the product (caller's rule; its name is part of the saved key).
 
     Returns {"status": "ok", "price", "name", "availability", "warranty", "url", "fetched_at"} or {"status": why}:
     "variant_unclear" (no offer named as this variant), "out_of_stock", "no_price" (no price written on the page),
     "no_product", or the fetcher's status ("blocked_robots", "locked", "challenge", "http_404", "busy", ...)."""
+    rule = getattr(same, "__name__", "same")
+    saved = store.get_page(url, query, rule)
+    if saved and store.age_s(saved["read_at"]) < store.PAGE_TTL_S:
+        return {**saved["result"], "from_store": True}
+    result = _read_page_now(url, query, same, fetcher)
+    if result["status"] in SAVED_OUTCOMES:
+        store.put_page(url, query, rule, result)
+        return result
+    if saved:
+        return {**saved["result"], "from_store": True, "stale": True, "stale_reason": result["status"]}
+    return result
+
+
+def _read_page_now(url: str, query: str, same: Callable[[str, str], bool],
+                   fetcher: Optional[PoliteFetcher] = None) -> dict:
     f = fetcher or _fetcher().new_chat()
     r = f.fetch(url)
     if not r.ok:

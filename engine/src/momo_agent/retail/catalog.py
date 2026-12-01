@@ -112,7 +112,7 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
     w_links, w_status = [], None
     if websearch.enabled():
         w_links, w_status = websearch.search(query, [min(cfg.site(s).hosts, key=len) for s in enabled_ids])
-    searched = bool(w_status) and w_status["status"] in ("ok", "cached")
+    searched = bool(w_status) and w_status["status"] in ("ok", "cached", "stored")
     on = [sid for sid in enabled_ids if sid in cat or searched]
     extra = {"web_search": w_status} if w_status else {}
     if not on:

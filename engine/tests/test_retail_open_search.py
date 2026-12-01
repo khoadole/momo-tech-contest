@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from momo_agent.retail import candidates, catalog, pages, sellers, websearch
+from momo_agent.retail import candidates, catalog, pages, sellers, store, websearch
 from test_retail_websearch import _on, response
 
 HASAKI = "https://hasaki.vn/san-pham/nuoc-tay-trang-cocoon-chiet-xuat-bi-dao-lam-sach-da-500ml-91747.html"
@@ -27,7 +27,6 @@ def reviewed(tmp_path, monkeypatch):
     (d / "beauty.json").write_text(json.dumps({"category": "beauty", "sites": [
         _seller("hasaki", "hasaki.vn"), _seller("pharmacity", "pharmacity.vn", tier="A")]}), encoding="utf-8")
     monkeypatch.setattr(sellers, "REVIEW_DIR", d)
-    monkeypatch.setenv("SELLER_CANDIDATES_PATH", str(tmp_path / "queue.jsonl"))
     sellers.reset()
     websearch.reset()
     _on(monkeypatch)  # no RETAILER_SITES list: it would switch the reviewed sellers off (final review 01/12)
@@ -40,9 +39,10 @@ def _pages(monkeypatch, read):
     monkeypatch.setattr(pages, "read_page", lambda url, query, same, fetcher=None: {**read[url], "url": url})
 
 
-def _queue(tmp_path):
-    p = tmp_path / "queue.jsonl"
-    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+def _queue(tmp_path=None):
+    """The review queue, now a table of the retail database (store.py, Khuy 01/12: save everything in a database)."""
+    return [{"host": c["host"], "category": c["category"], "query": c["last_query"], "seen_at": c["last_seen"]}
+            for c in store.candidates()]
 
 
 def test_open_path_keeps_only_reviewed_sellers_of_the_category(reviewed, monkeypatch):
@@ -98,12 +98,11 @@ def test_no_reviewed_seller_for_the_category_says_so(reviewed, monkeypatch):
 def test_record_never_raises_on_an_unwritable_path(monkeypatch, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setenv("SELLER_CANDIDATES_PATH", str(blocker / "q.jsonl"))  # a file where a folder should be
+    monkeypatch.setenv("RETAIL_DB_PATH", str(blocker / "retail.db"))  # a file where a folder should be
     candidates.record("a.vn", "beauty", "x")
 
 
 def test_record_skips_marketplaces_and_their_subdomains(monkeypatch, tmp_path):
-    monkeypatch.setenv("SELLER_CANDIDATES_PATH", str(tmp_path / "queue.jsonl"))
     for host in ("shopee.vn", "m.lazada.vn", "tiki.vn", "sendo.vn", "websosanh.vn", "a.vn"):
         candidates.record(host, "beauty", "x")
     assert [line["host"] for line in _queue(tmp_path)] == ["a.vn"]

@@ -10,7 +10,7 @@ from collections import Counter
 
 from . import evidence, linkcheck, live, llm, memory, shop
 from .retail import config as retail_config
-from .retail import catalog, pages, websearch
+from .retail import catalog, pages, store, websearch
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
@@ -128,8 +128,10 @@ def _websearch_note() -> str:
     return ("Với món ngoài danh sách, bot còn tìm trên web bằng công cụ tìm kiếm của Claude (Anthropic), chỉ trong "
             "các site chuỗi bán lẻ ở trên, kể cả Thế Giới Di Động và Điện Máy Xanh. Bot chỉ lấy link tới trang bán từ "
             "kết quả tìm, không lấy giá trong đoạn trích; giá vẫn đọc trên chính trang bán theo luật trên. Giới hạn: "
-            f"tối đa {websearch.MAX_USES} lần tìm cho một câu hỏi, nhớ kết quả {websearch.CACHE_H} giờ, tối đa "
-            f"{websearch.SEARCHES_PER_HOUR} lần gọi một giờ. "
+            f"tối đa {websearch.MAX_USES} lần tìm cho một câu hỏi, tối đa {websearch.SEARCHES_PER_HOUR} lần gọi một giờ. "
+            "Mỗi lần tìm và mỗi trang đọc được đều lưu vào cơ sở dữ liệu của máy chủ: câu đã tìm thì không tìm lại, "
+            f"trang đã đọc trong {store.PAGE_TTL_S // 3600} giờ thì dùng lại; quá hạn thì đọc lại trang, nếu trang chặn "
+            "thì hiện kết quả đã lưu kèm giờ đọc. "
             "Với mỹ phẩm, sức khoẻ, tạp hoá, thời trang ngoài danh sách, bot tìm trên toàn web "
             f"({websearch.OPEN_MAX_USES} lần tìm, xem {websearch.TOP_K} kết quả đầu) nhưng chỉ mở trang của nơi bán đã "
             "được Claude kiểm trước cho đúng nhóm hàng đó (pháp nhân, robots.txt, điều khoản, trang mẫu; danh sách ở "
@@ -173,6 +175,10 @@ def _privacy() -> dict:
             "Danh sách chờ nguội lưu trên máy chủ theo trình duyệt (mã ngẫu nhiên) và hồ sơ, tới khi bạn xoá: món, ngày lương và lý do (lý do có thể có số của ví).",
             "Số liệu Ví của tôi chỉ nằm trong trình duyệt của bạn; được gửi kèm từng câu hỏi để tính, máy chủ không lưu. Riêng khi bạn lưu một món vào \"chờ nguội\", máy chủ giữ món đó, ngày lương và lý do kèm theo (có thể có số của ví) tới khi bạn xoá món.",
             "Trình duyệt của bạn giữ tối đa 20 cuộc trò chuyện gần nhất (localStorage), không gửi đi đâu.",
+            f"Máy chủ lưu kết quả tìm và đọc trang trong một file SQLite riêng ({store.path().name}): câu tìm (tên món "
+            "bạn gõ, không kèm ai hỏi), các link tìm được, giá, tên, còn hàng, điểm đánh giá và giờ đọc của từng trang, "
+            "và tên miền các site lạ để kiểm lần sau. Phần này dùng chung cho mọi người hỏi, không gắn với cuộc trò "
+            "chuyện nào, và không tự xoá.",
         ],
         "advice": "Đừng gõ họ tên, số điện thoại, địa chỉ hay số tài khoản: bot không cần những thông tin đó.",
     }

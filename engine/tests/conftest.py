@@ -11,6 +11,8 @@ def empty_retail_catalog(monkeypatch, tmp_path_factory):
     """Tests that need saved link lists write their own (tests/test_retail_catalog.py). The Claude web search is off
     and forgets its cache, so no test calls the API (tests/test_retail_websearch.py stubs it)."""
     monkeypatch.setattr(catalog, "CATALOG_DIR", tmp_path_factory.mktemp("retail_catalog"))
+    # each test saves searches and page reads in its own database (retail/store.py), never in ~/.momo-engine
+    monkeypatch.setenv("RETAIL_DB_PATH", str(tmp_path_factory.mktemp("retail_db") / "retail.db"))
     monkeypatch.delenv("ENABLE_WEB_SEARCH", raising=False)
     catalog._load.cache_clear()
     websearch.reset()

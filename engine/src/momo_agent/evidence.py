@@ -13,6 +13,7 @@ The trail is how @muasam shows its work. Each step is a plain dict (it goes to t
 Code fills every field. The LLM never writes or edits a step; it only gets the steps' summaries to phrase the reply.
 """
 import statistics
+from datetime import datetime
 
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, REVIEW_BAD_AVG, REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP,
@@ -99,18 +100,28 @@ def source_gap_vi(src: str, info: dict) -> str | None:
     return f"{name} {SOURCE_STATUS_VI.get(st, st)}, chưa so được giá ở đó"
 
 
+def _hhmm_ddmm(at: str | None) -> str:
+    """"2026-12-01T18:00:00" -> "18:00 01/12"; the text as it is when it is not a timestamp."""
+    try:
+        return datetime.fromisoformat(str(at)).strftime("%H:%M %d/%m")
+    except ValueError:
+        return str(at or "không rõ")
+
+
 def websearch_vi(w: dict | None) -> str | None:
     """What the Claude web search for trusted retailer pages gave (retail/websearch.py, Khuy 01/12); None when off."""
     if not w or w.get("status") == "disabled":
         return None
     st, n = w.get("status"), w.get("links") or 0
-    if st in ("ok", "cached") and "kept" in w:  # the open search kept on reviewed sellers (retail/catalog.py, 01/12)
+    # a search loaded from the database (retail/store.py, Khuy 01/12) says when it was made
+    when = f" (kết quả tìm đã lưu lúc {_hhmm_ddmm(w.get('searched_at'))})" if st == "stored" else ""
+    if st in ("ok", "cached", "stored") and "kept" in w:  # the open search kept on reviewed sellers (01/12)
         r, k = w.get("results") or 0, w.get("kept") or 0
         return (f"tìm trên web: {r} kết quả, giữ {k} trang của nơi bán đã kiểm cho nhóm hàng này" if k
-                else f"tìm trên web: {r} kết quả, chưa có trang nào của nơi bán đã kiểm cho nhóm hàng này")
-    if st in ("ok", "cached"):
+                else f"tìm trên web: {r} kết quả, chưa có trang nào của nơi bán đã kiểm cho nhóm hàng này") + when
+    if st in ("ok", "cached", "stored"):
         return (f"tìm trên web: {n} trang của các chuỗi bán lẻ" if n
-                else "tìm trên web: không thấy trang nào của các chuỗi bán lẻ")
+                else "tìm trên web: không thấy trang nào của các chuỗi bán lẻ") + when
     return {"rate_limited": "đã chạm giới hạn số lần tìm web trong giờ, chưa tìm thêm",
             "error": "tìm trên web bị lỗi, chưa tìm thêm được"}.get(st, f"tìm trên web: {st}")
 

@@ -26,7 +26,6 @@ def reviewed(tmp_path, monkeypatch):
     (d / "beauty.json").write_text(json.dumps({"category": "beauty", "sites": [
         _seller("cocolux", "cocolux.com", name="Cocolux")]}), encoding="utf-8")
     monkeypatch.setattr(sellers, "REVIEW_DIR", d)
-    monkeypatch.setenv("SELLER_CANDIDATES_PATH", str(tmp_path / "queue.jsonl"))
     sellers.reset()
     websearch.reset()
     yield d
