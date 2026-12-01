@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
 type Evidence = { label: string; value: string; source?: string; url?: string; as_of?: string };
@@ -273,18 +273,6 @@ export default function Home() {
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); // braces: newer Chrome returns a Promise, which React would call as cleanup
   }, [msgs, busy]);
 
-  useEffect(() => {
-    if (!showWalletModal && !showThreadsModal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowWalletModal(false);
-        setShowThreadsModal(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showWalletModal, showThreadsModal]);
-
   const options = useMemo(() => {
     if (!menu) return [];
     const q = menu.query.toLowerCase();
@@ -303,7 +291,8 @@ export default function Home() {
     if (products.size >= 2) chips.push("So sánh các món vừa xem");
     if (lastAlts.length > 0) {
       const firstBrand = lastAlts[0].query.split(" ")[0];
-      if (firstBrand) chips.push(`Bỏ ${firstBrand}, xem mẫu khác`);
+      // "bỏ qua" is a rejection cue the engine's rule fallback knows; a bare "bỏ" is not (it would match "bổ sung")
+      if (firstBrand) chips.push(`Bỏ qua ${firstBrand}, xem mẫu khác`);
     }
     return chips;
   }, [msgs]);
@@ -344,7 +333,12 @@ export default function Home() {
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) continue;
-            const item: Msg & { progress?: string } = JSON.parse(trimmed);
+            let item: Msg & { progress?: string };
+            try {
+              item = JSON.parse(trimmed);
+            } catch {
+              continue; // skip one corrupt line; keep the messages before and after it
+            }
             if (item.progress) { setBusyLabel(item.progress); continue; }  // a status line, not a chat message
             received += 1;
             snapshot = [...snapshot, item];
@@ -354,11 +348,15 @@ export default function Home() {
           }
         }
         if (buffer.trim()) {
-          const item: Msg & { progress?: string } = JSON.parse(buffer.trim());
-          if (!item.progress) {
-            snapshot = [...snapshot, item];
-            setMsgs(snapshot);
-            upsertThread(threadId, snapshot, persona, strategy);
+          try {
+            const item: Msg & { progress?: string } = JSON.parse(buffer.trim());
+            if (!item.progress) {
+              snapshot = [...snapshot, item];
+              setMsgs(snapshot);
+              upsertThread(threadId, snapshot, persona, strategy);
+            }
+          } catch {
+            // trailing partial line: drop it, keep what already arrived
           }
         }
         return;
@@ -609,48 +607,14 @@ export default function Home() {
                 </span>
               </button>
             )}
-            {watchlist.length > 0 && (
-              <div className="rounded-[var(--radius-input)] border border-rule bg-surface">
-                <button
-                  type="button"
-                  aria-expanded={showWatchlist}
-                  onClick={() => setShowWatchlist((prev) => !prev)}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-ink transition-colors duration-150 hover:bg-paper-2"
-                >
-                  <span>Đang chờ nguội ({watchlist.length})</span>
-                  <span className={`shrink-0 text-ink-3 transition-transform duration-150 ${showWatchlist ? "rotate-90" : ""}`}>
-                    <ArrowIcon />
-                  </span>
-                </button>
-                {showWatchlist && (
-                  <ul className="flex flex-col gap-1.5 border-t border-rule p-2.5 text-xs">
-                    {watchlist.map((item) => (
-                      <li key={item.query} className="flex items-start justify-between gap-2 rounded-[6px] px-1.5 py-1 hover:bg-paper-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => send(item.query)}
-                          className="min-w-0 flex-1 text-left disabled:opacity-50"
-                        >
-                          <span className="block truncate font-medium text-ink">{item.query}</span>
-                          <span className="tnum block text-[11px] text-ink-3">
-                            {vnd(item.price)}{item.cooling_days > 0 ? ` · chờ ${item.cooling_days} ngày` : ` · lương ngày ${item.payday}`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeFromWatchlist(item.query)}
-                          aria-label={`Bỏ ${item.query}`}
-                          className="shrink-0 px-1 text-ink-3 hover:text-bad"
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+            <WatchlistPanel
+              items={watchlist}
+              open={showWatchlist}
+              onToggle={() => setShowWatchlist((prev) => !prev)}
+              busy={busy}
+              onPick={send}
+              onRemove={removeFromWatchlist}
+            />
           </section>
 
           <section aria-labelledby="threads-heading" className="hidden flex-col gap-2 md:flex">
@@ -821,21 +785,25 @@ export default function Home() {
           onSelectPersona={selectPersona}
           onSelectRule={selectRule}
           onClose={() => setShowWalletModal(false)}
+          watchlist={
+            // the rail (and its watchlist) is folded on phones, so the wallet modal carries it there
+            <div className="md:hidden">
+              <WatchlistPanel
+                items={watchlist}
+                open={showWatchlist}
+                onToggle={() => setShowWatchlist((prev) => !prev)}
+                busy={busy}
+                onPick={(q) => { setShowWalletModal(false); send(q); }}
+                onRemove={removeFromWatchlist}
+              />
+            </div>
+          }
         />
       )}
 
       {showThreadsModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
-          onClick={() => setShowThreadsModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="threads-modal-title"
-            onClick={(e) => e.stopPropagation()}
-            className="msg-in flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
-          >
+        <Modal labelledBy="threads-modal-title" onClose={() => setShowThreadsModal(false)} className="max-h-[82dvh] max-w-md">
+          <div className="flex max-h-[82dvh] flex-col">
             <header className="flex items-center justify-between gap-2 border-b border-rule px-4 py-3">
               <h2 id="threads-modal-title" className="text-sm font-semibold text-ink">
                 Cuộc trò chuyện ({threads.length})
@@ -869,9 +837,102 @@ export default function Home() {
               />
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
+  );
+}
+
+function WatchlistPanel({
+  items,
+  open,
+  onToggle,
+  busy,
+  onPick,
+  onRemove,
+}: {
+  items: WatchlistItem[];
+  open: boolean;
+  onToggle: () => void;
+  busy: boolean;
+  onPick: (query: string) => void;
+  onRemove: (query: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="rounded-[var(--radius-input)] border border-rule bg-surface">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-ink transition-colors duration-150 hover:bg-paper-2"
+      >
+        <span>Đang chờ nguội ({items.length})</span>
+        <span className={`shrink-0 text-ink-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`}>
+          <ArrowIcon />
+        </span>
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-1.5 border-t border-rule p-2.5 text-xs">
+          {items.map((item) => (
+            <li key={item.query} className="flex items-start justify-between gap-2 rounded-[6px] px-1.5 py-1 hover:bg-paper-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onPick(item.query)}
+                className="min-w-0 flex-1 text-left disabled:opacity-50"
+              >
+                <span className="block truncate font-medium text-ink">{item.query}</span>
+                <span className="tnum block text-[11px] text-ink-3">
+                  {vnd(item.price)}{item.cooling_days > 0 ? ` · chờ ${item.cooling_days} ngày` : ` · lương ngày ${item.payday}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemove(item.query)}
+                aria-label={`Bỏ ${item.query}`}
+                className="shrink-0 px-1 text-ink-3 hover:text-bad"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Native modal <dialog>: focus moves in and stays trapped, Esc closes, focus returns to the opener on close. */
+function Modal({
+  labelledBy,
+  onClose,
+  className,
+  children,
+}: {
+  labelledBy: string;
+  onClose: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    // closing via ×/Xong unmounts us; close() first (node still attached) so the browser restores focus to the opener
+    return () => { if (d?.open) d.close(); };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={labelledBy}
+      // the close event is async: a stale one (StrictMode's cleanup close() + reopen) must not shut a reopened dialog
+      onClose={() => { if (!ref.current?.open) onClose(); }}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }} // a click on the backdrop lands on the dialog itself
+      className={`msg-in m-auto w-[calc(100%-2rem)] overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface p-0 text-ink shadow-2xl backdrop:bg-ink/50 ${className}`}
+    >
+      {children}
+    </dialog>
   );
 }
 
@@ -937,9 +998,9 @@ function ThreadList({
 }
 
 const STRATEGY_SHORT: Record<StrategyId, string> = {
-  "80_20": "80/20",
-  "50_30_20": "50/30/20",
-  envelopes: "Phong bì",
+  "80_20": "Giữ tiết kiệm",
+  "50_30_20": "Cân đối",
+  envelopes: "Hạn mức nhóm",
 };
 
 function WalletModal({
@@ -950,6 +1011,7 @@ function WalletModal({
   onSelectPersona,
   onSelectRule,
   onClose,
+  watchlist,
 }: {
   personas: Record<string, Persona>;
   persona: string;
@@ -958,20 +1020,12 @@ function WalletModal({
   onSelectPersona: (k: string) => void;
   onSelectRule: (s: StrategyId) => void;
   onClose: () => void;
+  watchlist?: ReactNode;
 }) {
   const p = personas[persona];
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="wallet-modal-title"
-        onClick={(e) => e.stopPropagation()}
-        className="msg-in flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
-      >
+    <Modal labelledBy="wallet-modal-title" onClose={onClose} className="max-h-[90dvh] max-w-2xl">
+      <div className="flex max-h-[90dvh] flex-col">
         <header className="flex items-start justify-between gap-3 border-b border-rule px-5 py-3.5">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#7c5338]/60 bg-gradient-to-br from-[#613f2b] to-[#3c2417] text-[#fbf5ee] shadow-sm">
@@ -1033,6 +1087,8 @@ function WalletModal({
               })}
             </div>
           </section>
+
+          {watchlist}
 
           {/* [02]: Bottom 2-column wallet interior */}
           {p && (
@@ -1125,7 +1181,7 @@ function WalletModal({
 
                 {strategy === "envelopes" && p.envelopes && (
                   <div className="mt-2.5 rounded-[var(--radius-input)] border border-rule bg-paper-2 p-3">
-                    <p className="mb-2 text-[11px] font-medium text-ink-2">Hạn mức phong bì còn lại</p>
+                    <p className="mb-2 text-[11px] font-medium text-ink-2">Hạn mức từng nhóm còn lại</p>
                     <ul className="flex flex-col gap-2">
                       {Object.entries(p.envelopes).map(([key, env]) => {
                         const remaining = Math.max(0, env.limit - env.spent);
@@ -1168,7 +1224,7 @@ function WalletModal({
           </button>
         </footer>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -1176,9 +1232,9 @@ function Empty({ examples, onPick, disabled }: { examples: string[]; onPick: (t:
   return (
     <div className="msg-in flex flex-col gap-6 pt-2 md:pt-10">
       <div>
-        <h1 className="text-[clamp(1.6rem,3vw+0.8rem,2.25rem)] font-semibold leading-tight tracking-[-0.025em]">Định mua gì? Đưa cả nhóm xem trước.</h1>
+        <h1 className="text-[clamp(1.6rem,3vw+0.8rem,2.25rem)] font-semibold leading-tight tracking-[-0.025em]">Bạn đang định mua gì? Cứ đưa cả nhóm xem trước đã.</h1>
         <p className="mt-2 max-w-xl text-ink-2">
-          Mua sắm soi link, so giá ở nhiều nơi bán, lọc review ít giá trị và chọn nơi đáng tin; mỗi kết luận kèm các bước đã kiểm và bằng chứng, thiếu bằng chứng thì nói thẳng. Tài chính kiểm món đó với ví của bạn tháng này.
+          Trợ lý Mua sắm sẽ so giá ở nhiều nơi, lọc bớt review ảo và tìm shop uy tín cho bạn. Còn trợ lý Tài chính sẽ kiểm tra xem ngân sách tháng này của bạn có đủ để chi món đó không.
         </p>
       </div>
       <div>
@@ -1599,11 +1655,8 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
     </ul>
   );
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]" onClick={onClose}>
-      <div
-        role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={(e) => e.stopPropagation()}
-        className="msg-in flex max-h-[86dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface shadow-2xl"
-      >
+    <Modal labelledBy="about-title" onClose={onClose} className="max-h-[86dvh] max-w-2xl">
+      <div className="flex max-h-[86dvh] flex-col">
         <header className="flex items-start justify-between gap-3 px-5 py-4">
           <div className="min-w-0">
             <h2 id="about-title" className="text-base font-semibold text-ink">Minh bạch</h2>
@@ -1660,7 +1713,7 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   );
 }
 

@@ -149,7 +149,7 @@ def _evaluate_allocation(
                 "wants_budget",
                 True,
                 "Miễn kiểm tra (thiết yếu)",
-                f"Nhóm thiết yếu ({category}) được miễn trần hưởng thụ và khóa phong bì; chỉ kiểm tra thanh khoản ví.",
+                f"Nhóm thiết yếu ({category}) không bị giới hạn chi sở thích hay hạn mức nhóm; chỉ kiểm tra ví còn đủ tiền.",
             ),
             None,
             None,
@@ -161,8 +161,8 @@ def _evaluate_allocation(
             Check(
                 "wants_budget",
                 True,
-                "Thoáng (80/20)",
-                f"Chiến thuật 80/20 không chia nhỏ rổ mong muốn (món này tương đương {work_days:.1f} ngày công).",
+                "Không giới hạn theo nhóm",
+                f"Quy tắc Ưu tiên giữ tiết kiệm không chia hạn mức theo nhóm chi tiêu (món này tương đương {work_days:.1f} ngày công).",
             ),
             None,
             None,
@@ -176,7 +176,7 @@ def _evaluate_allocation(
         within_cap = price <= wants_remaining
         max_budget = None if within_cap else wants_remaining
         detail = (
-            f"Trần 30% Mong muốn = {_vnd(wants_cap)}, đã chi {_vnd(profile.wants_spent)}, còn {_vnd(wants_remaining)} "
+            f"Trần chi sở thích (30% thu nhập) = {_vnd(wants_cap)}, đã chi {_vnd(profile.wants_spent)}, còn {_vnd(wants_remaining)} "
             f"(tương đương {work_days:.1f} ngày công)."
         )
         if not within_cap:
@@ -205,9 +205,9 @@ def _evaluate_allocation(
     }
 
     max_budget = None if within_env else env_remaining
-    detail = f"Phong bì '{env_label}': hạn mức {_vnd(env_limit)}, đã dùng {_vnd(env_spent)}, còn {_vnd(env_remaining)}."
+    detail = f"Nhóm {env_label}: hạn mức {_vnd(env_limit)}, đã dùng {_vnd(env_spent)}, còn {_vnd(env_remaining)}."
     if not within_env:
-        detail += f" Thiếu {_vnd(price - env_remaining)} (cấm lấy bù từ phong bì khác)."
+        detail += f" Thiếu {_vnd(price - env_remaining)} (không lấy bù từ nhóm khác)."
     return Check("wants_budget", within_env, f"{env_label}: còn {_vnd(env_remaining)}", detail), max_budget, envelope_info
 
 def _evaluate_cooling_off(
@@ -431,11 +431,11 @@ def check(
     if not ok_map["wants_budget"]:
         if active_strategy == "envelopes" and envelope_info:
             actions.append(
-                f"Phong bì {envelope_info['label']} còn {_vnd(envelope_info['remaining'])}: "
-                f"chọn mẫu trong tầm giá này hoặc tích lũy (rollover) sang tháng sau."
+                f"Nhóm {envelope_info['label']} còn {_vnd(envelope_info['remaining'])}: "
+                f"chọn mẫu trong tầm giá này hoặc để dành phần còn lại sang tháng sau."
             )
         elif active_strategy == "50_30_20":
-            actions.append("Vượt trần 30% Mong muốn: cân nhắc mẫu vừa phần quỹ còn lại hoặc dời sang kỳ lương sau.")
+            actions.append("Vượt trần chi sở thích (30% thu nhập): cân nhắc mẫu vừa phần quỹ còn lại hoặc dời sang kỳ lương sau.")
     if payment != "tra_ngay" and unnecessary_bnpl:
         actions.append(f"Chuyển sang trả ngay để tiết kiệm {_vnd(fee)} phí Ví Trả Sau.")
     elif payment != "tra_ngay" and not ok_map["bnpl_cost"]:

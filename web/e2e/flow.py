@@ -42,8 +42,10 @@ with sync_playwright() as p:
         assert box.input_value().startswith("@taichinh "), box.input_value()
         box.press_sequentially("nếu trả sau thì sao?")
         assert box.input_value() == "@taichinh nếu trả sau thì sao?", box.input_value()
+        private = "document.body.innerText.split('chỉ mình bạn thấy').length"
+        before = pg.evaluate(private)
         pg.get_by_role("button", name="Gửi").click()
-        pg.wait_for_function("document.body.innerText.split('chỉ mình bạn thấy').length >= 3", timeout=60000)
+        pg.wait_for_function(f"{private} > {before}", timeout=60000)  # a new private @taichinh reply arrived
         # only the message list scrolls; the page itself never does
         assert pg.evaluate("document.scrollingElement.scrollHeight <= innerHeight + 1"), "page scrolls"
         assert pg.evaluate("[...document.querySelectorAll('main div')].some(d => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY === 'auto')")

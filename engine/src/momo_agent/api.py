@@ -95,12 +95,8 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     session_state = _get_session(body.session_id)
     persona = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
     active_strategy = body.strategy if body.strategy in finance.STRATEGIES else persona.default_strategy
-    recent_names = [p["query"] for p in session_state.get("recent_products", [])]
-    intent = llm.parse(
-        body.message,
-        current_query=session_state.get("query"),
-        recent_products=recent_names,
-    )
+    known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
+    intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)))
 
     if intent["payment"] != "unknown":
         session_state["payment"] = intent["payment"]

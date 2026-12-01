@@ -8,9 +8,8 @@ from dataclasses import asdict, dataclass, field
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHEAPER_HINTS, CHECK_VI, COMPARE_HINTS,
-    FIN_VI, LIST_WATCHLIST_HINTS, MAX_DISCUSSION_TURNS, REJECT_STOPWORDS, REJECTION_CUES, REVIEW_MIN_TRUSTED,
-    SAVE_WATCHLIST_HINTS, STRATEGY_VI, VERDICT_VI,
+    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI, MAX_DISCUSSION_TURNS,
+    REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
 # Picked on 01/12 from the evidence sweep so a first-time user sees each kind of answer (default persona nhanvien):
@@ -258,10 +257,29 @@ OFF_TOPIC = _note("advisor", "Việc này nằm ngoài phần mình làm đượ
                   ["Mình chỉ giúp chọn món hàng, nơi mua và kiểm chi tiêu.", "Bạn đang định mua gì không?"])
 
 
-def _not_found(product_text: str, live_tried: bool = False) -> dict:
-    """Reply when the product is not in the crawled data: say so, offer nearest items, a link, or a finance-only check.
+def _item_label(text: str) -> str:
+    """What the user wants to buy, minus "@taichinh", "mua", "tìm"...: "mua cơm gà" -> "cơm gà"."""
+    text = re.sub(r"@\w+", "", text).strip()
+    return re.sub(r"^(mình\s+|tôi\s+|tui\s+)?(muốn\s+|định\s+)?(mua|tìm|xem)\s+", "", text, flags=re.I).strip()[:60]
+
+
+def _price_check(ctx: "ChatContext", label: str, price: int) -> dict:
+    """@taichinh on a price the user volunteered for an item we have no offers for (e.g. "cơm gà 45k").
+    We never ask for a typed price (Khuy, 29/11); this only reads one the user already wrote."""
+    item = {"query": label, "name": label, "seller": "", "price": price}
+    task = prompts.TASK_USER_PRICE.format(item=label, price=_vnd(price))
+    return _finance_msg(ctx, _check(ctx, price, None), item, turn_task=task)
+
+
+def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False) -> dict:
+    """Reply when the product is not in the crawled data: check a price the user wrote, else say so and offer the
+    nearest items or a wallet question.
 
     live_tried: Shopee and Lazada were asked live (live.py) and gave no priced listing either."""
+    label = _item_label(product_text) or product_text[:60]
+    price = shop.parse_vnd(ctx.message)
+    if price:
+        return _price_check(ctx, label, price)
     near = shop.suggest(product_text)
     if near and not any(ch.isdigit() for ch in product_text):  # brand or type without a model: ask which one
         return _note("advisor", "Bạn muốn mẫu nào?", [f"Mình đang có: {', '.join(near)}.",
@@ -273,7 +291,7 @@ def _not_found(product_text: str, live_tried: bool = False) -> dict:
              "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.")
     points = ([f"Gần nhất mình có: {', '.join(near)}."] if near else []) + [
         where, "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này."]
-    return _note("advisor", f"Mình chưa có dữ liệu cho “{product_text[:60]}” (bản thử mới quét {shop.product_count()} món).", points)
+    return _note("advisor", f"Mình chưa có dữ liệu cho “{label}” (bản thử mới quét {shop.product_count()} món).", points)
 
 
 def _wallet_overview(persona: finance.Profile, strategy: str) -> dict:
@@ -286,52 +304,6 @@ def _wallet_overview(persona: finance.Profile, strategy: str) -> dict:
     head = f"Tiền rảnh đến ngày lương của bạn hiện là {vals['safe_to_spend'].value}." if "safe_to_spend" in vals else \
         "Mình tóm tắt ví của bạn như sau."
     return _note("finance", head, points[:2] + ["Gõ tên món bạn định mua, mình kiểm cụ thể món đó."], private=True)
-
-
-def _wants_cheaper(message: str) -> bool:
-    """Detect whether a follow-up message asks for cheaper/alternative options."""
-    folded = shop.fold(message)
-    return any(hint in folded for hint in CHEAPER_HINTS)
-
-
-def _wants_comparison(message: str) -> bool:
-    """Detect whether a follow-up asks to compare recently viewed items in the session."""
-    folded = shop.fold(message)
-    return any(hint in folded for hint in COMPARE_HINTS)
-
-
-def _wants_save_watchlist(message: str) -> bool:
-    """Detect explicit user request to save the current item to the cooling-off watchlist."""
-    folded = shop.fold(message)
-    return any(hint in folded for hint in SAVE_WATCHLIST_HINTS)
-
-
-def _wants_list_watchlist(message: str) -> bool:
-    """Detect user request to view saved cooling-off watchlist items."""
-    folded = shop.fold(message)
-    return any(hint in folded for hint in LIST_WATCHLIST_HINTS)
-
-
-def _extract_rejections(message: str, state: dict) -> list[str]:
-    """Extract newly rejected product queries or brand tokens mentioned by the user."""
-    folded = shop.fold(message)
-    if not any(cue in folded for cue in REJECTION_CUES):
-        return []
-
-    known_queries = list(state.get("last_alternatives", [])) + [
-        p["query"] for p in state.get("recent_products", []) if p.get("query")
-    ]
-    found: list[str] = []
-    for query in known_queries:
-        fq = shop.fold(query)
-        if fq and fq in folded:
-            found.append(fq)
-            continue
-        for tok in fq.split():
-            if len(tok) >= 3 and not tok.isdigit() and tok not in REJECT_STOPWORDS:
-                if re.search(rf"\b{re.escape(tok)}\b", folded):
-                    found.append(tok)
-    return found
 
 
 def _ask_product_prompt() -> dict:
@@ -674,7 +646,13 @@ def _handle_compare_followup(ctx: ChatContext) -> Iterator[dict]:
 
 
 def _handle_finance_question(ctx: ChatContext) -> Iterator[dict]:
-    """General wallet question: overview if no product yet, else @taichinh on the session product."""
+    """General wallet question: a quoted price for an unknown item, an overview if no product yet,
+    else @taichinh on the session product."""
+    price = shop.parse_vnd(ctx.message)
+    text = ctx.intent.get("product_text") or ""
+    if price and (not ctx.session.get("query") or (text and not shop.resolve(text))):
+        yield _price_check(ctx, _item_label(text) or "món bạn nhắc", price)
+        return
     if not ctx.session.get("query"):
         yield _wallet_overview(ctx.persona, ctx.strategy)
         return
@@ -741,12 +719,12 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
                 if not query or not live.has_offers(data):
-                    yield _not_found(product_text, live_tried=True)
+                    yield _not_found(ctx, product_text, live_tried=True)
                     return
         elif query:
             data = shop.crawl(query)
         else:
-            yield _not_found(product_text)
+            yield _not_found(ctx, product_text)
             return
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = data
@@ -787,7 +765,7 @@ def _warn_then(note: dict, handler: Callable[[ChatContext], Iterator[dict]]) -> 
 
 
 def select_handler(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
-    """The one place that decides where a message goes. Order matters: first match wins.
+    """The one place that decides where a message goes, from llm.parse's intent/action/rejected. First match wins.
 
     0. llm.guard (illegal request, rules)     -> refusal
        link with scam signs (linkcheck)       -> red: the warning only, no search; yellow: the warning, then 1-7
@@ -810,39 +788,40 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     """Steps 1-7 of select_handler. Order matters: first match wins.
 
     1. unsafe / smalltalk / off_topic         -> fixed reply
-    2. watchlist list / save cue              -> watchlist
-    3. (session has a product) names a new one -> that product (rejections in the same message are kept)
-    4.                         compare cue      -> compare recent products
-    5.                         rejection cue    -> alternatives without the rejected items
-    6.                         "rẻ hơn" follow-up -> alternatives
-    7. otherwise                               -> handler for the parsed intent
+    2. action list_watchlist / save_watchlist  -> watchlist
+    3. (session has a product) names a new one  -> that product (rejections in the same message are kept)
+    4.                         action compare    -> compare recent products
+    5.                         rejected items    -> alternatives without them
+    6.                         action cheaper    -> alternatives
+    7. otherwise                                -> handler for the parsed intent
     """
-    kind, msg = ctx.intent["intent"], ctx.message
+    kind, action = ctx.intent["intent"], ctx.intent["action"]
     if kind in ("unsafe", "smalltalk", "off_topic"):
         return INTENT_HANDLERS[kind]
-    if _wants_list_watchlist(msg):
+    if action == "list_watchlist":
         return _handle_watchlist_list
-    if _wants_save_watchlist(msg):
+    if action == "save_watchlist":
         return _handle_watchlist_save
     if ctx.session.get("query"):
         named, rejected = _named_new_product(ctx)
         memory.add_rejected(ctx.session, rejected)
         if named:
             return _handle_product
-        if _wants_comparison(msg) and len(ctx.session.get("recent_products", [])) >= 2:
+        if action == "compare" and len(ctx.session.get("recent_products", [])) >= 2:
             return _handle_compare_followup
-        if rejected or (kind == "follow_up" and _wants_cheaper(msg)):
+        if rejected or action == "cheaper":
             return _handle_cheaper_followup
     return INTENT_HANDLERS.get(kind, _handle_product)
 
 
 def _named_new_product(ctx: ChatContext) -> tuple[str | None, list[str]]:
     """Return the new crawled product the message asks for (or None) and the rejections that are not that product."""
-    rejected = _extract_rejections(ctx.message, ctx.session)
+    rejected = ctx.intent["rejected"]
     text = ctx.intent.get("product_text") or ""
     named = shop.resolve(text) if ctx.intent["intent"] == "product" and text else None
-    if not named or named == ctx.session.get("query"):
-        return None, rejected
+    viewed = {p["query"] for p in ctx.session.get("recent_products", [])}
+    if not named or named == ctx.session.get("query") or (ctx.intent["action"] == "compare" and named in viewed):
+        return None, rejected  # "so sánh A với B" over two viewed items is a compare, not a product switch
     folded = shop.fold(named)
     others = [r for r in rejected if r != folded and r not in folded.split()]
     if rejected and not others:  # only the named product itself is rejected: "không thích X, còn mẫu nào khác?"

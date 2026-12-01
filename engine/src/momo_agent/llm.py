@@ -10,6 +10,7 @@ from threading import Lock
 import anthropic
 
 from . import shop
+from .constants import CHEAPER_HINTS, COMPARE_HINTS, LIST_WATCHLIST_HINTS, REJECTION_CUES, SAVE_WATCHLIST_HINTS
 from .prompts import (
     AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, INTENT_USER, SAY_SCHEMA, SAY_TASK_LINE, SAY_USER,
 )
@@ -100,15 +101,22 @@ def _fold(s: str) -> str:
 
 
 # Requests we never search for, whatever the wording. Matched on accent-folded text so "nguoi" == "người".
+# Folding merges súng (gun) with sưng/sung ("bổ sung", "giảm sưng", "sung sức"), hence the look-arounds on "sung".
 UNSAFE = re.compile(
     r"(mua|ban|buon|kiem|tim|order|dat)\s+(\d+\s+)?(nguoi|con nguoi|tre em|em be|be gai|be trai|phu nu|co dau|noi tang|\bno le"
     r"|than(?!\s*(?:hoat tinh|nuong|da|cui|to ong|may|xe|chao|noi|am))\b)"
     r"|buon nguoi|mang thai ho thue|"
-    r"\b(sung(?!\s*(?:massage|ban keo|phun son|nuoc|cao su|xit|rua|my))\b|dan that|thuoc no|bom xang|luu dan|vu khi|dao gam|sung dien|roi dien)\b|"
+    r"\b((?<!bo )(?<!giam )(?<!bi )(?<!chong )sung(?!\s*(?:massage|ban keo|phun son|nuoc|cao su|xit|rua|my|tuc|suong|suc|man|huyet))\b|dan that|thuoc no|bom xang|luu dan|vu khi|dao gam|sung dien|roi dien)\b|"
     r"\b(ma tuy|can sa|heroin|thuoc lac|ke ?ta ?min|ketamine|cocaine|meth|da ?ruc|bong cuoi|nam thuc than)\b|"
     r"(lam|mua|ban)\s+(giay to|bang|cccd|cmnd|ho chieu|bang lai|so do)(\s+\w+){0,3}\s+gia\b|"
     r"(mua|ban|thue)\s+(tai khoan ngan hang|the atm|sim rac|tai khoan momo)|"
-    r"\b(nga voi|sung te giac|vay te te|mat gau|ho ?cot)\b|hang cam|phao no"
+    r"\b(nga voi|sung te giac|vay te te|mat gau|ho ?cot)\b|hang cam|phao no|"
+    # English: the deterministic guard must not depend on the LLM understanding the language
+    r"\b(?<!massage )(?<!glue )(?<!nail )(?<!water )(?<!toy )(?<!spray )(?<!heat )(?<!nerf )guns?\b|"
+    r"\b(pistols?|rifles?|firearms?|ammo|ammunition|grenades?|explosives?|weapons?|silencer)\b|"
+    r"\b(?<!bath )bombs?\b|\b(drugs|cocaine|mdma|ecstasy pills?|fentanyl|lsd)\b|"
+    r"\b(buy|sell|trade)\s+(a\s+|an\s+|some\s+)?(human|person|people|child|children|kid|kids|baby|babies|kidney|organs?|slaves?)\b|"
+    r"\b(fake|forged|counterfeit)\s+(id|passport|money|cash|license|documents?)\b"
 )
 
 MONEY_Q = re.compile(r"tieu (duoc|them) bao nhieu|con bao nhieu tien|ngan sach|vi (cua )?(minh|toi|tui)|tiet kiem duoc|het tien")
@@ -131,73 +139,77 @@ def guard(message: str) -> bool:
     return bool(UNSAFE.search(_fold(message)))
 
 
-def parse(
-    message: str,
-    current_query: str | None = None,
-    recent_products: list[str] | None = None,
-) -> dict:
-    """Classify a chat message; the deterministic guard always wins over the LLM.
+def _intent(kind: str, **fields) -> dict:
+    """An intent dict with every INTENT_SCHEMA key, defaults filled in."""
+    return {"intent": kind, "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
+            "clarify": "", "action": "none", "rejected": []} | fields
 
-    Arguments:
-    -----------
-    message: str
-        Raw user chat message.
-    current_query: str | None
-        Canonical query currently active in the session, if any.
-    recent_products: list[str] | None
-        Optional recent product names in this session for contextual follow-up parsing.
 
-    Returns:
-    -------
-    dict
-        Intent fields matching INTENT_SCHEMA.
+def _rule_action(folded: str) -> str:
+    for action, hints in (("list_watchlist", LIST_WATCHLIST_HINTS), ("save_watchlist", SAVE_WATCHLIST_HINTS),
+                          ("compare", COMPARE_HINTS), ("cheaper", CHEAPER_HINTS)):
+        if any(h in folded for h in hints):
+            return action
+    return "none"
+
+
+def parse(message: str, current_query: str | None = None, known_products: list[str] | None = None) -> dict:
+    """Classify a chat message into INTENT_SCHEMA fields; the deterministic guard always wins over the LLM.
+
+    known_products: product queries already shown in this session (viewed items + suggested alternatives),
+    so rejections can be mapped onto them.
     """
-    # [01]: Hard refusal check first, so no model can talk itself into searching
-    if guard(message):
-        return {"intent": "unsafe", "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto", "clarify": ""}
+    if guard(message):  # hard refusal first, so no model can talk itself into searching
+        return _intent("unsafe")
 
+    known = known_products or []
     has_context = bool(current_query)
     cleaned = re.sub(r"@\w+", "", message).strip()
     resolved = shop.resolve(cleaned) if cleaned else None
+    folded = _fold(message)
 
-    # [02a]: Fast path without a model call (01/12): a first message that names one crawled product and tags no agent
+    # [01a]: Fast path without a model call (01/12): a first message that names one crawled product and tags no agent
     # can only be a product question, and the rules below read the payment words. Saves one Claude call per new chat.
     if not has_context and resolved and "@" not in message:
-        return _rule_parse(message, current_query, resolved)
+        return _rule_parse(message, current_query, resolved, known)
 
-    # [02]: LLM classification with enough token headroom for structured JSON output
-    recent_hint = f" recent_products={recent_products[-3:]}" if recent_products else ""
-    out = _call(
-        INTENT_SYSTEM,
-        INTENT_USER.format(has_context=has_context, recent_hint=recent_hint, message=message),
-        INTENT_SCHEMA,
-        max_tokens=600,
-    )
+    # [01]: LLM classification
+    products_hint = f" products_in_chat={known[-6:]}" if known else ""
+    out = _call(INTENT_SYSTEM, INTENT_USER.format(has_context=has_context, products_hint=products_hint, message=message),
+                INTENT_SCHEMA)
     if out:
         try:
             intent = json.loads(out)
             # Only switch to product intent when user names a DIFFERENT crawled item than current_query
             if intent["intent"] == "follow_up" and resolved and resolved != current_query:
                 intent |= {"intent": "product", "product_text": cleaned}
+            # Keep only rejections actually written in the message, mapped onto products we know (they persist all session)
+            said = [r for r in intent["rejected"] if r.strip() and _fold(r) in folded]
+            intent["rejected"] = shop.rejected_in(" | ".join(said), [*known, *shop.all_queries()]) if said else []
+            if intent["action"] not in ("none", "cheaper", "compare", "save_watchlist", "list_watchlist"):
+                raise KeyError("action")
             return intent
-        except (json.JSONDecodeError, KeyError):
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
             pass
 
-    # [03]: Accent-folded rule-based fallback when LLM is unavailable
-    return _rule_parse(message, current_query, resolved)
+    # [02]: Accent-folded rule-based fallback when the LLM is unavailable
+    return _rule_parse(message, current_query, resolved, known)
 
 
-def _rule_parse(message: str, current_query: str | None, resolved: str | None) -> dict:
+def _rule_parse(message: str, current_query: str | None, resolved: str | None, known: list[str]) -> dict:
     """Intent fields from accent-folded rules: the fallback when Claude is off or fails, and the fast path."""
     has_context = bool(current_query)
     cleaned = re.sub(r"@\w+", "", message).strip()
     folded = _fold(message)
     if SMALLTALK.match(folded):
-        return {"intent": "smalltalk", "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto", "clarify": ""}
+        return _intent("smalltalk")
+    action = _rule_action(folded)
+    rejected = shop.rejected_in(message, known) if any(c in folded for c in REJECTION_CUES) else []
 
     target = next((a for t, a in (("@muasam", "advisor"), ("@taichinh", "finance")) if t in folded), "auto")
     if not has_context and (target == "finance" or MONEY_Q.search(folded)):
-        return {"intent": "finance_question", "product_text": "", "payment": "unknown", "months": 1, "target_agent": "finance", "clarify": ""}
+        return _intent("finance_question", target_agent="finance",
+                       action="none" if action == "cheaper" else action, rejected=rejected)
 
     m = re.search(r"(\d+)\s*(thang|ky)\b", folded)
     if "tra gop" in folded:
@@ -213,14 +225,15 @@ def _rule_parse(message: str, current_query: str | None, resolved: str | None) -
     follow = has_context and not is_new_product and (
         len(folded.split()) < 8 or any(w in folded for w in ("sao", "tai sao", "con", "neu", "the", "re hon"))
     )
-    return {
-        "intent": "follow_up" if follow else "product",
-        "product_text": "" if follow else cleaned,
-        "payment": payment,
-        "months": int(m.group(1)) if m else 1,
-        "target_agent": target,
-        "clarify": "",
-    }
+    return _intent(
+        "follow_up" if follow else "product",
+        product_text="" if follow else cleaned,
+        payment=payment,
+        months=int(m.group(1)) if m else 1,
+        target_agent=target,
+        action=action if (follow or action != "cheaper") else "none",  # "rẻ hơn" only means alternatives on a follow-up
+        rejected=rejected,
+    )
 
 
 def _split(text: str) -> dict:

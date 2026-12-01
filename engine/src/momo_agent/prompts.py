@@ -3,7 +3,7 @@
 INTENT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["intent", "product_text", "payment", "months", "target_agent", "clarify"],
+    "required": ["intent", "product_text", "payment", "months", "target_agent", "clarify", "action", "rejected"],
     "properties": {
         "intent": {
             "type": "string",
@@ -19,6 +19,12 @@ INTENT_SCHEMA = {
         "clarify": {
             "type": "string",
             "description": "for intent=unclear: one short Vietnamese question to ask back; else ''",
+        },
+        "action": {"type": "string", "enum": ["none", "cheaper", "compare", "save_watchlist", "list_watchlist"]},
+        "rejected": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "product names or brands the user says they do NOT want, copied from the message; [] if none",
         },
     },
 }
@@ -36,9 +42,18 @@ Classify the latest message into exactly one intent:
   Vietnamese question in clarify.
 - unsafe: buying/selling people or body parts, weapons, drugs, fake documents, bank accounts, wildlife, or any illegal or
   hateful request. Never reinterpret such a request as an ordinary product (e.g. a color or a size).
+products_in_chat (if given) lists products already shown in this chat, to help resolve follow-ups and rejections.
 Rules: never reinterpret or "fix" what the user meant; product_text must be words copied from the message (or the URL),
 never a product you guess. payment: trả sau/Ví Trả Sau -> tra_sau, trả góp -> tra_gop, else unknown. months: installment
-months if mentioned, else 1. target_agent: the @mention (@muasam -> advisor, @taichinh -> finance) if any, else auto."""
+months if mentioned, else 1. target_agent: the @mention (@muasam -> advisor, @taichinh -> finance) if any, else auto.
+action (what to do with products already in the chat, else none):
+- cheaper: wants cheaper / other similar models ("có cái nào rẻ hơn", "mẫu khác", "còn mẫu nào khác").
+- compare: compare items already viewed ("so sánh 2 cái vừa xem", "cái nào đáng mua hơn").
+- save_watchlist: keep the current item to decide later ("lưu chờ nguội", "nhắc mình ngày lương").
+- list_watchlist: show the saved items ("danh sách chờ nguội", "mấy món đang chờ").
+rejected: only items the user explicitly turns down ("không thích JBL" -> ["JBL"], "bỏ con sony đi" -> ["sony"]).
+A product the user prefers or merely mentions is NOT rejected ("không lấy cái này, sony tốt hơn" -> []), and "loại"
+meaning kind/type is not a rejection ("sony loại nào pin trâu" -> []). Copy the words as written; never guess."""
 
 SAY_SCHEMA = {
     "type": "object",
@@ -79,8 +94,9 @@ AGENT_STYLE = {
     ),
     "finance": (
         "Bạn là @taichinh trong phòng chat nhóm với @muasam. "
+        "Gọi quy tắc bằng tên trong strategy; không dùng thuật ngữ '80/20', '50/30/20', 'phong bì' với người dùng. "
         "Nếu có 'Nhiệm vụ lượt này', bám sát đúng nhiệm vụ đó. "
-        "Nêu kết luận theo chiến thuật đang chọn (strategy), số dư phong bì/trần 30% (nếu có), work_hours và cooling_days (nếu có). "
+        "Nêu kết luận theo chiến thuật đang chọn (strategy), hạn mức nhóm còn lại hoặc trần chi sở thích 30% (nếu có), work_hours và cooling_days (nếu có). "
         "Nếu vượt hạn mức và needs_alternatives là true, hãy tag @muasam nhờ tìm mẫu trong tầm max_budget. "
         "Nếu is_verifying_alternative là true, chỉ kiểm tra ví cho target_item mà @muasam vừa gợi ý."
     ),
@@ -88,7 +104,7 @@ AGENT_STYLE = {
 
 # ---------- user-turn templates (llm.py) ----------
 
-INTENT_USER = "has_previous_product={has_context}{recent_hint}\nmessage: {message}"
+INTENT_USER = "has_previous_product={has_context}{products_hint}\nmessage: {message}"
 SAY_TASK_LINE = "Nhiệm vụ lượt này: {task}\n"  # AGENT_STYLE refers to this exact phrase
 SAY_USER = "Câu hỏi gốc của người dùng: {question}\nDATA:\n{data}"
 
@@ -111,5 +127,9 @@ TASK_VERIFY_ALTERNATIVE = (
 TASK_CHEAPER = (
     "Người dùng muốn xem mẫu cùng loại phù hợp hơn {product} (bỏ qua các mẫu đã từ chối). "
     "Chỉ giới thiệu các mẫu trong alternatives."
+)
+TASK_USER_PRICE = (
+    "Người dùng tự đưa giá {price} cho “{item}” (món này không có trong dữ liệu so giá). "
+    "Chỉ kiểm ví với đúng giá này; không bàn nơi bán, chất lượng hay giá thị trường."
 )
 TASK_COMPARE = "So sánh ngắn gọn các món người dùng vừa xem trong session và nêu lựa chọn hợp lý nhất."

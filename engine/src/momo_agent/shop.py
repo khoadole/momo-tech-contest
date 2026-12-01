@@ -15,8 +15,8 @@ from pathlib import Path
 
 from . import evidence
 from .constants import (
-    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
-    REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REJECT_STOPWORDS, REVIEW_BAD_AVG,
+    REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
 )
 
 DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
@@ -26,6 +26,33 @@ DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3
 def fold(s: str) -> str:
     s = unicodedata.normalize("NFD", (s or "").lower().replace("đ", "d"))
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+# A price the user typed: "45k", "45 nghìn", "2tr", "1tr2", "1,5 triệu", "3 củ", "45.000đ", "120000 vnd".
+# Bare numbers ("iphone 15", "128gb", "hd9252") are never prices; "k" needs 2+ digits so "tivi 4k" is not 4.000đ.
+_PRICE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(tr|trieu|cu)\s*(\d{1,3})?\b"
+    r"|\b(\d{2,}(?:[.,]\d+)?)\s*(k|nghin|ngan)\b"
+    r"|\b(\d{1,3}(?:[.,]\d{3})+)\s*(d|vnd|dong)?\b"
+    r"|\b(\d{4,})\s*(d|vnd|dong)\b"
+)
+
+
+def parse_vnd(text: str) -> int | None:
+    """First price written in `text`, in VND, or None."""
+    m = _PRICE.search(fold(text))
+    if not m:
+        return None
+    g = m.groups()
+    if g[0]:  # millions; "1tr2" = 1.2tr, "1tr25" = 1.25tr
+        value = float(g[0].replace(",", ".")) * 1_000_000 + (int(g[2]) * 10 ** (6 - len(g[2])) if g[2] else 0)
+    elif g[3]:
+        value = float(g[3].replace(",", ".")) * 1_000
+    elif g[5]:
+        value = int(re.sub(r"[.,]", "", g[5]))
+    else:
+        value = int(g[7])
+    return int(value) or None
 
 
 def tokens(s: str) -> list[str]:
@@ -114,8 +141,29 @@ def _offers() -> list[dict]:
 
 
 @cache
+def all_queries() -> tuple[str, ...]:
+    return tuple(sorted({o["query"] for o in _offers()}))
+
+
 def product_count() -> int:
-    return len({o["query"] for o in _offers()})
+    return len(all_queries())
+
+
+def rejected_in(text: str, known_queries: list[str] | tuple[str, ...]) -> list[str]:
+    """Known product queries (or their brand/model tokens) mentioned in `text`, accent-folded, de-duplicated.
+
+    Output matches what find_alternatives(exclude_queries=...) understands: a full query or a single token.
+    """
+    folded = fold(text)
+    queries = [fold(q) for q in known_queries if q]
+    full = list(dict.fromkeys(q for q in queries if q in folded))
+    # A token only counts on its own when it is not part of a fully named model:
+    # "không thích iphone 15 128gb" rejects that model, not every "iphone" or "128gb".
+    covered = {t for q in full for t in q.split()}
+    tokens = [t for q in queries for t in q.split()
+              if t not in covered and len(t) >= 3 and not t.isdigit() and t not in REJECT_STOPWORDS
+              and re.search(rf"\b{re.escape(t)}\b", folded)]
+    return list(dict.fromkeys([*full, *tokens]))
 
 
 @cache
@@ -169,9 +217,12 @@ def resolve(text: str) -> str | None:
         text = product_words(text)
     q = _resolve(text)
     if q is None and not re.search(r"https?://", text):
-        split = re.sub(r"\b([a-z]{2,})(\d)", r"\1 \2", fold(text))  # glued brand+number: iphone15, wh1000xm5 (not 1000xm5)
-        if split != fold(text):
-            q = _resolve(split)
+        # "trả sau 3 tháng": 3 is a duration, not a model number, and would veto "airpods pro 2"
+        base = re.sub(r"\b\d+\s*(thang|ky|tuan|ngay)\b", " ", fold(text))
+        split = re.sub(r"\b([a-z]{2,})(\d)", r"\1 \2", base)  # glued brand+number: iphone15, wh1000xm5 (not 1000xm5)
+        for retry in dict.fromkeys((base, split)):
+            if retry != fold(text) and (q := _resolve(retry)):
+                break
     return q
 
 
