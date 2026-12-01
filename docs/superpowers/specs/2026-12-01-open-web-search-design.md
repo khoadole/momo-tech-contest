@@ -1,6 +1,6 @@
 # Tìm web mở, chỉ lấy nơi bán uy tín theo nhóm hàng (thiết kế ngắn)
 
-Trạng thái: Khuy duyệt hướng và 4 điểm thiết kế trong chat ngày 2026-12-01 (17:05 và 17:15). Danh sách nơi bán uy tín đang được review offline, chưa xong. Code chưa viết.
+Trạng thái (01/12 tối): code xong trên nhánh `huy/seller-review` (476 test), chưa gộp `main`, chưa bật trên web 3200. Danh sách nơi bán review xong, engine dùng 14 nơi bán. Kết quả chạy thật và các quyết định Claude tự đưa ra ở hai mục cuối.
 
 ## Vì sao
 
@@ -55,3 +55,25 @@ Bot mua sắm hiện chỉ có giá cho 150 món đã cào ngày 29/11, cộng S
 
 - Tỉ lệ trang nơi bán đọc được giá trên nhiều món hơn (đo ở Task 8).
 - Bật trên web 3200 cần `ENABLE_WEB_SEARCH=1` và khởi động lại engine trong thư mục của Khoa: hỏi Khuy lúc đó.
+
+## Chạy thật 01/12 ~18:20 (máy 84, bản copy tạm trong /tmp, Haiku 5.5, Shopee/Lazada trực tiếp tắt)
+
+- **Luồng chạy đúng:** câu Cocoon của Khuy tìm 10 kết quả, giữ 2 trang nơi bán đã kiểm (Long Châu, Lido). Thẻ chỉ còn tin bí đao 500ml, chọn Shopee 190.000đ; tin 102.000đ (tin nhiều cỡ) bị loại.
+- **Giá mới từ nơi bán gần như bằng 0:** bộ đọc JSON-LD chung không lấy được giá ở Long Châu, Lido (không có Product), Con Cưng (không có Product), AVAKids (giá không hiện trong chữ của trang); Hasaki có giá trong JSON-LD nhưng chữ trang do JavaScript vẽ nên luật "giá phải hiện trên trang" không nhận.
+- Skin1004: 10 kết quả không có nơi bán đã kiểm nào. S24 FE (đường chuỗi điện máy, code không đổi): 0 giá, giống hệt bản `main` 4a7d412.
+- Chi phí: 5 câu, 5 lần tìm, khoảng 0,06 USD; mỗi câu 7 đến 22 giây.
+
+## Quyết định Claude tự đưa ra khi code (chưa ai duyệt)
+
+1. Khuy không trả lời 2 câu hỏi; câu "khi nào xong thì đẩy lên github" được coi là đồng ý đề xuất: bỏ yêu cầu số model cho 4 nhóm không công nghệ, Claude tự viết code.
+2. Đường tìm web mở chỉ cho 4 nhóm không công nghệ; đồ công nghệ giữ đường chuỗi điện máy cũ (danh sách sitemap + tìm trong tên miền chuỗi). Nơi bán công nghệ mới (Viettablet, TYMO) chưa được dùng.
+3. Chỉ dùng nơi bán có bậc A hoặc B; 5 nơi "chưa xếp" (myphamthuanchay, jaaushop, depxinh, cooponline, didongmoi) bị loại tới khi Khuy quyết về hộ kinh doanh.
+4. Luật "cùng sản phẩm" cho tên không có số model: cùng loại sản phẩm (bảng CARE_TYPES), cùng dung tích, không phải combo/bộ đôi/x2; ít nhất 60% chữ của tên trên trang có trong tên người dùng gõ và ít nhất 50% chữ người dùng gõ có trên trang. Các ngưỡng là Claude chọn.
+5. Tin bán kèm quà tặng ("tặng bông tẩy trang") vẫn tính là đúng sản phẩm.
+6. Món trong 150 món mà người dùng gõ cụ thể hơn (câu Cocoon) được thu hẹp theo chữ người dùng gõ, nhưng chỉ khi có ít nhất 1 tin bán khớp; không thì giữ nguyên như cũ.
+7. `match()` không còn coi "chữ thường + dung tích" (dầu 500ml) là mã model; "lg 9kg" vẫn là mã. Độ khớp sản phẩm trên tập nhãn: 0,847 lên 0,861.
+8. Nơi bán bậc A tính là chính hãng, bậc B là nơi bán tin cậy. Bảng `shop.OFFICIAL` có sẵn của nhóm vẫn coi hasaki.vn, nhathuoclongchau.com.vn là chính hãng, không sửa.
+9. Điểm đánh giá trên trang chỉ gắn vào tin của nơi bán đã kiểm; tin của 7 chuỗi điện máy giữ như trước để thẻ đồ công nghệ không đổi.
+10. Điểm đánh giá có số lượt trên 20.000 bị bỏ phần số lượt (là số của cả cửa hàng, ví dụ Pharmacity 136.723).
+11. Biến `RETAILER_SITES` nếu đặt sẽ tắt luôn các nơi bán đã kiểm, và khi đó không tìm web (không tốn tiền).
+12. Chưa làm: phiên mở lại không giữ thu hẹp và tin nơi bán; hàng đợi tên miền lạ ghi trùng khi dùng cache; trang danh mục hoặc blog có thể chiếm 2 lượt mở trang của một nơi bán.
