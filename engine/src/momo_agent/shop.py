@@ -72,7 +72,10 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng da
                        # Galaxy S25 Ultra", "AirPods Pro 2 Strap Case") where only the low-price rule caught them
                        r"|cap mut|mut dem|dem mut|mieng dem|ear ?pads?|earmuffs?|nut boc|silicone|cover|strap|kinh camera"
                        # bags sold for a device ("Túi đeo chéo Tomtoc ... Nintendo Switch 2", Hoàng Hà, map run 01/12)
-                       r"|tui deo|tui xach|tui chong soc)\b")
+                       r"|tui deo|tui xach|tui chong soc"
+                       # fryer parts ("Giỏ chiên nướng, khay hứng dầu cho nồi chiên ... Lock and Lock 5.2L", 152.000đ,
+                       # was offered as a cheaper fryer in the real test of 01/12)
+                       r"|gio chien|khay hung dau|khay nuong|giay lot)\b")
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 # Edition words that name a different product only right after the model number: "Redmi Buds 6 Play" (330.000đ) and
 # "Redmi Buds 6 Active" (575.000đ) are not "Redmi Buds 6" (1.460.000đ), but "WH-1000XM5 Active Noise Cancelling" is.
@@ -704,7 +707,8 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     rows = []
     for o in data["offers"]:
         rows.append({**{k: o.get(k) for k in ("id", "source", "name", "price", "url", "price_is_reference",
-                                              "rating", "review_count", "fetched_at", "price_from")},
+                                              "rating", "review_count", "fetched_at", "price_from", "warranty",
+                                              "stock")},
                      # a Shopee/Lazada search card has no shop name: say so instead of printing None
                      "seller": o.get("seller") or f"shop chưa rõ tên trên {evidence.source_vi(o.get('source'))}",
                      # momo-price-service marks accessories by the first words ("phu kien ..."): a second opinion

@@ -89,6 +89,12 @@ def test_rows_replace_the_same_sellers_comparison_site_rows_and_fall_back_to_the
     data = pages.merge(shop.crawl(q), rows, status)
     # websosanh's stale "mediamart.vn 18.990.000đ" (real retest 01/12) is gone; its page says 22.990.000đ
     assert not any(o["source"] == "websosanh" and o["seller"] == "mediamart.vn" for o in data["offers"])
+    # the page's warranty sentence reaches the seller step when that row is chosen (real test 01/12: it was dropped)
+    mm_only = pages.merge(shop.crawl(q), [mm], status)
+    mm_only["offers"] = [o for o in mm_only["offers"] if o["source"] == "mediamart"]
+    seller = next(s for s in shop.recommend(mm_only).steps if s["key"] == "seller")
+    assert any(e["label"] == "Bảo hành" and e["value"].startswith("Bảo hành: 12 tháng (trang MediaMart ghi)")
+               for e in seller["evidence"])
     card = shop.recommend(data)
     assert card.best["seller"] != "mediamart.vn" or card.best["price"] == 22_990_000
     src = next(s for s in card.steps if s["key"] == "sources")
