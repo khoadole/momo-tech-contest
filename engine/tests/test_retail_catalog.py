@@ -96,6 +96,21 @@ def test_the_reason_names_what_each_retailer_page_said_when_nothing_matches():
                                      "còn), FPT Shop (không có trang bán mẫu này).")
 
 
+def test_a_name_without_model_number_reads_no_retailer_page_and_a_reopened_session_keeps_the_rows(monkeypatch, tmp_path):
+    switch_on(monkeypatch, "mediamart")
+    _lists(tmp_path, monkeypatch, {"mediamart": [f"{MM}/may-giat/may-giat-lg-9kg-wfd9017dd",
+                                                 f"{MM}/smartphones/apple-iphone-12-mini-128g-2020"]})
+    opened = []
+    monkeypatch.setattr(pages, "read_page", lambda url, query, same, fetcher=None: opened.append(url) or {
+        "status": "ok", "url": url, "price": 9_990_000, "name": "Apple iPhone 12 mini 128GB",
+        "fetched_at": "2026-12-01T14:30:00"})
+    # 01/12: "máy giặt lg 9kg" matched 10 pages of different LG washers; the bot asks which model, so none is read
+    assert not room._retail_lookup_ok("may giat lg 9kg") and opened == []
+    # api._get_session rebuilds a saved session's data: an off-list product keeps its retailer rows
+    data = room.with_retail("iphone 12 mini 128gb", live.only("iphone 12 mini 128gb", {}))
+    assert [o["seller"] for o in data["offers"]] == ["mediamart.vn"] and len(opened) == 1
+
+
 def test_off_by_default_and_no_lists_mean_no_request(monkeypatch, tmp_path):
     monkeypatch.setattr(pages, "read_page", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no request")))
     assert catalog.rows_for("iphone 12 mini", None, shop.page_is_product) == ([], {"status": "disabled", "n": 0})

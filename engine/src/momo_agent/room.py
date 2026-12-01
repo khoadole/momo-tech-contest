@@ -119,9 +119,16 @@ def _has_priced_offer(data: dict) -> bool:
     return any(o.get("price") for o in data["offers"])
 
 
+def _retail_lookup_ok(query: str | None) -> bool:
+    """Retailer pages are read for a dataset product, or for another product only when its name has a model number:
+    "máy giặt lg 9kg" matched 10 pages of different LG washers in the saved lists (01/12), and the bot asks which model
+    anyway, so those reads would be wasted."""
+    return bool(query) and pages.enabled() and (query in shop.all_queries() or bool(shop.model_numbers(query)))
+
+
 def with_retail(query: str, data: dict) -> dict:
     """`data` plus the retailer-page rows (used when a saved session is reopened, see api._get_session)."""
-    if not (pages.enabled() and query in shop.all_queries()):
+    if not _retail_lookup_ok(query):
         return data
     rows, status = _retail_rows(query)
     return pages.merge(data, rows, status)
@@ -892,7 +899,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         # retailer pages are read while Shopee and Lazada are asked (different sites, in parallel): the mapped pages of
         # a dataset product, or for any other typed product the pages found in the saved link lists (retail/catalog.py)
         key = query or typed
-        retail = (key, _LIVE_POOL.submit(_retail_rows, key)) if key and pages.enabled() else None
+        retail = (key, _LIVE_POOL.submit(_retail_rows, key)) if _retail_lookup_ok(key) else None
         merged = False
         if live.enabled():
             link = live.marketplace_link(product_text)
@@ -909,7 +916,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             else:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
-                if query and pages.enabled():  # off-list: the trusted retailers count as much as Shopee and Lazada
+                if _retail_lookup_ok(query):  # off-list: the trusted retailers count as much as Shopee and Lazada
                     fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
                     data, merged = (yield from _merge_retail(data, fut)), True
                 if not query or not _has_priced_offer(data):
@@ -923,14 +930,11 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                     return
         elif query:
             data = shop.crawl(query)
-        elif retail:  # live prices off: an off-list product is still looked up on the trusted retailers
+        elif retail:  # live prices off: an off-list product with a model number is still looked up on the retailers
             query = retail[0]
             data, merged = (yield from _merge_retail(live.only(query, {}), retail[1])), True
             if not _has_priced_offer(data):
                 yield _not_found(ctx, product_text, retail_sources=data["sources"].get("retail"))
-                return
-            if not shop.model_numbers(query):
-                yield _ask_model(product_text, query, data)
                 return
         else:
             yield _not_found(ctx, product_text)
