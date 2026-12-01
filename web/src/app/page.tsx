@@ -1508,7 +1508,13 @@ function DecisionCard({ c }: { c: Card }) {
   );
 }
 
-const SOURCE_VI: Record<string, string> = { tiki: "Tiki", nguyenkim: "Nguyễn Kim", websosanh: "websosanh", shopee: "Shopee", lazada: "Lazada" };
+// same names as engine evidence.SOURCE_VI ("retail" = the retailers' own product pages, retail/pages.py, 01/12)
+const SOURCE_VI: Record<string, string> = {
+  tiki: "Tiki", nguyenkim: "Nguyễn Kim", websosanh: "websosanh", shopee: "Shopee", lazada: "Lazada",
+  retail: "trang chuỗi bán lẻ", cellphones: "CellphoneS", fptshop: "FPT Shop", dienmayxanh: "Điện Máy Xanh",
+  thegioididong: "Thế Giới Di Động", viettelstore: "Viettel Store", hoanghamobile: "Hoàng Hà Mobile", phongvu: "Phong Vũ",
+  mediamart: "MediaMart",
+};
 const STEP_TONE: Record<StepStatus, { fg: string; label: string }> = {
   pass: { fg: "text-good", label: "có bằng chứng" },
   warn: { fg: "text-wait", label: "bằng chứng còn yếu" },
