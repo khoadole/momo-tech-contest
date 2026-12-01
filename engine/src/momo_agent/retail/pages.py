@@ -66,7 +66,8 @@ def _fetcher() -> PoliteFetcher:
     """One fetcher per process: robots.txt, spacing, locks and the 6-hour page cache are shared by every chat."""
     global _FETCHER
     if _FETCHER is None:
-        _FETCHER = PoliteFetcher(load_config())
+        from . import sellers  # retailers.json plus the reviewed sellers of every category (open web search, 01/12)
+        _FETCHER = PoliteFetcher(sellers.fetch_config())
     return _FETCHER
 
 
