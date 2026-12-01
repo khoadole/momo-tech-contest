@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
-from .retail import catalog, pages
+from .retail import catalog, pages, sellers
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI, MAX_DISCUSSION_TURNS,
     REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
@@ -96,15 +96,18 @@ def _with_progress(fn: Callable[[], Any], label: str) -> Generator[dict, None, A
             yield {"progress": f"{label} ({int(time.monotonic() - t0)} giây)"}
 
 
-def _retail_rows(query: str) -> tuple[list[dict], dict]:
+def _retail_rows(query: str, category: str | None = None) -> tuple[list[dict], dict]:
     """Offer rows read now on the trusted retailer pages, and that source's status: the pages mapped to a dataset
     product (retail/pages.py), or for any other product the pages found in the saved link lists of those sites
-    (retail/catalog.py, Khuy 01/12: Shopee and Lazada alone are not enough).
+    (retail/catalog.py, Khuy 01/12: Shopee and Lazada alone are not enough). `category`: the product's group; a
+    non-tech one goes to the open web search on the sellers reviewed for it, with the same-product rule for names
+    without a model number (Khuy 01/12, A+B).
     Never raises: a failure is a status, so the chat goes on with the other sources."""
     try:
         if query in shop.all_queries():
             return pages.rows_for(query, None, shop.page_is_product)
-        return catalog.rows_for(query, None, shop.page_is_product)
+        same = shop.page_is_named_product if category in sellers.NON_TECH else shop.page_is_product
+        return catalog.rows_for(query, category, same)
     except Exception as e:  # noqa: BLE001
         return [], {"status": "error", "n": 0, "note": type(e).__name__}
 
@@ -121,11 +124,32 @@ def _has_priced_offer(data: dict) -> bool:
     return any(o.get("price") for o in data["offers"])
 
 
-def _retail_lookup_ok(query: str | None) -> bool:
+def _retail_lookup_ok(query: str | None, category: str | None = None) -> bool:
     """Retailer pages are read for a dataset product, or for another product only when its name has a model number:
     "máy giặt lg 9kg" matched 10 pages of different LG washers in the saved lists (01/12), and the bot asks which model
-    anyway, so those reads would be wasted."""
-    return bool(query) and pages.enabled() and (query in shop.all_queries() or bool(shop.model_numbers(query)))
+    anyway, so those reads would be wasted. Non-tech products (cosmetics, groceries, baby care, fashion) have no model
+    number: for them the strict same-product rule (shop.page_is_named_product) does that job (Khuy 01/12)."""
+    return bool(query) and pages.enabled() and (query in shop.all_queries() or bool(shop.model_numbers(query))
+                                                  or category in sellers.NON_TECH)
+
+
+def _only_named(data: dict, narrow: str | None) -> dict:
+    """`data` with only the offers that are the narrower typed product (shop.page_is_named_product), when there is one."""
+    if not narrow:
+        return data
+    return {**data, "offers": [o for o in data["offers"] if shop.page_is_named_product(narrow, o.get("name") or "")]}
+
+
+def _narrowed(typed: str | None, query: str | None) -> str | None:
+    """The typed words when they name a narrower product than the generic dataset query they resolved to, for a
+    non-tech dataset product: Khuy's "Nước tẩy trang bí đao Cocoon ... 500ml" resolves to "nuoc tay trang cocoon",
+    whose 52 offers mix lines and sizes (01/12). None when the typed words add nothing."""
+    if not typed or not query or query not in shop.all_queries():
+        return None
+    if shop.crawl(query).get("category") not in sellers.NON_TECH:
+        return None
+    extra = set(shop.tokens(typed)) - set(shop.tokens(query)) - shop.STOP
+    return typed if extra else None
 
 
 def with_retail(query: str, data: dict) -> dict:
@@ -917,14 +941,19 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
     if product_text:
         query = shop.resolve(product_text)
         typed = None if re.search(r"https?://", product_text) else shop.product_words(product_text)
+        # a non-tech dataset product named more narrowly than its generic query (Khuy's Cocoon message, 01/12): the
+        # typed words drive the seller search and keep only the offers of that exact product
+        narrow = _narrowed(typed, query)
+        cat = shop.crawl(query).get("category") if narrow else ctx.intent.get("category")
         # retailer pages are read while Shopee and Lazada are asked (different sites, in parallel): the mapped pages of
         # a dataset product, or for any other typed product the pages found in the saved link lists (retail/catalog.py)
-        key = query or typed
-        retail = (key, _LIVE_POOL.submit(_retail_rows, key)) if _retail_lookup_ok(key) else None
+        # or, for a non-tech product, on the sellers reviewed for its category (open web search, Khuy 01/12)
+        key = narrow or query or typed
+        retail = (key, _LIVE_POOL.submit(_retail_rows, key, cat)) if _retail_lookup_ok(key, cat) else None
         merged = False
         if live.enabled():
             link = live.marketplace_link(product_text)
-            ask = link or query or shop.product_words(product_text)
+            ask = link or narrow or query or shop.product_words(product_text)
             site = ("Shopee" if "shopee" in link else "Lazada") if link else None
             yield {"progress": f"Đang đọc trang {site} bạn gửi (thường 10-20 giây)" if link and not query else
                    f"Đang đọc giá Shopee, Lazada cho “{(query or ask)[:60]}” (thường 10-20 giây)"}
@@ -933,24 +962,25 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             if link and not query:  # a link whose words name nothing known: try the title the service read on the page
                 query = shop.resolve(resp.get("query") or "")
             if query:
-                data = live.merge(shop.crawl(query), resp)
+                data = _only_named(live.merge(shop.crawl(query), resp), narrow)
             else:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
-                if _retail_lookup_ok(query):  # off-list: the trusted retailers count as much as Shopee and Lazada
-                    fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
+                if _retail_lookup_ok(query, cat):  # off-list: the trusted retailers count as much as Shopee and Lazada
+                    fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query, cat)
                     data, merged = (yield from _merge_retail(data, fut)), True
                 if not query or not _has_priced_offer(data):
                     yield _not_found(ctx, product_text, live_tried=True, live_sources=data["sources"])
                     return
-                if not link and not shop.model_numbers(query):
+                if not link and not shop.model_numbers(query) and cat not in sellers.NON_TECH:
                     # same rule as the dataset path: no model number, no price comparison. Seen 01/12 on the real
                     # service: "máy giặt lg 9kg" matched 53 listings of different LG 9 kg models, and the card
-                    # compared their prices as if they were one product.
+                    # compared their prices as if they were one product. Non-tech products have no model number;
+                    # their rows passed shop.page_is_named_product instead (Khuy 01/12).
                     yield _ask_model(product_text, query, data)
                     return
         elif query:
-            data = shop.crawl(query)
+            data = _only_named(shop.crawl(query), narrow)
         elif retail:  # live prices off: an off-list product with a model number is still looked up on the retailers
             query = retail[0]
             data, merged = (yield from _merge_retail(live.only(query, {}), retail[1])), True
@@ -960,8 +990,9 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         else:
             yield _not_found(ctx, product_text)
             return
-        if not merged and pages.enabled() and query in shop.all_queries():
-            fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
+        if not merged and pages.enabled() and (narrow or query in shop.all_queries()):
+            k = narrow or query
+            fut = retail[1] if retail and retail[0] == k else _LIVE_POOL.submit(_retail_rows, k, cat)
             data = yield from _merge_retail(data, fut)
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = data

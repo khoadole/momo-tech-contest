@@ -248,6 +248,9 @@ def page_is_named_product(anchor: str, name: str) -> bool:
         return False
     if not a.sizes <= b.sizes:
         return False
+    units = {re.sub(r"[\d.]", "", s) for s in a.sizes}
+    if {s for s in b.sizes if re.sub(r"[\d.]", "", s) in units} - a.sizes:
+        return False  # "140ml - 500ml": a listing of several sizes shows the smallest one's price
     page_words = set(tokens(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(name)))) | set(tokens(fold(name))) | codes(fold(name))
     numbered = a.digits - set(_word_size_codes(anchor))
     if not numbered <= page_words:

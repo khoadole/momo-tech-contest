@@ -1,9 +1,12 @@
 """LLM prompt templates and JSON schemas for intent parsing and response phrasing."""
 
+from .retail.sellers import CATEGORIES
+
 INTENT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["intent", "product_text", "payment", "months", "target_agent", "clarify", "action", "rejected"],
+    "required": ["intent", "product_text", "payment", "months", "target_agent", "clarify", "action", "rejected",
+                 "category"],
     "properties": {
         "intent": {
             "type": "string",
@@ -26,6 +29,9 @@ INTENT_SCHEMA = {
             "items": {"type": "string"},
             "description": "product names or brands the user says they do NOT want, copied from the message; [] if none",
         },
+        # the product's group, so a product outside the dataset is looked up on the sellers reviewed for that group
+        # (retail/sellers.py, open web search, Khuy 01/12)
+        "category": {"type": "string", "enum": [*CATEGORIES, "other"]},
     },
 }
 
@@ -54,7 +60,13 @@ action (what to do with products already in the chat, else none):
 - list_watchlist: show the saved items ("danh sách chờ nguội", "mấy món đang chờ").
 rejected: only items the user explicitly turns down ("không thích JBL" -> ["JBL"], "bỏ con sony đi" -> ["sony"]).
 A product the user prefers or merely mentions is NOT rejected ("không lấy cái này, sony tốt hơn" -> []), and "loại"
-meaning kind/type is not a rejection ("sony loại nào pin trâu" -> []). Copy the words as written; never guess."""
+meaning kind/type is not a rejection ("sony loại nào pin trâu" -> []). Copy the words as written; never guess.
+category (intent product or follow_up; else other): the group of the product named: phone; audio (earphones,
+headphones, speakers); computer (laptops, monitors, keyboards, mice); accessory (chargers, cables, power banks, memory
+cards, USB, SSD); gaming (consoles, controllers, routers, webcams, TV boxes); home (home appliances, kitchenware);
+beauty (cosmetics, skincare, makeup remover, sunscreen, shampoo); health (medicine, supplements, medical devices,
+electric toothbrushes, masks); fashion (shoes, clothes, bags, sunglasses, luggage); grocery (food, drinks, milk,
+diapers, detergent); other when none fits."""
 
 SAY_SCHEMA = {
     "type": "object",

@@ -142,7 +142,7 @@ def guard(message: str) -> bool:
 def _intent(kind: str, **fields) -> dict:
     """An intent dict with every INTENT_SCHEMA key, defaults filled in."""
     return {"intent": kind, "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
-            "clarify": "", "action": "none", "rejected": []} | fields
+            "clarify": "", "action": "none", "rejected": [], "category": "other"} | fields
 
 
 def _rule_action(folded: str) -> str:
@@ -188,6 +188,8 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
             intent["rejected"] = shop.rejected_in(" | ".join(said), [*known, *shop.all_queries()]) if said else []
             if intent["action"] not in ("none", "cheaper", "compare", "save_watchlist", "list_watchlist"):
                 raise KeyError("action")
+            if intent.get("category") not in INTENT_SCHEMA["properties"]["category"]["enum"]:
+                intent["category"] = "other"
             return intent
         except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
             pass

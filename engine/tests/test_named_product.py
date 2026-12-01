@@ -13,6 +13,8 @@ KHUY = "Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 5
     (KHUY, "Nước tẩy trang Bí đao Cocoon làm sạch sâu và giảm mụn (Chai 500ml)", True),  # pharmacity.vn title, 01/12
     (KHUY, "Nước tẩy trang Hoa Hồng Cocoon 500ml", False),
     (KHUY, "Nước tẩy trang bí đao Cocoon 140ml", False),
+    # a listing selling several sizes shows the smallest one's price (dataset Shopee row, 116.000đ, 29/11)
+    (KHUY, "Nước Tẩy Trang Cocoon Winter Melon Bí Đao Làm Sạch Da Và Giảm Dầu 140ml - 500ml", False),
     (KHUY, "Combo Nước tẩy trang bí đao cocoon 500ml + Son dưỡng môi dầu dừa", False),
     (KHUY, "Son Romand Juicy Lasting Tint", False),
     (KHUY, "", False),
