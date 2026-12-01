@@ -3,23 +3,27 @@ shape of momo-price-service docs/USAGE.md section 4 (made-up shops and prices); 
 import io
 import json
 import urllib.error
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from momo_agent import api, live, memory, shop
 
+# stamped at import so "read within 24 h" holds whenever the suite runs
+_NOW = datetime.now().isoformat(timespec="seconds")
+
 
 def answer(offers=(), reviews=(), sources=None):
     return {"query": "may giat lg 9kg", "category": None, "offers": list(offers), "reviews": list(reviews),
             "sources": sources or {"shopee": {"status": "ok", "n": len(offers)}, "lazada": {"status": "paused", "n": 0}},
-            "fetched_at": "2026-12-02T08:00:00+07:00"}
+            "fetched_at": _NOW}
 
 
 def sp(i, name="Máy giặt LG Inverter 9kg FV1409S4W", price=7_490_000, seller=None, **kw):
     return {"source": "shopee", "id": f"sp{i}", "name": name, "price": price, "seller": seller, "official": False,
             "rating": kw.pop("rating", None), "review_count": kw.pop("review_count", None), "match_hint": None,
             "opened": seller is not None, "url": f"https://shopee.vn/may-giat-lg-i.1.{i}",
-            "fetched_at": "2026-12-02T08:00:00+07:00", **kw}
+            "fetched_at": _NOW, **kw}
 
 
 GOOD = ["Giặt êm, vắt khô tốt, chạy chế độ nhanh 15 phút tiện, cửa trước kín không rò nước, ồn ít ban đêm",
@@ -81,7 +85,7 @@ def test_merge_replaces_marketplace_rows_keeps_the_rest_and_shows_their_status()
     data = live.merge(base, resp)
     assert {o["source"] for o in data["offers"]} >= {"tiki", "websosanh", "shopee"}
     assert sum(o["source"] == "shopee" for o in data["offers"]) == 1  # websosanh's shopee.vn rows are source websosanh
-    assert data["sources"]["lazada"]["status"] == "paused" and data["sources"]["tiki"]["status"] == "ok"
+    assert data["sources"]["lazada"]["status"] == "paused" and data["sources"]["tiki"]["status"] == "stale" and data["sources"]["tiki"].get("stale_from")
     card = shop.recommend(data)
     assert "đang tạm dừng" in json.dumps(card.steps[0], ensure_ascii=False)
     assert any(o["seller"] == "Apple Flagship Store" for o in card.offers)

@@ -543,7 +543,7 @@ def _ask_model(product_text: str, query: str, data: dict) -> dict:
             continue
         if kind and (k := shop._product_subtype(o["name"])) and k != kind:
             continue
-        name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)", " ", o["name"])).strip()[:70]
+        name = shop.display_name(o["name"])
         key = shop.fold(name)[:40]
         if key not in seen:
             seen.add(key)

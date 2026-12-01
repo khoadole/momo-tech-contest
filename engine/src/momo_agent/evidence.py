@@ -277,9 +277,24 @@ def match_step(query: str, rows: list[dict], same: list[dict], junk: list[dict])
                 f"{len(rows) - len(same)} tin khác đã được tách hoặc loại.", items, rule)
 
 
+def parse_time(t) -> "datetime | None":
+    try:
+        return datetime.fromisoformat(str(t)[:19])
+    except ValueError:
+        return None
+
+
+def unconfirmed(o: dict) -> bool:
+    """A price not seen on the seller's own page lately: via a comparison site, or read long before the freshest."""
+    return bool(o.get("price_is_reference") or o.get("price_stale"))
+
+
 def price_read_vi(o: dict) -> str:
     """Where a price was read, in words. A Shopee/Lazada search card is not the listing's own page: before 01/12 the
     trail said "trên trang của nơi bán" for those too (real retest, máy giặt LG FV1409S4M1)."""
+    if o.get("price_stale") and not o.get("price_is_reference"):
+        t = parse_time(o.get("fetched_at"))
+        return f"đọc lúc {t:%H:%M %d/%m}, chưa đọc lại"
     if o.get("price_is_reference"):
         return f"qua trang so sánh {source_vi(o.get('source'))}, chưa thấy trên trang của nơi bán"
     if o.get("price_from") == "search_card":
@@ -292,6 +307,14 @@ def price_read_vi(o: dict) -> str:
     return "trên trang của nơi bán"
 
 
+ONE_SELLER = "Chỉ thấy 1 nơi bán khớp đúng sản phẩm, chưa đối chiếu được giá với nơi khác."
+
+
+def seller_count(same: list[dict]) -> int:
+    """Distinct sellers among matched offers; unnamed shops count by link (they are not one seller)."""
+    return len({r.get("url") if r["seller"].startswith("shop chưa rõ tên") else r["seller"] for r in same})
+
+
 def price_step(best: dict, same: list[dict], other: dict | None, group: str | None = None,
                lower: dict | None = None, lower_group: str | None = None) -> dict:
     """Best price among matched offers, the middle price, and where the price was read.
@@ -302,8 +325,8 @@ def price_step(best: dict, same: list[dict], other: dict | None, group: str | No
     seller (`lower_group`), shown so "thấp nhất trong nhóm" is never read as "thấp nhất"."""
     med = statistics.median(r["price"] for r in same)
     prices = sorted(r["price"] for r in same)
-    sellers = len({r.get("url") if r["seller"].startswith("shop chưa rõ tên") else r["seller"] for r in same})
-    confirmed = not best.get("price_is_reference")
+    sellers = seller_count(same)
+    confirmed = not unconfirmed(best)
     items = [
         ev("Giá chọn", f"{vnd(best['price'])} tại {best['seller']} · {(best.get('name') or '')[:70]}",
            best.get("source"), best.get("url"), best.get("fetched_at")),  # the listing's name shows the variant
@@ -311,9 +334,11 @@ def price_step(best: dict, same: list[dict], other: dict | None, group: str | No
            f"({len(same)} tin, {sellers} nơi bán)"),
         ev("Cách đọc giá", price_read_vi(best)),
     ]
-    if other is not None and other.get("price_is_reference"):
-        items.append(ev("Có nơi báo rẻ hơn, chưa xác nhận", f"{vnd(other['price'])} tại {other['seller']}",
-                        other.get("source"), other.get("url")))
+    if other is not None and unconfirmed(other):
+        stale = other.get("price_stale") and not other.get("price_is_reference")
+        items.append(ev("Có nơi báo rẻ hơn, chưa đọc lại" if stale else "Có nơi báo rẻ hơn, chưa xác nhận",
+                        f"{vnd(other['price'])} tại {other['seller']}"
+                        + (f" ({price_read_vi(other)})" if stale else ""), other.get("source"), other.get("url")))
     elif other is not None:
         items.append(ev(f"Giá đã xác nhận thấp nhất trong nhóm {group or 'nơi bán này'}",
                         f"{vnd(other['price'])} tại {other['seller']}", other.get("source"), other.get("url"),
@@ -327,8 +352,12 @@ def price_step(best: dict, same: list[dict], other: dict | None, group: str | No
                                                        f"cao hơn giá giữa {round(diff * 100)}%")
     rule = ("Chọn trong nhóm nơi bán đáng tin nhất (chính hãng, rồi uy tín) nơi rẻ nhất; giá đọc trên trang của nơi "
             "bán được ưu tiên khi chỉ đắt hơn tối đa 3%. Giá chưa gồm phí ship và mã giảm giá.")
+    if best.get("price_stale") and not best.get("price_is_reference"):
+        return step("price", "warn", f"{vnd(best['price'])} ({where}), nhưng giá {price_read_vi(best)}.", items, rule)
     if not confirmed:
         return step("price", "warn", f"{vnd(best['price'])} ({where}), nhưng giá chỉ thấy qua trang so sánh.", items, rule)
+    if sellers < 2:
+        return step("price", "warn", f"{vnd(best['price'])} tại {best['seller']}. {ONE_SELLER}", items, rule)
     card_note = "; giá đọc trên trang tìm kiếm, chưa mở trang sản phẩm" if best.get("price_from") == "search_card" else ""
     return step("price", "pass", f"{vnd(best['price'])} tại {best['seller']}, {where}{card_note}.", items, rule)
 

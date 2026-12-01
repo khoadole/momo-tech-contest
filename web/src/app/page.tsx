@@ -7,7 +7,7 @@ type Evidence = { label: string; value: string; source?: string; url?: string; a
 type StepStatus = "pass" | "warn" | "fail" | "skip";
 type Step = { key: string; title: string; status: StepStatus; summary: string; evidence: Evidence[]; rule?: string };
 type Card = {
-  final_verdict: string; final_verdict_vi: string; query: string; confidence: string; best: Offer | null;
+  final_verdict: string; final_verdict_vi: string; query: string; display?: string | null; confidence: string; best: Offer | null;
   offers: Offer[]; excluded: { name: string; seller: string; price: number; why: string; url?: string | null }[];
   reasons: string[]; caveats: string[]; fetched_at?: string;
   steps?: Step[]; missing?: string[]; next_checks?: string[];
@@ -369,19 +369,25 @@ export default function Home() {
     let lastAlts: Alternative[] = [];
     const priced = new Set<string>();  // products with a price: the only ones "So sánh" can compare
     for (const m of msgs) {
-      if (m.card?.query) products.add(m.card.query);
+      if (m.card?.query) { products.add(m.card.query); lastAlts = []; } // a new product: older alternatives are not its
       if (m.card?.query && m.card.best) priced.add(m.card.query);
       if (m.alternatives && m.alternatives.length > 0) lastAlts = m.alternatives;
     }
     if (products.size === 0) return [];
-    const chips = ["Trả sau 3 tháng", "Tìm mẫu rẻ hơn"];
+    const chips: string[] = [];
+    // pay-later is offered only when @taichinh did not just say "Nên chờ": nudging a stretched wallet towards
+    // borrowing is the opposite of its job
+    const lastFinance = [...msgs].reverse().find((m) => m.finance)?.finance;
+    if (lastFinance && lastFinance.verdict !== "NEN_CHO") chips.push("Trả sau 3 tháng");
+    // no "cheaper" chip right after the bot has just listed cheaper models
+    const last = msgs[msgs.length - 1];
+    if (!(last?.alternatives && last.alternatives.length > 0)) chips.push("Tìm mẫu rẻ hơn");
     if (priced.size >= 2) chips.push("So sánh các món vừa xem");
-    if (lastAlts.length > 0) {
-      // the engine's brand guess; the first word of a listing name was "Tai" for every live alternative (01/12)
-      const firstBrand = lastAlts[0].brand || lastAlts[0].query.split(" ")[0];
-      // "bỏ qua" is a rejection cue the engine's rule fallback knows; a bare "bỏ" is not (it would match "bổ sung")
-      if (firstBrand) chips.push(`Bỏ qua ${firstBrand}, xem mẫu khác`);
-    }
+    // the engine's brand guess (shop.brand_of); no brand, no chip — the first word of a listing name was "Tai" (01/12).
+    // "bỏ qua" is a rejection cue the engine's rule fallback knows; a bare "bỏ" is not (it would match "bổ sung")
+    const brand = lastAlts[0]?.brand;
+    const shown = brand && (brand.length <= 3 ? brand.toUpperCase() : brand[0].toUpperCase() + brand.slice(1)); // jbl -> JBL
+    if (shown) chips.push(`Bỏ qua ${shown}, xem mẫu khác`);
     return chips;
   }, [msgs]);
 
@@ -900,7 +906,6 @@ export default function Home() {
       {showCustomWallet && (
         <CustomWalletModal
           personas={personas}
-          persona={persona}
           wallet={wallet}
           strategy={strategy}
           onSaved={(w, view) => {
@@ -1189,9 +1194,19 @@ function walletFrom(f: FormState, strategy: StrategyId): WalletForm {
   };
 }
 
+const MAIN_KEYS = ["income", "payday", "balance"];
+/** What the wallet assumes when the user gives only the 3 numbers: an emergency fund fed with 10% of income. */
+function defaultGoal(income: string) {
+  const n = Number(income) || 0;
+  return {
+    goalName: "Quỹ dự phòng", saved: "0",
+    monthly: String(Math.min(MAX_MONEY, Math.max(1, Math.round((n * 0.1) / 1000) * 1000))),
+    target: String(Math.min(MAX_MONEY, Math.max(1, 3 * n))),
+  };
+}
+
 function CustomWalletModal({
   personas,
-  persona,
   wallet,
   strategy,
   onSaved,
@@ -1199,7 +1214,6 @@ function CustomWalletModal({
   onClose,
 }: {
   personas: Record<string, Persona>;
-  persona: string;
   wallet: WalletForm | null;
   strategy: StrategyId;
   onSaved: (w: WalletForm, view: Persona) => void;
@@ -1207,30 +1221,44 @@ function CustomWalletModal({
   onClose: () => void;
 }) {
   const templates = Object.entries(personas).filter(([k]) => k !== "custom");
-  const [f, setF] = useState<FormState>(() => {
-    if (wallet) return formFrom({ ...wallet, envelopes: wallet.envelopes ?? personas.custom?.envelopes });
-    const t = personas[persona === "custom" ? "" : persona] ?? templates[0]?.[1];
-    return formFrom(t ?? { income: 0, payday: 1, balance: 0, goal: { name: "", target: 0, saved: 0, monthly: 0 } });
+  const [f, setF] = useState<FormState>(() =>
+    wallet
+      ? formFrom({ ...wallet, envelopes: wallet.envelopes ?? personas.custom?.envelopes }) // the engine's computed limits when none were stored
+      : { income: "", payday: "", balance: "", bills: [], bnpl_due: "0", ...defaultGoal(""), wants_spent: "0", limits: {} },
+  );
+  // the goal follows income until the user edits a goal field (or fills from a template); a stored wallet keeps its own goal
+  const [auto, setAuto] = useState(() => {
+    if (!wallet) return true;
+    const d = defaultGoal(String(wallet.income));
+    return wallet.goal.name === d.goalName && String(wallet.goal.monthly) === d.monthly && String(wallet.goal.target) === d.target && wallet.goal.saved === 0;
   });
-  const [template, setTemplate] = useState(wallet || !personas[persona] ? "" : persona);
+  const [open, setOpen] = useState(() => !!wallet && (wallet.bills.length > 0 || wallet.bnpl_due > 0 || (wallet.wants_spent ?? 0) > 0 || !auto));
+  const [template, setTemplate] = useState("");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false); // two clicks: a slip of the finger must not wipe the wallet
-  const errors = formErrors(f);
+  const ef: FormState = auto ? { ...f, ...defaultGoal(f.income) } : f; // what the form shows and sends
+  const errors = formErrors(ef);
   const bad = Object.keys(errors).length > 0;
+  // an error inside the collapsed details opens them: "Lưu" must never be disabled by something the user cannot see
+  const visible = open || Object.keys(errors).some((k) => !MAIN_KEYS.includes(k));
+  const isDefault = auto && ef.bills.length === 0 && ef.bnpl_due === "0" && ef.wants_spent === "0";
   const set = (patch: Partial<FormState>) => { setF((p) => ({ ...p, ...patch })); setMsg(""); };
+  const setGoal = (patch: Partial<FormState>) => { setF({ ...ef, ...patch }); setAuto(false); setMsg(""); };
 
   async function save() {
     if (bad || saving) return;
     setSaving(true);
-    const w = walletFrom(f, strategy);
+    const w = walletFrom(ef, strategy);
     const { status, persona: view } = await previewWallet(w);
     setSaving(false);
     if (view) onSaved(w, view);
     else setMsg(status === 422 ? "Số liệu chưa hợp lệ, bạn kiểm lại các ô đỏ." : WALLET_UNSUPPORTED); // 404/network: the form stays as typed
   }
 
-  const field = (key: string, label: string, value: string, onChange: (v: string) => void, opts: { money?: boolean; maxLength?: number; text?: boolean } = {}) => (
+  const field = (key: string, label: string, value: string, onChange: (v: string) => void, opts: { money?: boolean; maxLength?: number; text?: boolean } = {}) => {
+    const err = value === "" && MAIN_KEYS.includes(key) ? "" : errors[key]; // an empty main field is not red before the user typed
+    return (
     <div className="min-w-0">
       <label className="block text-xs font-medium text-ink-2">
         {label}
@@ -1239,15 +1267,16 @@ function CustomWalletModal({
           inputMode={opts.text ? "text" : "numeric"}
           value={value}
           maxLength={opts.maxLength}
-          aria-invalid={!!errors[key]}
+          aria-invalid={!!err}
           onChange={(e) => onChange(opts.text ? e.target.value : digits(e.target.value))}
-          className={`mt-1 w-full rounded-[var(--radius-input)] border bg-surface px-2.5 py-1.5 text-sm text-ink ${errors[key] ? "border-bad" : "border-rule"}`}
+          className={`mt-1 w-full rounded-[var(--radius-input)] border bg-surface px-2.5 py-1.5 text-sm text-ink ${err ? "border-bad" : "border-rule"}`}
         />
       </label>
-      {opts.money && !errors[key] && <p className="tnum mt-0.5 text-[11px] text-ink-3">{vnd(Number(value || 0))}</p>}
-      {errors[key] && <p role="alert" className="mt-0.5 text-[11px] text-bad">{errors[key]}</p>}
+      {opts.money && !err && <p className="tnum mt-0.5 text-[11px] text-ink-3">{vnd(Number(value || 0))}</p>}
+      {err && <p role="alert" className="mt-0.5 text-[11px] text-bad">{err}</p>}
     </div>
-  );
+    );
+  };
 
   return (
     <Modal labelledBy="custom-wallet-title" onClose={onClose} className="max-h-[92dvh] max-w-xl">
@@ -1259,79 +1288,99 @@ function CustomWalletModal({
           </p>
         </header>
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <label className="block text-xs font-medium text-ink-2">
-            Bắt đầu từ mẫu
-            <select
-              value={template}
-              onChange={(e) => {
-                setTemplate(e.target.value);
-                const t = personas[e.target.value];
-                if (t) { setF(formFrom(t)); setMsg(""); }
-              }}
-              className="mt-1 w-full rounded-[var(--radius-input)] border border-rule bg-surface px-2.5 py-1.5 text-sm text-ink"
-            >
-              {wallet && <option value="">Giữ số đang lưu</option>}
-              {templates.map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
-            </select>
-          </label>
-
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {field("income", "Thu nhập mỗi tháng", f.income, (v) => set({ income: v }), { money: true })}
-            {field("payday", "Ngày nhận lương", f.payday, (v) => set({ payday: v }))}
             {field("balance", "Số dư hiện có", f.balance, (v) => set({ balance: v }), { money: true })}
-            {field("bnpl_due", "Trả sau đến hạn trước kỳ lương", f.bnpl_due, (v) => set({ bnpl_due: v }), { money: true })}
+            {field("payday", "Ngày nhận lương", f.payday, (v) => set({ payday: v }))}
           </div>
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-ink-2">Hóa đơn cố định (tối đa 6)</legend>
-            {f.bills.map((b, i) => {
-              const upd = (patch: Partial<Row>) => set({ bills: f.bills.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-              return (
-                <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.5rem_auto] items-start gap-2">
-                  {field(`bill${i}name`, `Tên hóa đơn ${i + 1}`, b.name, (v) => upd({ name: v }), { text: true, maxLength: 40 })}
-                  {field(`bill${i}amount`, `Số tiền hóa đơn ${i + 1}`, b.amount, (v) => upd({ amount: v }), { money: true })}
-                  {field(`bill${i}day`, `Ngày đến hạn ${i + 1}`, b.due_day, (v) => upd({ due_day: v }))}
+          {!visible && (
+            <p className="text-xs text-ink-3">
+              {isDefault
+                ? `Đang giả định: chưa có khoản nào phải trả trước ngày lương, để dành ${vnd(Number(ef.monthly))}/tháng (10% thu nhập). Mở Thêm chi tiết để sửa.`
+                : "Đang dùng các chi tiết bạn đã nhập. Mở Thêm chi tiết để xem hoặc sửa."}
+            </p>
+          )}
+
+          <button
+            type="button"
+            aria-expanded={visible}
+            onClick={() => setOpen(!visible)}
+            className="rounded-[var(--radius-input)] border border-rule px-3 py-1.5 text-xs font-medium text-ink-2 hover:bg-paper-2"
+          >
+            {visible ? "▾" : "▸"} Thêm chi tiết (không bắt buộc)
+          </button>
+
+          {visible && (
+            <div className="space-y-4 rounded-[var(--radius-input)] border border-rule px-3 py-3">
+              <label className="block text-xs font-medium text-ink-2">
+                Điền nhanh theo hồ sơ mẫu
+                <select
+                  value={template}
+                  onChange={(e) => {
+                    setTemplate(e.target.value);
+                    const t = personas[e.target.value];
+                    if (t) { setF(formFrom(t)); setAuto(false); setMsg(""); }
+                  }}
+                  className="mt-1 w-full rounded-[var(--radius-input)] border border-rule bg-surface px-2.5 py-1.5 text-sm text-ink"
+                >
+                  <option value="">Không dùng mẫu</option>
+                  {templates.map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+                </select>
+              </label>
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-medium text-ink-2">Hóa đơn cố định (tối đa 6)</legend>
+                {ef.bills.map((b, i) => {
+                  const upd = (patch: Partial<Row>) => set({ bills: f.bills.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+                  return (
+                    <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.5rem_auto] items-start gap-2">
+                      {field(`bill${i}name`, `Tên hóa đơn ${i + 1}`, b.name, (v) => upd({ name: v }), { text: true, maxLength: 40 })}
+                      {field(`bill${i}amount`, `Số tiền hóa đơn ${i + 1}`, b.amount, (v) => upd({ amount: v }), { money: true })}
+                      {field(`bill${i}day`, `Ngày đến hạn ${i + 1}`, b.due_day, (v) => upd({ due_day: v }))}
+                      <button
+                        type="button"
+                        aria-label={`Xóa hóa đơn ${i + 1}`}
+                        onClick={() => set({ bills: f.bills.filter((_, j) => j !== i) })}
+                        className="mt-5 rounded px-1.5 py-1 text-sm text-ink-3 hover:text-bad"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+                {f.bills.length < 6 && (
                   <button
                     type="button"
-                    aria-label={`Xóa hóa đơn ${i + 1}`}
-                    onClick={() => set({ bills: f.bills.filter((_, j) => j !== i) })}
-                    className="mt-5 rounded px-1.5 py-1 text-sm text-ink-3 hover:text-bad"
+                    onClick={() => set({ bills: [...f.bills, { name: "", amount: "0", due_day: "1" }] })}
+                    className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-1.5 text-xs text-ink-2 hover:bg-paper-2"
                   >
-                    ×
+                    + Thêm hóa đơn
                   </button>
+                )}
+              </fieldset>
+
+              {field("bnpl_due", "Trả sau đến hạn trước kỳ lương", f.bnpl_due, (v) => set({ bnpl_due: v }), { money: true })}
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-medium text-ink-2">Mục tiêu</legend>
+                {field("goalName", "Mục tiêu tiết kiệm", ef.goalName, (v) => setGoal({ goalName: v }), { text: true, maxLength: 40 })}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {field("target", "Cần bao nhiêu", ef.target, (v) => setGoal({ target: v }), { money: true })}
+                  {field("saved", "Đã có", ef.saved, (v) => setGoal({ saved: v }), { money: true })}
+                  {field("monthly", "Góp mỗi tháng", ef.monthly, (v) => setGoal({ monthly: v }), { money: true })}
                 </div>
-              );
-            })}
-            {f.bills.length < 6 && (
-              <button
-                type="button"
-                onClick={() => set({ bills: [...f.bills, { name: "", amount: "0", due_day: "1" }] })}
-                className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-1.5 text-xs text-ink-2 hover:bg-paper-2"
-              >
-                + Thêm hóa đơn
-              </button>
-            )}
-          </fieldset>
+              </fieldset>
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-ink-2">Mục tiêu</legend>
-            {field("goalName", "Mục tiêu tiết kiệm", f.goalName, (v) => set({ goalName: v }), { text: true, maxLength: 40 })}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {field("target", "Cần bao nhiêu", f.target, (v) => set({ target: v }), { money: true })}
-              {field("saved", "Đã có", f.saved, (v) => set({ saved: v }), { money: true })}
-              {field("monthly", "Góp mỗi tháng", f.monthly, (v) => set({ monthly: v }), { money: true })}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {field("wants_spent", "Đã chi cho sở thích tháng này", f.wants_spent, (v) => set({ wants_spent: v }), { money: true })}
+                {Object.keys(f.limits).length === 0 && <p className="text-xs text-ink-3 sm:col-span-2">Hạn mức từng nhóm: tự chia theo thu nhập khi lưu.</p>}
+                {Object.keys(f.limits).map((k) =>
+                  field(`limit${k}`, `Hạn mức ${ENVELOPE_LABELS[k] ?? k}`, f.limits[k], (v) => set({ limits: { ...f.limits, [k]: v } }), { money: true }),
+                )}
+              </div>
             </div>
-          </fieldset>
-
-          <details className="rounded-[var(--radius-input)] border border-rule px-3 py-2">
-            <summary className="cursor-pointer text-xs font-medium text-ink-2">Nâng cao</summary>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {field("wants_spent", "Đã chi cho sở thích tháng này", f.wants_spent, (v) => set({ wants_spent: v }), { money: true })}
-              {Object.keys(f.limits).map((k) =>
-                field(`limit${k}`, `Hạn mức ${ENVELOPE_LABELS[k] ?? k}`, f.limits[k], (v) => set({ limits: { ...f.limits, [k]: v } }), { money: true }),
-              )}
-            </div>
-          </details>
+          )}
         </div>
         <footer className="border-t border-rule px-5 py-3">
           {msg && <p role="alert" className="mb-2 text-xs text-bad">{msg}</p>}
@@ -1801,7 +1850,7 @@ function DecisionCard({ c }: { c: Card }) {
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
         <p className={`text-lg font-semibold tracking-tight ${tone.fg}`}>{c.final_verdict_vi}</p>
         <p className="text-xs text-ink-2">{noData ? "không đủ dữ liệu để chấm độ tin cậy" : `độ tin cậy ${c.confidence}`}</p>
-        <p className="ml-auto max-w-full truncate text-xs text-ink-3">{c.query}</p>
+        <p className="ml-auto max-w-full truncate text-xs text-ink-3">{c.display ?? c.query}</p>
       </header>
 
       {missing.length > 0 && (

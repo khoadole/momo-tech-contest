@@ -17,6 +17,9 @@ import os
 import re
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
+
+from .constants import PRICE_MAX_AGE_H
 
 SITES = ("shopee", "lazada")
 TIMEOUT_S = 45     # USAGE.md section 6: Shopee 10-17 s, Lazada 6-10 s, set ~45 s on the caller's side
@@ -109,8 +112,15 @@ def merge(data: dict, resp: dict) -> dict:
         if (sources[s].get("n") or 0) > priced:
             sources[s]["unpriced"] = sources[s]["n"] - priced
         sources[s]["n"] = priced
+    dataset = {k: dict(v) for k, v in data["sources"].items() if k not in SITES}
+    limit = (datetime.now() - timedelta(hours=PRICE_MAX_AGE_H)).isoformat()
+    if any((o.get("fetched_at") or "") > limit for o in offers if o["source"] in SITES):  # fresh live rows brought
+        for k, v in dataset.items():
+            newest = max((o["fetched_at"] for o in offers if o["source"] == k and o.get("fetched_at")), default=None)
+            if v.get("status") == "ok" and newest and newest < limit:
+                v.update(status="stale", stale_from=newest)
     return {**data, "offers": offers, "reviews": reviews,
-            "sources": {k: v for k, v in data["sources"].items() if k not in SITES} | sources,
+            "sources": dataset | sources,
             "fetched_at": max(times) if times else None}
 
 

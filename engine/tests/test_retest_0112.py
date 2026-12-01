@@ -245,7 +245,9 @@ def test_a_fake_goods_complaint_at_the_chosen_seller_blocks_buy_now():
             "Chống ồn rất tốt khi đi máy bay, đệm tai êm, pin hơn 25 tiếng, kết nối hai máy cùng lúc ổn",
             "Âm thanh chi tiết, bass chắc, mic đàm thoại rõ, gập gọn bỏ túi được, chất liệu nhựa hơi dễ trầy"]
     offers = [{"id": 1, "source": "tiki", "seller": "Tiki Trading", "name": "Tai nghe Sony WH-1000XM5 chính hãng",
-               "price": 7_000_000, "url": "https://tiki.example/p1"}]
+               "price": 7_000_000, "url": "https://tiki.example/p1"},
+              {"id": 2, "source": "tiki", "seller": "Tiki Trading 2", "name": "Tai nghe Sony WH-1000XM5 chính hãng",
+               "price": 7_050_000, "url": "https://tiki.example/p2"}]
     revs = [{"product_id": 1, "review_id": k, "rating": 5, "content": t} for k, t in enumerate(good)]
     data = {"query": "sony wh-1000xm5", "category": "audio", "offers": offers, "reviews": revs,
             "sources": {"tiki": {"status": "ok", "n": 1}}, "fetched_at": None}

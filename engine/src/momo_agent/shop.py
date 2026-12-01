@@ -8,17 +8,18 @@ import os
 import re
 import statistics
 import time
+from datetime import datetime, timedelta
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
 from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
 from . import evidence
 from .constants import (
-    ALT_CHEAPER_MIN_SHARE, ALT_MIN_SOLD, ALT_WIDE_MIN_SHARE, LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, LOWER_PRICE_NOTE, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REJECT_STOPWORDS, REVIEW_BAD_AVG,
+    ALT_CHEAPER_MIN_SHARE, ALT_MIN_SOLD, ALT_WIDE_MIN_SHARE, LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, LOWER_PRICE_NOTE,
+    OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, PRICE_MAX_AGE_H, REJECT_STOPWORDS, REVIEW_BAD_AVG,
     REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
 )
 
@@ -854,6 +855,7 @@ class Card:
     steps: list[dict] = field(default_factory=list)  # evidence trail, see evidence.py
     missing: list[str] = field(default_factory=list)  # evidence the verdict still lacks, in words
     next_checks: list[str] = field(default_factory=list)  # what the user can check before paying, one per gap
+    display: str | None = None  # the chosen listing's title, tidy and accented; `query` stays the folded search key
 
 
 def _vnd(x) -> str:
@@ -901,8 +903,8 @@ def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
     gaps = [g for s, v in data["sources"].items() if (g := evidence.source_gap_vi(s, v))]
     if gaps:
         out.append("; ".join(gaps) + ".")
-    stale = [f"{evidence.source_vi(s)} (đọc lúc {(v.get('stale_from') or '')[11:16]})" for s, v in data["sources"].items()
-             if v.get("status") == "stale"]
+    stale = [f"{evidence.source_vi(s)} (đọc lúc {t:%H:%M %d/%m})" for s, v in data["sources"].items()
+             if v.get("status") == "stale" and (t := evidence.parse_time(v.get("stale_from")))]
     if stale:
         out.append(f"Giá {', '.join(stale)} là bản đọc trước đó, có thể đã đổi.")
     out.append("Giá chưa gồm phí ship và mã giảm giá; kiểm lại trên trang bán trước khi trả tiền.")
@@ -1008,6 +1010,15 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
                      + card.excluded)
     junk += same_shop
     same = [r for r in same if r not in junk]
+    # a price read long before the freshest one cannot decide the card (Sony WF-1000XM5 01/12: Tiki's 29/11 price won
+    # "best" next to rows read minutes ago); it takes the unconfirmed path. The witness is a row that stayed in `same`,
+    # not one the bot excluded. Rows are copies, so nothing leaks.
+    cut = datetime.now() - timedelta(hours=PRICE_MAX_AGE_H)
+    fresh = [seller_tier(r["official"], r["trust"]) for r in same
+             if (t := evidence.parse_time(r.get("fetched_at"))) and t >= cut]
+    for r in same:  # old only when a fresh row at the same or a higher seller tier can stand in for it (Khoa 01/12)
+        t = evidence.parse_time(r.get("fetched_at"))
+        r["price_stale"] = bool(t and t < cut and any(f >= seller_tier(r["official"], r["trust"]) for f in fresh))
     card.steps.append(evidence.match_step(q, rows, same, junk))
     if not same:
         reason = ("Chỉ thấy tin bán giá thấp bất thường, không có nơi bán đáng tin." if junk
@@ -1040,17 +1051,18 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     tier = lambda r: seller_tier(r["official"], r["trust"])
     top = [r for r in pool if tier(r) == max(tier(x) for x in pool)]
     cheapest = min(top, key=lambda r: r["price"])
-    confirmed = min((r for r in top if not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
+    confirmed = min((r for r in top if not evidence.unconfirmed(r)), key=lambda r: r["price"], default=None)
     best = confirmed if confirmed and confirmed["price"] <= cheapest["price"] * (1 + OTHER_SHOP_SAVING) else cheapest
     other = confirmed if best is not confirmed else (cheapest if cheapest is not best else None)
     group = GROUP_VI[tier(best)]  # `other` comes from the same group, so "thấp nhất" is only true within it
     # a confirmed price below the chosen group's, at a less trusted seller: shown, never chosen (real retest 01/12:
     # "lowest confirmed price 22.990.000đ" was false next to a confirmed 21.990.000đ Shopee row)
-    ref = min((r["price"] for r in (best, other) if r is not None and not r.get("price_is_reference")),
+    ref = min((r["price"] for r in (best, other) if r is not None and not evidence.unconfirmed(r)),
               default=best["price"])
-    lower = min((r for r in pool if tier(r) < tier(best) and not r.get("price_is_reference") and r["price"] < ref),
+    lower = min((r for r in pool if tier(r) < tier(best) and not evidence.unconfirmed(r) and r["price"] < ref),
                 key=lambda r: (r["price"], -tier(r)), default=None)  # same price: the more trusted seller
     card.best = best
+    card.display = display_name(best["name"]) or best["name"]  # "" for a title that is only tags
     cheapest_per_seller = {}
     for r in sorted(same, key=lambda r: r["price"]):  # unnamed shops are not one seller: key them by their link
         cheapest_per_seller.setdefault(r["seller"] if not r["seller"].startswith("shop chưa rõ tên") else r["url"], r)
@@ -1088,7 +1100,9 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
                                             platform, sample_off, read_from))
 
     # [06]: Verdict from the gates
-    price_ok = not best.get("price_is_reference")
+    price_confirmed = not evidence.unconfirmed(best)
+    cross_checked = evidence.seller_count(same) >= 2  # one seller's price has nothing to be compared with
+    price_ok = price_confirmed and cross_checked
     seller_ok = tier(best) >= 1
     enough_reviews = (rv.get("trusted_n", 0) >= REVIEW_MIN_TRUSTED and rv.get("weighted_avg") is not None
                       and not sample_off)
@@ -1099,7 +1113,7 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     mine = linked if linked is not None and linked in same else None
     better = None
     if mine is not None or linked_junk:
-        better = min((r for r in pool if not r.get("price_is_reference") and tier(r) >= 1 and r is not linked),
+        better = min((r for r in pool if not evidence.unconfirmed(r) and tier(r) >= 1 and r is not linked),
                      key=lambda r: (-tier(r), r["price"]), default=None)
 
     basis = [f"{len(same)} tin bán khớp đúng sản phẩm, giá giữa {_vnd(med)}"]
@@ -1122,14 +1136,17 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
                "là sản phẩm khác hoặc phụ kiện")
         card.reasons.append(f"Tin trong link bạn gửi ({linked['seller']}, {_vnd(linked['price'])}) không được tính "
                             f"vì {why}.")
-    if not price_ok:
-        card.missing.append(f"giá chỉ thấy qua trang so sánh {evidence.source_vi(best.get('source'))}, chưa thấy trên "
+    if not price_confirmed:
+        card.missing.append(f"giá {_vnd(best['price'])} {evidence.price_read_vi(best)}" if best.get("price_stale") else
+                            f"giá chỉ thấy qua trang so sánh {evidence.source_vi(best.get('source'))}, chưa thấy trên "
                             "trang của nơi bán")
         card.next_checks.append(f"Mở trang {best['seller']} xem giá {_vnd(best['price'])} còn đúng không"
                                 + (f"; nếu không, giá đã xác nhận thấp nhất trong nhóm {group} là "
                                    f"{_vnd(other['price'])} tại {other['seller']}"
-                                   if other is not None and not other.get("price_is_reference") else ""))
+                                   if other is not None and not evidence.unconfirmed(other) else ""))
     else:
+        if not cross_checked:
+            card.missing.append("chỉ thấy 1 nơi bán khớp đúng sản phẩm, chưa đối chiếu được giá với nơi khác")
         basis.append(f"giá {_vnd(best['price'])} đọc {evidence.price_read_vi(best)}"
                      + ("" if best.get("price_from") == "search_card" else f" ({best['seller']})"))
     if not seller_ok:
@@ -1197,12 +1214,17 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
         card.reasons.append("Cần kiểm thêm: " + "; ".join(card.missing) + ".")
 
     # "nơi đáng tin" only for a seller that is one (real retest 01/12: an unverified Shopee shop was called that)
-    lead = (f"Giá tốt nhất ở {group}" if tier(best) >= 1 else f"Giá thấp nhất tìm được ({group})")
+    lead = (("Giá duy nhất thấy được" if len(same) == 1 else "Giá thấp nhất ở nơi bán duy nhất thấy được")
+            if not cross_checked else
+            f"Giá tốt nhất ở {group}" if tier(best) >= 1 else f"Giá thấp nhất tìm được ({group})")
     card.reasons.append(f"{lead}: {_vnd(best['price'])} tại {best['seller']}"
-                        + (f" (thấy qua {evidence.source_vi(best.get('source'))}, cần xác nhận trên trang bán)"
-                           if not price_ok else "") + ".")
-    if other is not None and other.get("price_is_reference"):
-        card.reasons.append(f"{other['seller']} báo {_vnd(other['price'])} qua {evidence.source_vi(other.get('source'))}, "
+                        + ((f" (giá {evidence.price_read_vi(best)})" if best.get("price_stale") else
+                            f" (thấy qua {evidence.source_vi(best.get('source'))}, cần xác nhận trên trang bán)")
+                           if not price_confirmed else "") + ".")
+    if other is not None and evidence.unconfirmed(other):
+        card.reasons.append(f"{other['seller']}: {_vnd(other['price'])} ({evidence.price_read_vi(other)})."
+                            if other.get("price_stale") and not other.get("price_is_reference") else
+                            f"{other['seller']} báo {_vnd(other['price'])} qua {evidence.source_vi(other.get('source'))}, "
                             "chưa xác nhận trên trang bán.")
     elif other is not None:
         card.reasons.append(f"Giá đã xác nhận thấp nhất trong nhóm {group}: {_vnd(other['price'])} tại "
@@ -1226,7 +1248,7 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
                                f"{best['seller']}.")
 
     # [07]: Confidence follows the evidence: confirmed prices from 2+ places and 5+ content reviews for "cao"
-    n_conf = len({r["seller"] for r in same if not r.get("price_is_reference")})
+    n_conf = len({r["seller"] for r in same if not evidence.unconfirmed(r)})
     if price_ok and seller_ok and n_conf >= 2 and enough_reviews and rv["trusted_n"] >= 5:
         card.confidence = "cao"
     elif price_ok and (len(same) >= 2 or enough_reviews):

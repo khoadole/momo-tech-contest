@@ -128,7 +128,8 @@ def custom_wallet(b):
     pg, errors = open_page(b.new_context(viewport=DESKTOP))
     pg.get_by_role("button", name="Đổi hồ sơ").first.click()
     pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
-    pg.get_by_label("Bắt đầu từ mẫu").select_option(label="Nhân viên mới đi làm (TP.HCM)")
+    pg.get_by_label("Thu nhập mỗi tháng").fill("15000000")
+    pg.get_by_label("Ngày nhận lương").fill("25")
     pg.get_by_label("Số dư hiện có").fill("20000000")
     pg.get_by_role("button", name="Lưu", exact=True).click()
     pg.wait_for_selector("dialog", state="detached")
@@ -163,6 +164,94 @@ def custom_wallet(b):
     print("custom wallet ok")
 
 
+def open_wallet_modal(pg):
+    pg.get_by_role("button", name="Mở ví mô phỏng").first.click()  # phone opener; the desktop rail has "Đổi hồ sơ"
+    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    pg.wait_for_selector("dialog[open] #custom-wallet-title")
+
+
+VISIBLE_INPUTS = "dialog[open] input[type=text]:visible"
+DETAILS = "Thêm chi tiết (không bắt buộc)"
+
+
+def wallet_three_fields(b):
+    """Ví của tôi opens with exactly 3 fields; the details are collapsed and the defaults are stated; a stored wallet
+    with a bill (saved before this change) reopens with the details expanded."""
+    pg, errors = open_page(b.new_context(viewport=PHONE))
+    open_wallet_modal(pg)
+    assert pg.locator(VISIBLE_INPUTS).count() == 3, pg.locator(VISIBLE_INPUTS).count()
+    assert pg.get_by_role("button", name=DETAILS).get_attribute("aria-expanded") == "false"
+    pg.get_by_label("Thu nhập mỗi tháng").fill("15000000")
+    pg.get_by_label("Số dư hiện có").fill("4000000")
+    pg.get_by_label("Ngày nhận lương").fill("25")
+    assert "1.500.000đ/tháng (10% thu nhập)" in pg.locator("dialog[open]").inner_text(), "assumption line missing"
+    pg.get_by_label("Thu nhập mỗi tháng").fill("20000000")  # the default goal follows income
+    assert "2.000.000đ/tháng (10% thu nhập)" in pg.locator("dialog[open]").inner_text(), "goal froze at the first income"
+    pg.get_by_label("Thu nhập mỗi tháng").fill("15000000")
+    assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal scroll on a phone"
+    pg.get_by_role("button", name="Lưu", exact=True).click()
+    pg.wait_for_selector("dialog", state="detached")
+    pg.locator("aside, main").get_by_text("4.000.000đ").filter(visible=True).first.wait_for(timeout=10000)
+    w = json.loads(pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"))
+    assert w["bills"] == [] and w["goal"] == {"name": "Quỹ dự phòng", "target": 45000000, "saved": 0, "monthly": 1500000}, w
+    assert "envelopes" not in w, w  # never saved before: the engine scales the limits itself
+    open_wallet_modal(pg)
+    assert pg.locator(VISIBLE_INPUTS).count() == 3
+    assert pg.get_by_role("button", name=DETAILS).get_attribute("aria-expanded") == "false"
+    pg.get_by_role("button", name=DETAILS).click()  # keyboard-reachable toggle; opens the fill-from-template select
+    assert pg.get_by_role("button", name=DETAILS).get_attribute("aria-expanded") == "true"
+    lim = pg.get_by_label("Hạn mức Đồ công nghệ")  # saved wallet: the engine's computed limits are shown and editable
+    assert lim.input_value().isdigit() and int(lim.input_value()) > 0, lim.input_value()
+    lim.fill("1234000")
+    pg.get_by_role("button", name="Lưu", exact=True).click()
+    pg.wait_for_selector("dialog", state="detached")
+    assert json.loads(pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"))["envelopes"]["tech"]["limit"] == 1234000
+    open_wallet_modal(pg)
+    pg.get_by_role("button", name=DETAILS).click() if pg.get_by_role("button", name=DETAILS).get_attribute("aria-expanded") == "false" else None
+    assert pg.get_by_label("Hạn mức Đồ công nghệ").input_value() == "1234000"
+    pg.get_by_label("Điền nhanh theo hồ sơ mẫu").select_option(index=1)
+    assert int(pg.get_by_label("Thu nhập mỗi tháng").input_value()) > 0
+    pg.keyboard.press("Escape")
+
+    old = dict(w, bills=[{"name": "Tiền nhà", "amount": 3000000, "due_day": 5}])  # a wallet saved with a bill
+    pg.evaluate("v => localStorage.setItem('momo_agent_wallet_v1', v)", json.dumps(old))
+    pg.reload()
+    pg.wait_for_function("document.querySelectorAll('main li button').length > 0")
+    open_wallet_modal(pg)
+    assert pg.get_by_role("button", name=DETAILS).get_attribute("aria-expanded") == "true"
+    assert pg.get_by_label("Tên hóa đơn 1").input_value() == "Tiền nhà"
+    pg.get_by_role("button", name="Lưu", exact=True).click()  # saving untouched sends the same numbers
+    pg.wait_for_selector("dialog", state="detached")
+    got = json.loads(pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"))
+    got.pop("envelopes", None)  # the engine's computed limits are added when saved
+    assert got == old, got
+    bad = dict(old, bills=[{"name": "", "amount": 1, "due_day": 5}])  # an empty bill name must show, not block silently
+    pg.evaluate("v => localStorage.setItem('momo_agent_wallet_v1', v)", json.dumps(bad))
+    pg.reload()
+    pg.wait_for_function("document.querySelectorAll('main li button').length > 0")
+    open_wallet_modal(pg)
+    assert "Nhập tên hóa đơn" in pg.locator("dialog[open]").inner_text()
+    assert not errors, errors
+    print("wallet three fields ok")
+
+
+def quick_chips(b):
+    """Suggestion chips under the input: no pay-later chip right after "Nên chờ", no "cheaper" chip right after a list
+    of cheaper models, and the reject chip names a brand (never a product-type word like "tai")."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    chat(pg, "tai nghe sony wh-1000xm5")  # nhanvien: @taichinh says "Nên chờ" and @muasam counters with alternatives
+    chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
+    assert "Trả sau 3 tháng" not in chips, chips
+    assert "Tìm mẫu rẻ hơn" not in chips, chips
+    reject = [c for c in chips if c.startswith("Bỏ qua ")]
+    assert all(not c.lower().startswith(("bỏ qua tai", "bỏ qua sữa", "bỏ qua nồi")) for c in reject), reject
+    chat(pg, "sữa rửa mặt cerave 236ml")  # a new product with no alternatives: the headphone brand chip must go
+    chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
+    assert not [c for c in chips if c.startswith("Bỏ qua ")], chips
+    assert not errors, errors
+    print("quick chips ok")
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
     for vp_name, viewport in (("desktop", DESKTOP), ("mobile", PHONE)):
@@ -171,4 +260,6 @@ with sync_playwright() as p:
     watchlist_per_browser(browser)
     stream_lines(browser)
     custom_wallet(browser)
+    wallet_three_fields(browser)
+    quick_chips(browser)
     browser.close()

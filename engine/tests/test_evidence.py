@@ -51,7 +51,7 @@ def test_price_seen_only_on_comparison_site_is_not_enough_to_buy_now():
 
 
 def test_too_few_content_reviews_gives_no_quality_claim():
-    card = shop.recommend(data([offer(1)], reviews(1, GOOD[:2], 5)))
+    card = shop.recommend(data([offer(1), offer(2, seller="Shop A", price=7_200_000, authentic=1)], reviews(1, GOOD[:2], 5)))
     assert card.verdict == "CAN_KIEM_THEM" and "2/3" in card.missing[0]
     assert dict(keys(card))["reviews"] == "warn"
 
@@ -73,7 +73,7 @@ def test_review_sample_far_from_the_platform_rating_gives_no_quality_verdict():
     4.7★ listing rated by 500 people: the two sources disagree, so no "Không nên mua" (seen 01/12 on a Sunhouse kettle
     whose low ratings were about Tiki's return process)."""
     listed = offer(1, rating=4.7, review_count=500)
-    card = shop.recommend(data([listed], reviews(1, BAD, 1)))
+    card = shop.recommend(data([listed, offer(2, seller="Shop A", price=7_200_000, authentic=1)], reviews(1, BAD, 1)))
     assert card.verdict == "CAN_KIEM_THEM" and "lệch xa điểm chung" in card.missing[0]
     assert dict(keys(card))["reviews"] == "warn" and card.reviews["sample_disagrees_with_platform"]
     agree = shop.recommend(data([offer(1, rating=1.4, review_count=500)], reviews(1, BAD, 1)))
@@ -124,7 +124,7 @@ def test_caveats_follow_the_sources_instead_of_fixed_text():
     card = shop.recommend(data([offer(1), offer(3, seller="LazMall Sony", source="lazada", official=True)],
                                reviews(1, GOOD, 5), sources=srcs))
     text = " ".join(card.caveats)
-    assert "Shopee" in text and "Lazada (đọc lúc 07:30)" in text and "không đọc trực tiếp" not in text
+    assert "Shopee" in text and "Lazada (đọc lúc 07:30 01/12)" in text and "không đọc trực tiếp" not in text
     src_step = card.steps[0]
     assert "đang tạm dừng" in json.dumps(src_step, ensure_ascii=False)
 
