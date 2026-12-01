@@ -867,6 +867,21 @@ def _handle_finance_question(ctx: ChatContext) -> Iterator[dict]:
     yield from _handle_product_flow(ctx)
 
 
+def _cheaper_live(ctx: ChatContext, card: shop.Card, cap: int) -> Generator[dict, None, list[dict]]:
+    """Cheaper products of the same kind, searched live on Shopee and Lazada by the product's type ("sữa rửa mặt"):
+    Claude names the type, shop.cheaper_same_type decides which listings count (01/12: the bot is no longer limited
+    to the 150 crawled items, so neither are its alternatives)."""
+    query = ctx.session["query"]
+    kind = (llm.product_type(card.best["name"] if card.best else query)
+            or " ".join(w for w in shop.tokens(shop.fold(query)) if w in shop.STOP and w not in shop.NON_TYPE))
+    if not kind:
+        return []
+    yield {"progress": f"Đang tìm {kind} rẻ hơn trên Shopee, Lazada (thường 10-25 giây)"}
+    resp = yield from _with_progress(lambda: live.fetch(kind), "Vẫn đang tìm trên Shopee, Lazada")
+    rows = [live.offer_row(o, kind, None) for o in resp.get("offers", []) if o.get("source") in live.SITES and o.get("price")]
+    return shop.cheaper_same_type(rows, kind, query, cap, ctx.session.get("rejected_items") or ())
+
+
 def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
     """"Rẻ hơn" / rejection follow-up: same-type alternatives, skipping everything the user rejected."""
     crawl_data = ctx.session["data"]
@@ -879,7 +894,9 @@ def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
     fin = _check(ctx, price, crawl_data.get("category"))
     explicit_cap = fin.max_budget if (fin.max_budget is not None and fin.max_budget > 0) else None
     search_cap = explicit_cap if explicit_cap is not None else (price - 1)
-    cheaper_alts = shop.find_alternatives(
+    cheaper_alts = (yield from _cheaper_live(ctx, card, search_cap)) if live.enabled() else []
+    # dataset/ only when Shopee and Lazada are off or found nothing of this kind (demo safety net)
+    cheaper_alts = cheaper_alts or shop.find_alternatives(
         category=crawl_data.get("category"),
         max_budget=search_cap,
         current_product=ctx.session["query"],

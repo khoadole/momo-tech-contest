@@ -375,3 +375,29 @@ def test_watchlist_is_per_browser_not_shared_per_persona(monkeypatch):
         .json()["items"] == []  # bob cannot delete alice's item
     assert len(c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "alice"}).json()["items"]) == 1
     assert c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "x" * 65}).status_code == 422
+
+
+def test_cheaper_alternatives_stay_same_kind():
+    """"mẫu rẻ hơn" after a cleanser lists cleansers, never a toner or mascara of the same category (bug 01/12)."""
+    alts = shop.find_alternatives("beauty", 10_000_000, "sua rua mat cerave 236ml", min_budget_ratio=0.0, limit=10)
+    assert [a["query"] for a in alts] == ["sua rua mat senka"]
+    assert shop.find_alternatives("grocery", 10_000_000, "ca phe g7 3in1", min_budget_ratio=0.0) == []  # no other coffee
+
+
+def test_cheaper_same_type_live_rows():
+    """Live "rẻ hơn": same type words, cheaper, one unit, not the current product, one per brand, most sold first."""
+    row = lambda name, price, sold=None, source="shopee": {"name": name, "price": price, "sold": sold, "source": source}
+    rows = [
+        row("Sữa Rửa Mặt CeraVe Foaming Cleanser 236ml", 199_000, "300k+ sold"),     # the current product
+        row("Gel rửa mặt La Roche-Posay Effaclar 200ml", 150_000, "50k+ sold"),       # not "sữa rửa mặt"
+        row("Combo 2 Sữa rửa mặt Simple 150ml", 120_000, "90k+ sold"),                # not one unit
+        row("Sữa rửa mặt Senka Perfect Whip 120g", 86_000, "20k+ sold"),
+        row("Sữa rửa mặt Senka Perfect Whip Acne 100g", 80_000, "1k sold"),           # same brand again
+        row("Sữa rửa mặt Hada Labo Advanced Nourish 80g", 74_000, "100k+ sold", "lazada"),
+        row("Sữa rửa mặt Pond's Age Miracle 100g", 400_000, "5k sold"),              # dearer
+    ]
+    alts = shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 328_999)
+    assert [(a["name"][:22], a["seller"]) for a in alts] == [("Sữa rửa mặt Hada Labo ", "Lazada"),
+                                                             ("Sữa rửa mặt Senka Perf", "Shopee")]
+    assert shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 328_999, ["senka"])[1:] == []
+    assert shop.sold_count("300k+ sold") == 300_000 and shop.sold_count("Đã bán 1,4k") == 1_400

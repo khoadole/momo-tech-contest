@@ -134,6 +134,26 @@ def mtime(p):
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(p)))
 
 
+SELLER_SEARCH = {  # websosanh only gives its own redirect page; send people to the seller's site instead
+    "shopee.vn": "https://shopee.vn/search?keyword={q}",
+    "lazada.vn": "https://www.lazada.vn/catalog/?q={q}",
+    "tiki.vn": "https://tiki.vn/search?q={q}",
+    "nguyenkim.com": "https://www.nguyenkim.com/search?query={q}",
+    "thegioididong.com": "https://www.thegioididong.com/tim-kiem?key={q}",
+    "dienmayxanh.com": "https://www.dienmayxanh.com/tim-kiem?key={q}",
+    "cellphones.com.vn": "https://cellphones.com.vn/catalogsearch/result?q={q}",
+    "hoanghamobile.com": "https://hoanghamobile.com/tim-kiem?q={q}",
+    "mediamart.vn": "https://mediamart.vn/tag?key={q}",
+}
+
+
+def seller_search_url(seller: str, name: str) -> str:
+    """A search for this listing on the seller's own site (Google site-search when we don't know the site's search URL)."""
+    q = " ".join(re.sub(r"\(.*?\)|\[.*?\]", " ", name).split()[:8])
+    t = SELLER_SEARCH.get(seller)
+    return t.format(q=quote_plus(q)) if t else f"https://www.google.com/search?q={quote_plus(q + ' site:' + seller)}"
+
+
 WSS_CARD = re.compile(r'class="product-single-name"><a href="([^"]+)"[^>]*>(.*?)</a>.*?class="product-single-price">([\d.]+)\s*đ'
                       r'.*?class="merchant-name">([^<]+)<', re.S)
 
@@ -171,7 +191,8 @@ def normalize(raw, outdir):
                 offers.append({**base, "source": "websosanh", "name": html.unescape(re.sub(r"<[^>]+>", "", name)).strip(),
                                "price": int(price.replace(".", "")), "seller": merchant.strip(),
                                "price_is_reference": True,  # websosanh prices lag retailer pages; confirm before quoting
-                               "url": "https://websosanh.vn" + html.unescape(href), "fetched_at": mtime(p)})
+                               "url": seller_search_url(merchant.strip(), html.unescape(re.sub(r"<[^>]+>", "", name)).strip()),
+                               "via_url": "https://websosanh.vn" + html.unescape(href), "fetched_at": mtime(p)})
     for o in offers:
         o["relevant"] = relevant(o["query"], o["name"] or "")
     for f in sorted(os.listdir(f"{raw}/tiki_reviews")) if os.path.isdir(f"{raw}/tiki_reviews") else []:
