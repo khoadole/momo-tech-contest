@@ -185,10 +185,13 @@
       "registration": {"bct": {"url": "http://online.gov.vn/Home/WebDetails/65706", "quote": null, "note": "huy hiệu tự gắn ở footer; chưa mở online.gov.vn"}, "tinnhiemmang": null, "scam_reports": []},
       "scale": {"stores": null, "url": null, "quote": null},
       "robots": {"url": "https://cocoonvietnam.com/robots.txt", "read_on": "2026-12-01", "summary": "Mẫu robots do Cloudflare quản lý, có dòng 'Content-Signal: search=yes,ai-train=no,use=reference'. Chặn hẳn (Disallow: /) ClaudeBot, anthropic-ai, Claude-Web, GPTBot, Google-Extended, CCBot, Bytespider, Applebot-Extended, meta-externalagent. Không nhắc Claude-User; nhóm '*' cho phép, chỉ chặn /homepage, /checkout, /thanh-toan, /profile, /tai-khoan.", "product_pages_allowed": false, "product_pages_allowed_note": "false với ClaudeBot; true với '*' và Claude-User", "ai_bots_named": ["ClaudeBot", "anthropic-ai", "Claude-Web", "GPTBot", "Google-Extended", "CCBot", "Bytespider", "Applebot-Extended", "meta-externalagent"]},
-      "terms": [],
-      "terms_missing_reason": "Không mở thêm trang nào sau khi đọc robots.txt (chờ Khuy quyết về tín hiệu AI). Trang chủ đã được tải một lần trước khi đọc kỹ robots; footer có link 'Chính sách bán hàng', 'Điều kiện chung' chưa mở.",
-      "verdict": "pending_ai_signal",
-      "verdict_vi": "Chờ Khuy (tín hiệu AI trong robots.txt), giống GearVN trong retailers.json: robots chặn ClaudeBot và có Content-Signal ai-train=no, use=reference.",
+      "terms": [
+        {"url": "https://cocoonvietnam.com/trang/chinh-sach-ban-hang", "quote": "", "read_on": "2026-12-01", "note": "Claude đọc 01/12 sau quyết định của Khuy: không thấy câu nào cấm bot, công cụ tự động hay thu thập dữ liệu trang"},
+        {"url": "https://cocoonvietnam.com/trang/dieu-khoan-bao-mat", "quote": "", "read_on": "2026-12-01", "note": "chỉ nói về dữ liệu cá nhân của khách; không cấm bot"}
+      ],
+      "terms_missing_reason": "Trang 'Điều kiện chung' (https://cocoonvietnam.com/trang/dieu-kien-chung) chưa mở.",
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá theo quyết định của Khuy ngày 01/12 ('cứ đọc và trả lại kết quả') cho các site có robots chặn ClaudeBot. Bot của app tải trang theo nhóm '*' của robots (cho phép trang sản phẩm), mỗi lần một trang theo câu hỏi của người dùng, không gửi chữ trang cho Claude và không dùng để huấn luyện.",
       "price_machine_readable": {"sample_url": null, "jsonld_offer_vnd": null, "price_seen": null, "note": "không thử trang sản phẩm; trang chủ không có JSON-LD"},
       "warranty_policy": {"url": null, "quote": null, "note": "chưa mở"},
       "reviews_on_page": "unknown",
@@ -200,10 +203,10 @@
       "domains": ["pharmacity.vn"],
       "hosts": ["www.pharmacity.vn"],
       "retailers_json_id": null,
-      "legal_entity": {"name": null, "tax_id": null, "url": null, "quote": null, "read_on": null, "note": "không mở trang nào ngoài robots.txt (chờ Khuy quyết về tín hiệu AI)"},
-      "tier": "chưa xếp",
-      "tier_labels": "A theo Bioderma (trang điểm bán của hãng) và theo bài viết của Cetaphil, nếu pháp nhân kiểm được",
-      "tier_reasons": ["Có trong danh sách điểm bán của Bioderma và bài viết của Cetaphil, nhưng chưa đọc pháp nhân."],
+      "legal_entity": {"name": "Công Ty Cổ Phần Dược Phẩm Pharmacity", "tax_id": "0311770883", "url": "https://www.pharmacity.vn/", "quote": "Công Ty Cổ Phần Dược Phẩm Pharmacity Trụ sở: 248A Nơ Trang Long, Phường Bình Thạnh, TP.Hồ Chí Minh ... GCNDKDN: 0311770883 do sở KH & ĐT TP.HCM cấp lần đầu ngày 05/05/2012.", "read_on": "2026-12-01", "note": "Claude đọc footer trang chủ 01/12 sau quyết định của Khuy"},
+      "tier": "B",
+      "tier_labels": "A theo Bioderma (trang điểm bán của hãng) và theo bài viết của Cetaphil",
+      "tier_reasons": ["Chuỗi nhà thuốc có pháp nhân và số đăng ký trên footer; có trong danh sách điểm bán của Bioderma và bài viết của Cetaphil. Chưa đọc số cửa hàng."],
       "brand_listings": [
         {"brand": "Bioderma", "url": "https://www.bioderma.com.vn/tim-diem-ban-hang/pharmacity-hcm-208", "quote": "BIODERMA point of sale Pharmacity Điểm bán hàng của BIODERMA", "note": "một điểm Pharmacity ở Quận 2; tìm kiếm thấy thêm các trang pharmacity-hcm-55, pharmacity-vinhphuc, pharmacity-tiengiang-0 trên site Bioderma (chưa mở)", "read_on": "2026-12-01"},
         {"brand": "Cetaphil", "url": "https://www.cetaphil.com.vn/vi_VN/sua-duong-am-cetaphil-moisturizing-lotion-co-tot-khong.html", "quote": "Địa chỉ mua sản phẩm Cetaphil chính hãng: Hệ thống nhà thuốc uy tín Minh Châu, Long Châu, Mỹ Châu, An Khang, Trung Sơn, Pharmacity, Phano Pharmacy, Vinfa, Century Healthcare, Glee pharmacy & healthcare.", "read_on": "2026-12-01"}
@@ -211,11 +214,12 @@
       "registration": {"bct": null, "tinnhiemmang": null, "scam_reports": []},
       "scale": {"stores": null, "url": null, "quote": null},
       "robots": {"url": "https://www.pharmacity.vn/robots.txt", "read_on": "2026-12-01", "summary": "Cùng mẫu Cloudflare như Cocoon: 'Content-Signal: search=yes,ai-train=no,use=reference', chặn hẳn ClaudeBot, anthropic-ai, Claude-Web, GPTBot và các bot AI khác. Nhóm '*' cho phép tất cả, có 'Crawl-delay: 20'. Không nhắc Claude-User.", "product_pages_allowed": false, "product_pages_allowed_note": "false với ClaudeBot; true với '*' và Claude-User", "ai_bots_named": ["ClaudeBot", "anthropic-ai", "Claude-Web", "GPTBot", "Google-Extended", "CCBot", "Bytespider", "Applebot-Extended", "meta-externalagent"]},
-      "terms": [],
-      "terms_missing_reason": "Không mở (chờ Khuy quyết về tín hiệu AI).",
-      "verdict": "pending_ai_signal",
-      "verdict_vi": "Chờ Khuy (tín hiệu AI trong robots.txt), giống GearVN và Cocoon.",
-      "price_machine_readable": {"sample_url": "https://www.pharmacity.vn/nuoc-tay-trang-bi-dao-cocoon-lam-sach-lop-trang-diem-giam-dau-500ml.html", "jsonld_offer_vnd": null, "price_seen": null, "note": "URL lấy từ kết quả tìm kiếm, không mở"},
+      "terms": [
+        {"url": "https://www.pharmacity.vn/page/quy-che-hoat-dong", "quote": "", "read_on": "2026-12-01", "note": "Claude đọc 01/12 sau quyết định của Khuy: không thấy câu nào cấm bot, công cụ tự động hay thu thập dữ liệu trang"}
+      ],
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá theo quyết định của Khuy ngày 01/12 ('cứ đọc và trả lại kết quả') cho các site có robots chặn ClaudeBot. Bot của app tải trang theo nhóm '*' (cho phép, Crawl-delay 20 được tôn trọng), không gửi chữ trang cho Claude.",
+      "price_machine_readable": {"sample_url": "https://www.pharmacity.vn/nuoc-tay-trang-bi-dao-cocoon-lam-sach-lop-trang-diem-giam-dau-500ml.html", "jsonld_offer_vnd": true, "price_seen": 240000, "note": "Claude thử 01/12 bằng bộ đọc của engine: 240.000đ còn hàng, điểm 4,4 (số lượt 136.723 là của cả cửa hàng)"},
       "warranty_policy": {"url": null, "quote": null},
       "reviews_on_page": "unknown",
       "notes": "Bán cả mỹ phẩm và thuốc, thiết bị y tế."
