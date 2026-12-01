@@ -18,7 +18,7 @@ from urllib.parse import unquote
 
 from . import evidence
 from .constants import (
-    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REJECT_STOPWORDS, REVIEW_BAD_AVG,
+    ALT_WIDE_MIN_SHARE, LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REJECT_STOPWORDS, REVIEW_BAD_AVG,
     REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
 )
 
@@ -1107,7 +1107,75 @@ SUBTYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("camera", ("camera ",)),
     ("fan", ("quat ",)),
     ("pan", ("chao ",)),
+    # beauty / grocery / fashion: without these "mẫu rẻ hơn" after "sữa rửa mặt cerave" listed a toner and a mascara
+    # (bug seen 01/12: an unknown sub-type let every product of the category through)
+    ("cleanser", ("rua mat", "cleanser", "cleansing")),
+    ("makeup_remover", ("tay trang", "micellar")),
+    ("sunscreen", ("chong nang", "sunscreen")),
+    ("toner", ("toner", "hoa hong")),
+    ("serum", ("serum", "niacinamide", " bha ", "tinh chat")),
+    ("moisturizer", ("kem duong",)),
+    ("shampoo", ("dau goi",)),
+    ("lipstick", (" son ", " tint ")),
+    ("mascara", ("mascara",)),
+    ("diaper", (" ta ", " bim ")),
+    ("detergent", ("nuoc giat",)),
+    ("softener", ("xa vai",)),
+    ("adult_milk", ("ensure", "anlene", "glucerna")),
+    ("formula_milk", ("sua bot", "similac", "meiji")),
+    ("fresh_milk", ("sua tuoi", "vinamilk", "true milk")),
+    ("toothbrush", ("ban chai",)),
+    ("thermometer", ("nhiet ke",)),
+    ("omega3", ("omega",)),
+    ("shoes", ("giay ", "crocs", "sneaker")),  # not "dep": "đẹp" folds to it
+    ("backpack", ("balo",)),
+    ("controller", ("tay cam",)),
+    ("router", ("router", "deco ")),
 ]
+
+# a listing that is not one normal unit: its price does not compare with a single product's
+NOT_ONE_UNIT = re.compile(r"\b(combo|mini|bo doi|bo \d|set|sample|tester|chiet|minisize)\b")
+
+
+def sold_count(text: str | None) -> int:
+    """"300k+ sold", "Đã bán 1,4k", "2 Sold" -> 300000, 1400, 2 (0 when unknown)."""
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(k|tr|m)?\b", fold(text or ""))
+    if not m:
+        return 0
+    return int(float(m.group(1).replace(",", ".")) * {"k": 1_000, "tr": 1_000_000, "m": 1_000_000}.get(m.group(2), 1))
+
+
+def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, cap: int,
+                      exclude: list[str] | tuple = (), limit: int = 3) -> list[dict]:
+    """Rows of a live type search ("sữa rửa mặt" on Shopee and Lazada) that are a cheaper, different product of the
+    same type. Code decides, not the model: the name carries every word of the type, the price is at most `cap` and
+    above ALT_WIDE_MIN_SHARE of it, one normal unit (no combo / mini), not the current product, not rejected.
+    Ranked official store first, then most sold (search rows carry no review count), then cheaper; one per brand."""
+    need = set(tokens(fold(type_phrase)))
+    rejected = [set(tokens(fold(x))) for x in exclude if x and x.strip()]
+    pool = []
+    for o in rows:
+        name, p = fold(o.get("name") or ""), o.get("price") or 0
+        words = set(tokens(name))
+        if (not need or not need <= words or not ALT_WIDE_MIN_SHARE * cap <= p <= cap or NOT_ONE_UNIT.search(name)
+                or any(r and r <= words for r in rejected) or match(current_query, o["name"], o.get("url")) != "DIFFERENT"):
+            continue
+        pool.append(o)
+    pool.sort(key=lambda o: (-int(is_official(o)), -sold_count(o.get("sold")), o["price"]))
+    out, seen = [], set()
+    for o in pool:
+        # ponytail: brand = first 2 non-type words of the title (search rows have no brand field); a real brand list if
+        # the same brand still shows twice
+        key = tuple([w for w in tokens(fold(re.sub(r"\[.*?\]|【.*?】", " ", o["name"]))) if w not in need | STOP][:2])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"query": " ".join(tokens(fold(o["name"])))[:60], "name": o["name"],
+                    "seller": o.get("seller") or str(o.get("source", "")).capitalize(), "price": o["price"],
+                    "url": o.get("url"), "official": is_official(o), "price_is_reference": False})
+        if len(out) == limit:
+            break
+    return out
 
 
 def _product_subtype(text: str) -> str | None:
@@ -1171,7 +1239,16 @@ def find_alternatives(
         return []
 
     min_budget = int(min_budget_ratio * max_budget)
-    current_subtype = _product_subtype(f"{current_product} {reference_name}")
+
+    def kind(query: str, name: str):
+        """The query decides the type (a cleanser listing filed under "serum l'oreal" is still the serum product); the
+        listing name only when the query says nothing; then the query's type words ("nuoc mam" vs "nuoc giat")."""
+        return (_product_subtype(query) or _product_subtype(name)
+                or frozenset(set(tokens(fold(query))) & STOP - NON_TYPE) or None)
+
+    current_subtype = kind(current_product, reference_name)
+    if current_subtype is None:  # type unknown: no alternative beats one of the wrong kind
+        return []
     excluded_tokens = [fold(x).strip() for x in (exclude_queries or ()) if x and x.strip()]
 
     # [02]: Group same-category offers by canonical query, enforcing matching sub-type and exclusions
@@ -1188,10 +1265,8 @@ def find_alternatives(
             for ex in excluded_tokens
         ):
             continue
-        if current_subtype is not None:
-            candidate_subtype = _product_subtype(f"{candidate_query} {offer['name']}")
-            if candidate_subtype != current_subtype:
-                continue
+        if kind(candidate_query, offer["name"]) != current_subtype:
+            continue
         if match(candidate_query, offer["name"], offer.get("url")) != "SAME":
             continue
         grouped.setdefault(candidate_query, []).append(offer)
