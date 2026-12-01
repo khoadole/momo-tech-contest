@@ -1336,6 +1336,28 @@ def brand_of(text: str, type_words: set[str] | frozenset = frozenset()) -> str:
                  and w not in CONNECTIVITY and not any(c.isdigit() for c in w) and len(w) > 1), "")
 
 
+SIZE_MIN_SHARE = 0.6  # a "cheaper" bottle holds at least 60% of the current one (picked by Claude 01/12, not checked)
+
+
+def _volumes(sizes: set[str]) -> list[tuple[str, float]]:
+    """Volumes and weights of a size set, in ml or g: {"500ml", "1l"} -> [("ml", 500), ("ml", 1000)]."""
+    out = []
+    for s in sizes:
+        if m := re.fullmatch(r"([\d.]+)(ml|l|g|kg)", s):
+            n, u = float(m.group(1)), m.group(2)
+            out.append(("ml", n * 1000) if u == "l" else ("g", n * 1000) if u == "kg" else (u, n))
+    return out
+
+
+def _size_ok(current: list[tuple[str, float]], other: list[tuple[str, float]]) -> bool:
+    """A listing that sells several sizes ("95ml 400ml", "500ml / 850ml": the price is the small one's) or a much
+    smaller bottle is no cheaper same product (real "rẻ hơn" for the Cocoon 500ml on 3201, 01/12 evening)."""
+    if len({u for u, _ in other}) < len(other):
+        return False
+    return not (len(current) == 1 and len(other) == 1 and current[0][0] == other[0][0]
+                and other[0][1] < SIZE_MIN_SHARE * current[0][1])
+
+
 def audio_form(text: str) -> str | None:
     folded = f" {fold(text)} "
     return next((form for form, words in AUDIO_FORMS if any(w in folded for w in words)), None)
@@ -1358,6 +1380,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
     kind, form = _product_subtype(current_name) or _product_subtype(current_query), audio_form(here)
     anc = bool(ANC.search(fold(here)))
     part = attrs(current_query).accessory  # "rẻ hơn" for a charger lists chargers (review of 01/12 evening)
+    volume = _volumes(attrs(current_name).sizes or attrs(current_query).sizes)
     pool = []
     for o in rows:
         name, p = fold(o.get("name") or ""), o.get("price") or 0
@@ -1365,6 +1388,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
         other_kind, other_form = _product_subtype(name), audio_form(name)
         if (not need or not need <= words or not floor <= p <= cap or NOT_ONE_UNIT.search(name)
                 or a.accessory != part or a.used or any(r and r <= words for r in rejected)
+                or not _size_ok(volume, _volumes(a.sizes))
                 # "tai nghe" alone reads as a headphone: among earphones the form decides, not that word
                 or (kind and other_kind and kind != other_kind and {kind, other_kind} - {"earbuds", "headphone"})
                 or (form and other_form and form != other_form) or (anc and not ANC.search(name))

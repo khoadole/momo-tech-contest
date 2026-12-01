@@ -145,6 +145,23 @@ def test_the_dataset_fallback_keeps_the_earpiece_form_too():
         assert shop.audio_form(a["name"]) in (None, "earbuds"), a["name"]
 
 
+def test_cheaper_care_products_compare_like_sizes():
+    """Real "rẻ hơn" for the Cocoon 500ml at 240.000đ on 3201 (01/12 evening): "L'Oréal ... 95ml 400ml" (129.000đ, the
+    price of the small bottle) and "JMsolution ... 500ml / 850ml" (150.000đ): a listing selling several sizes, or a
+    much smaller bottle, is not a cheaper same product."""
+    row = lambda name, price: {"name": name, "price": price, "sold": "2k sold", "source": "shopee"}  # noqa: E731
+    rows = [row("Nước Tẩy Trang L'Oréal Paris Micellar Water 95ml 400ml Hasaki Sản Phẩm Chính Hãng", 129_000),
+            row("Nước Tẩy Trang JMsolution Sạch Sâu Cấp Ẩm Dịu Nhẹ 500ml / 850ml", 150_000),
+            row("Nước tẩy trang Simple Micellar 200ml", 150_000),
+            row("Nước tẩy trang Bioderma Sensibio H2O 500ml", 200_000),
+            row("Nước tẩy trang Garnier Micellar 400ml", 170_000)]
+    cocoon = "Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 500ml"
+    names = [a["name"] for a in shop.cheaper_same_type(rows, "nước tẩy trang", "nuoc tay trang bi dao cocoon 500ml",
+                                                        239_999, current_name=cocoon, current_price=240_000)]
+    assert names and all("500ml" in n or "400ml" in n for n in names), names
+    assert not any("/" in n or "95ml 400ml" in n or "200ml" in n for n in names), names
+
+
 def test_an_ear_hook_or_over_ear_set_is_not_an_earbud():
     assert shop.audio_form("Tai nghe bluetooth không dây BYZ S500 Móc không nhét tai có micro âm thanh vòm") == "open_ear"
     assert shop.audio_form("Tai Nghe Chụp Tai Bluetooth JBL Tune 520BT - Hàng Chính Hãng") == "over_ear"
