@@ -16,8 +16,11 @@ type Card = {
   labels?: Record<string, number>; complaints?: { rating: number;
   quote: string }[];
   praise?: { rating: number; quote: string }[] };
+  review_list?: ReviewItem[];
   category?: string; alternatives?: Alternative[];
 };
+// shop.review_list: the reviews the score came from, newest first, with the listing to check them on (01/12)
+type ReviewItem = { rating: number; quote: string; label: string; source?: string | null; date?: string | null; purchased?: boolean; url?: string | null };
 type Check = { key: string; ok: boolean; value: string; detail: string };
 type Finance = {
   verdict: string; verdict_vi: string; price: number;
@@ -197,7 +200,9 @@ export default function Home() {
   const [activeThreadId, setActiveThreadId] = useState("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [busyLabel, setBusyLabel] = useState("Mua sắm & Tài chính đang xem");
+  // until the engine names who answers (its first progress line), say only that the question is being read (01/12)
+  const [busyLabel, setBusyLabel] = useState("Đang đọc câu hỏi");
+  const [busyAgents, setBusyAgents] = useState<AgentId[]>(AGENT_IDS);
   const [personas, setPersonas] = useState<Record<string, Persona>>({});
   const [persona, setPersona] = useState("nhanvien");
   const [examples, setExamples] = useState<string[]>([]);
@@ -402,7 +407,8 @@ export default function Home() {
     setInput("");
     setMenu(null);
     setBusy(true);
-    setBusyLabel("Mua sắm & Tài chính đang xem");
+    setBusyLabel("Đang đọc câu hỏi");
+    setBusyAgents(AGENT_IDS);
     try {
       const sendWallet = wallet ?? loadWallet(); // state is set only after the preview resolves; storage is the source of truth
       const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}) });
@@ -428,13 +434,17 @@ export default function Home() {
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) continue;
-            let item: Msg & { progress?: string };
+            let item: Msg & { progress?: string; agents?: AgentId[] };
             try {
               item = JSON.parse(trimmed);
             } catch {
               continue; // skip one corrupt line; keep the messages before and after it
             }
-            if (item.progress) { setBusyLabel(item.progress); continue; }  // a status line, not a chat message
+            if (item.progress) {  // a status line, not a chat message; the first one names the bots that answer
+              setBusyLabel(item.progress);
+              if (item.agents?.length) setBusyAgents(item.agents);
+              continue;
+            }
             received += 1;
             snapshot = [...snapshot, item];
             setMsgs(snapshot);
@@ -804,7 +814,7 @@ export default function Home() {
             ))}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-ink-3">
-                <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
+                <div className="flex -space-x-1.5">{busyAgents.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
                 <span>{busyLabel}</span><span className="dot-wave" aria-hidden><span>.</span><span>.</span><span>.</span></span>
               </div>
             )}
@@ -1841,8 +1851,9 @@ function DecisionCard({ c }: { c: Card }) {
   const total = (labels.TRUSTED_INFORMATIVE ?? 0) + (labels.LOW_INFO ?? 0) + (labels.SUSPICIOUS ?? 0);
   const quotes = [...(rv.complaints ?? []), ...(rv.praise ?? [])].slice(0, 3);
   const reasons = c.reasons.filter((r) => !r.startsWith("Cần kiểm thêm"));
-  const topReasons = reasons.slice(0, 2);
-  const extraReasons = reasons.slice(2);
+  // one reason on show; the rest, the sources and the steps are a tap away (Khoa 01/12: nobody reads it all)
+  const topReasons = reasons.slice(0, 1);
+  const extraReasons = reasons.slice(1);
   const missing = c.missing ?? [];
   const noData = c.final_verdict === "CHUA_DU_DU_LIEU";
   return (
@@ -1860,12 +1871,14 @@ function DecisionCard({ c }: { c: Card }) {
             {missing.map((m) => <li key={m} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-wait" />{m}</li>)}
           </ul>
           {(c.next_checks ?? []).length > 0 && (
-            <>
-              <p className="mt-2 text-xs font-medium text-ink">Bạn có thể tự kiểm trước khi trả tiền:</p>
+            <details className="mt-2">
+              <summary className="cursor-pointer list-none text-xs font-medium text-ink underline decoration-rule underline-offset-4">
+                Bạn có thể tự kiểm trước khi trả tiền ({(c.next_checks ?? []).length})
+              </summary>
               <ol className="mt-1 flex list-decimal flex-col gap-0.5 pl-5">
                 {(c.next_checks ?? []).map((n) => <li key={n}>{n}.</li>)}
               </ol>
-            </>
+            </details>
           )}
         </div>
       )}
@@ -1884,11 +1897,11 @@ function DecisionCard({ c }: { c: Card }) {
         </div>
       )}
 
-      <Sources coverage={c.coverage} at={c.fetched_at} />
+      {!(c.steps && c.steps.length > 0) && <Sources coverage={c.coverage} at={c.fetched_at} />}
       <ul className="flex flex-col gap-1.5 px-4 py-3 text-sm text-ink-2">
         {topReasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
       </ul>
-      {c.steps && c.steps.length > 0 && <EvidenceTrail steps={c.steps} />}
+      {c.steps && c.steps.length > 0 && <EvidenceTrail steps={c.steps} sources={<Sources coverage={c.coverage} at={c.fetched_at} inline />} />}
       {(extraReasons.length > 0 || c.caveats.length > 0) && (
         <Disclosure
           title={c.caveats.length > 0 ? `Lưu ý quan trọng (${c.caveats.length})` : "Xem thêm chi tiết"}
@@ -1967,7 +1980,7 @@ function DecisionCard({ c }: { c: Card }) {
               </p>
             </>
           )}
-          {quotes.map((q, i) => (
+          {c.review_list && c.review_list.length > 0 ? <ReviewList items={c.review_list} total={rv.n} /> : quotes.map((q, i) => (
             <blockquote key={i} className="mt-3 rounded-[10px] bg-paper-2 px-3 py-2 text-sm text-ink-2">
               <span className="tnum mr-1 text-xs font-medium text-ink">{q.rating}★</span>“{q.quote}”
             </blockquote>
@@ -1975,6 +1988,55 @@ function DecisionCard({ c }: { c: Card }) {
         </Disclosure>
       )}
     </article>
+  );
+}
+
+const REVIEW_LABEL_VI: Record<string, string> = { TRUSTED_INFORMATIVE: "Có thông tin", LOW_INFO: "Ít thông tin", SUSPICIOUS: "Khả nghi" };
+const REVIEW_PAGE = 5;
+
+function ReviewList({ items, total }: { items: ReviewItem[]; total: number }) {
+  const [filter, setFilter] = useState("all");
+  const [shown, setShown] = useState(REVIEW_PAGE);
+  const all: [string, string, number][] = [
+    ["all", "Tất cả", items.length],
+    ...[1, 2, 3, 4, 5].map((s): [string, string, number] => [String(s), `${s}★`, items.filter((i) => i.rating === s).length]),
+    ["SUSPICIOUS", "Khả nghi", items.filter((i) => i.label === "SUSPICIOUS").length],
+  ];
+  const filters = all.filter(([key, , n]) => key === "all" || n > 0);
+  const list = items.filter((i) => filter === "all" || (filter === "SUSPICIOUS" ? i.label === "SUSPICIOUS" : i.rating === Number(filter)));
+  return (
+    <div className="mt-3">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc đánh giá">
+        {filters.map(([key, label, n]) => (
+          <button key={key} type="button" aria-pressed={filter === key}
+            onClick={() => { setFilter(key); setShown(REVIEW_PAGE); }}
+            className={`tnum rounded-full border px-2.5 py-1 text-xs transition-colors duration-150 ${filter === key ? "border-ink bg-ink text-paper" : "border-rule text-ink-2 hover:bg-paper-2"}`}>
+            {label} ({n})
+          </button>
+        ))}
+      </div>
+      {items.length < total && (
+        <p className="mt-2 text-xs text-ink-3">Có {items.length}/{total} đánh giá viết thành lời; số còn lại chỉ chấm sao{items.length >= 40 /* engine REVIEW_LIST_MAX */ ? " hoặc cũ hơn" : ""}.</p>
+      )}
+      {list.slice(0, shown).map((r, i) => (
+        <blockquote key={i} className="mt-3 rounded-[10px] bg-paper-2 px-3 py-2 text-sm text-ink-2">
+          <span className="tnum mr-1 text-xs font-medium text-ink">{r.rating}★</span>“{r.quote}”
+          <span className="mt-1 flex flex-wrap gap-x-2 text-xs text-ink-3">
+            {r.source && <span>{SOURCE_VI[r.source] ?? r.source}</span>}
+            {r.date && <span className="tnum">{r.date.slice(8, 10)}/{r.date.slice(5, 7)}/{r.date.slice(0, 4)}</span>}
+            {r.purchased && <span>Đã mua</span>}
+            <span className={r.label === "SUSPICIOUS" ? "text-bad" : undefined}>{REVIEW_LABEL_VI[r.label] ?? r.label}</span>
+            {r.url && <a href={r.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">Xem trên {r.source ? SOURCE_VI[r.source] ?? r.source : "trang bán"} ↗</a>}
+          </span>
+        </blockquote>
+      ))}
+      {list.length > shown && (
+        <button type="button" onClick={() => setShown((n) => n + 10)}
+          className="mt-3 text-sm font-medium text-ink underline underline-offset-2 hover:text-ink-2">
+          Xem thêm {Math.min(10, list.length - shown)} đánh giá
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -1993,12 +2055,12 @@ const STEP_TONE: Record<StepStatus, { fg: string; label: string }> = {
 };
 const when = (at: string) => `${at.slice(11, 16)} ${at.slice(8, 10)}/${at.slice(5, 7)}`;
 
-function Sources({ coverage, at }: { coverage: Card["coverage"]; at?: string }) {
+function Sources({ coverage, at, inline = false }: { coverage: Card["coverage"]; at?: string; inline?: boolean }) {
   const entries = Object.entries(coverage);
   const read = entries.filter(([, v]) => (v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0);
   const none = entries.filter(([, v]) => !((v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0)).map(([k]) => SOURCE_VI[k] ?? k);
   return (
-    <p className="tnum border-b border-rule px-4 py-2 text-xs text-ink-3">
+    <p className={`tnum text-xs text-ink-3 ${inline ? "mb-3" : "border-b border-rule px-4 py-2"}`}>
       Đã quét {read.map(([k, v]) => `${SOURCE_VI[k] ?? k} ${v.n ?? 0}${v.status === "stale" && v.stale_from ? ` (bản lúc ${when(v.stale_from)})` : ""}`).join(" · ") || "chưa nguồn nào"}
       {none.length > 0 && <> · chưa có tin từ {none.join(", ")}</>}
       {at && <> · dữ liệu lúc {when(at)}</>}
@@ -2012,12 +2074,13 @@ function StepIcon({ status }: { status: StepStatus }) {
   return <AlertIcon />;
 }
 
-function EvidenceTrail({ steps }: { steps: Step[] }) {
+function EvidenceTrail({ steps, sources }: { steps: Step[]; sources?: ReactNode }) {
   const ran = steps.filter((s) => s.status !== "skip");
   const passed = ran.filter((s) => s.status === "pass").length;
   const weak = ran.length - passed;
   return (
     <Disclosure title={`Bước đã kiểm: ${passed}/${ran.length} có bằng chứng${weak ? `, ${weak} cần xem` : ""}`}>
+      {sources}
       <ol className="-mx-1 flex flex-col">
         {steps.map((s, i) => (
           <li key={s.key} className="relative flex gap-3 px-1 pb-3">
@@ -2066,7 +2129,11 @@ function FinanceCheckRow({ c }: { c: Check }) {
           <span className="font-medium">{CHECK_VI[c.key] ?? c.key}</span>
           <span className="tnum ml-auto text-right text-ink-2">{c.value}</span>
         </p>
-        <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{c.detail}</p>
+        {/* the calculation is a tap away: the name and the number are what people read (Khoa 01/12) */}
+        <details className="mt-0.5">
+          <summary className="cursor-pointer list-none text-xs text-ink-3 underline decoration-rule underline-offset-4 hover:text-ink-2">Cách tính</summary>
+          <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{c.detail}</p>
+        </details>
       </div>
     </li>
   );

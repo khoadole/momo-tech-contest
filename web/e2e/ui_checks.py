@@ -137,6 +137,7 @@ def custom_wallet(b):
     pg.reload()
     pg.locator("aside").get_by_text("20.000.000đ").filter(visible=True).first.wait_for(timeout=10000)
     chat(pg, "tai nghe sony wh-1000xm5")
+    pg.get_by_text("Cách tính", exact=True).first.click()  # the calculation is folded under each check
     assert "Số dư 20.000.000đ" in pg.locator("main").inner_text(), "finance panel ignores the typed balance"
     assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"), "wallet not in localStorage"
     for pat in ("**/api/chat/stream", "**/api/chat"):  # the engine rejects the stored wallet
@@ -252,6 +253,32 @@ def quick_chips(b):
     print("quick chips ok")
 
 
+def review_list(b):
+    """The Review section lists the reviews behind the score: filter by stars, each with a link to its listing, and
+    "Xem thêm" for the rest (Khoa 01/12: "lỡ nó bịa thì sao, lỡ người dùng muốn xem các đánh giá 1*")."""
+    pg, errors = open_page(b.new_context(viewport=PHONE))
+    chat(pg, "airpods 4")
+    pg.locator("summary", has_text="Review").last.click()
+    group = pg.get_by_role("group", name="Lọc đánh giá").last
+    one = group.get_by_role("button", name="1★")
+    assert one.count() == 1, group.inner_text()
+    one.click()
+    assert one.get_attribute("aria-pressed") == "true"
+    quotes = group.locator("xpath=..").locator("blockquote")
+    texts = quotes.all_inner_texts()
+    assert texts and all(t.startswith("1★") for t in texts), texts
+    links = quotes.get_by_role("link")
+    assert links.count() == len(texts) and all((h or "").startswith("http") for h in
+                                               (links.nth(i).get_attribute("href") for i in range(links.count())))
+    group.get_by_role("button", name="Tất cả").click()
+    before = quotes.count()
+    group.locator("xpath=..").get_by_role("button", name="Xem thêm").click()
+    assert quotes.count() > before, (before, quotes.count())
+    assert pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert not errors, errors
+    print("review list ok")
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
     for vp_name, viewport in (("desktop", DESKTOP), ("mobile", PHONE)):
@@ -262,4 +289,5 @@ with sync_playwright() as p:
     custom_wallet(browser)
     wallet_three_fields(browser)
     quick_chips(browser)
+    review_list(browser)
     browser.close()

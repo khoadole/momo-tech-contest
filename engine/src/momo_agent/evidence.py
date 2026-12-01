@@ -403,12 +403,13 @@ def reviews_step(rv: dict, n_listings: int, n_dropped: int, platform: tuple[floa
         items.append(ev("Điểm chung trên sàn của các tin này", f"{star(platform[0])} trên {platform[1]} đánh giá"))
     if n_dropped:
         items.append(ev("Bỏ qua", f"{n_dropped} đánh giá của tin bán khác biến thể, phụ kiện hoặc giá bất thường"))
-    rule = (f"Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá ít nội dung (chỉ nói giao hàng, đóng gói, đổi "
-            f"trả) bị giảm trọng số, đánh giá khả nghi (tuyển cộng tác viên, quảng cáo, lặp nguyên văn) bị bỏ. Cần ít nhất "
-            f"{REVIEW_MIN_TRUSTED} đánh giá có nội dung mới kết luận chất lượng: từ {star(REVIEW_GOOD_AVG)} là tốt, "
-            f"dưới {star(REVIEW_BAD_AVG)} là không nên mua. Bot đọc các trang đánh giá đầu theo thứ tự của sàn, không "
-            f"phải mẫu ngẫu nhiên: lệch từ {str(REVIEW_SAMPLE_GAP).replace('.', ',')} sao so với điểm chung của sàn thì "
-            "không kết luận.")
+    # plain words for the user, and true to shop.review_label: LOW_INFO is also a very short review (Khoa 01/12)
+    rule = ("Chỉ đọc đánh giá của đúng sản phẩm này, không tính phụ kiện hay bản khác. Câu quá ngắn, hoặc chủ yếu nói "
+            "giao hàng, đóng gói, đổi trả, được tính nhẹ hơn; câu quảng cáo, tuyển cộng tác viên hoặc lặp y hệt bị bỏ. "
+            "Nhãn dưới từng đánh giá cho biết câu đó được tính thế nào. Cần ít nhất "
+            f"{REVIEW_MIN_TRUSTED} đánh giá có nội dung mới nói về chất lượng: từ {star(REVIEW_GOOD_AVG)} là tốt, dưới "
+            f"{star(REVIEW_BAD_AVG)} là không nên mua. Bot chỉ đọc vài trang đánh giá đầu của sàn; nếu điểm đọc được "
+            f"lệch từ {str(REVIEW_SAMPLE_GAP).replace('.', ',')}★ so với điểm sàn công bố thì bot không kết luận.")
     if not rv.get("n"):
         return step("reviews", "warn", "Bot chưa đọc được đánh giá nào của tin bán đúng sản phẩm (bot chỉ đọc đánh giá ở "
                     "Tiki, Shopee, Lazada), nên chưa nói gì về chất lượng.", items, rule)

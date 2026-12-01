@@ -89,6 +89,8 @@ REVIEW_GOOD_AVG = 4.0       # adjusted rating at or above this, on enough review
 # dataset/crawl.py), not a random sample. When their raw average is this far from the listings' platform-wide rating,
 # counted on at least this many times more reviews, the two sources disagree and the bot draws no quality conclusion.
 REVIEW_SAMPLE_GAP = 0.5
+REVIEW_LIST_MAX = 40     # reviews the web lists under a card (Khoa 01/12: let the user read the 1★ ones); cards live in localStorage
+REVIEW_QUOTE_MAX = 300   # characters per listed review
 REVIEW_SAMPLE_MIN_RATIO = 3
 PRICE_MAX_AGE_H = 24        # a price read longer ago than this, while another row is fresher, is not confirmed
 OTHER_SHOP_SAVING = 0.03    # the user's link costs at least 3% more than a trusted confirmed offer -> "Mua ở chỗ khác"
@@ -97,6 +99,7 @@ OTHER_SHOP_TRUST = 70       # the user's link seller scores under this while a t
 # Price bands for alternatives (fractions of the search cap), so a swap stays a real option, not a toy-tier item.
 ALT_MIN_SHARE_OF_SAFE = 0.25  # alternatives within safe_to_spend must cost at least 25% of it
 ALT_FALLBACK_CAP_SHARE = 0.5  # nothing fits the cash on hand: look at items at most half the original price
+ALT_MIN_SAVING = 0.1          # "rẻ hơn" without a wallet limit: at least 10% cheaper (Khoa 01/12; picked by Claude)
 ALT_WIDE_MIN_SHARE = 0.1      # wide fallback search (nothing fits the cash): anything above 10% of the cap
 # "Tìm mẫu rẻ hơn": from half the current product's price (proposed by Claude in the self-review of 01/12 evening,
 # Khuy said "fix lại các logic trên"). Before, 10% of the cap gave 245k earbuds for a 2.4tr ANC pair.

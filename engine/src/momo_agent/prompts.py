@@ -52,11 +52,16 @@ Classify the latest message into exactly one intent:
 products_in_chat (if given) lists products already shown in this chat, to help resolve follow-ups and rejections.
 Rules: never reinterpret or "fix" what the user meant; product_text must be words copied from the message (or the URL),
 never a product you guess. payment: trả sau/Ví Trả Sau -> tra_sau, trả góp -> tra_gop, else unknown. months: installment
-months if mentioned, else 1. target_agent: the @mention (@muasam -> advisor, @taichinh -> finance) if any, else auto.
+months if mentioned, else 1. target_agent: the @mention (@muasam -> advisor, @taichinh -> finance) if any. Without one:
+finance for a follow_up or finance_question about the user's money for this item (paying later or in installments, the
+budget, free cash, payday, waiting or cooling off, or why @taichinh advised something: "tại sao nên chờ 7 ngày nguội",
+"trả sau 5 tháng thì sao"); advisor for a follow_up about the product, its price, stores or reviews ("vì sao review
+thấp vậy"); auto otherwise, and always auto for intent=product (a new product gets both helpers).
 action (what to do with products already in the chat, else none):
 - cheaper: wants cheaper / other similar models ("có cái nào rẻ hơn", "mẫu khác", "còn mẫu nào khác").
 - compare: compare items already viewed ("so sánh 2 cái vừa xem", "cái nào đáng mua hơn").
-- save_watchlist: keep the current item to decide later ("lưu chờ nguội", "nhắc mình ngày lương").
+- save_watchlist: the user asks to keep the current item to decide later ("lưu chờ nguội", "nhắc mình ngày lương").
+  A question about waiting or cooling off ("tại sao nên chờ nguội", "chờ nguội là gì") is not save_watchlist: none.
 - list_watchlist: show the saved items ("danh sách chờ nguội", "mấy món đang chờ").
 rejected: only items the user explicitly turns down ("không thích JBL" -> ["JBL"], "bỏ con sony đi" -> ["sony"]).
 A product the user prefers or merely mentions is NOT rejected ("không lấy cái này, sony tốt hơn" -> []), and "loại"
@@ -77,14 +82,15 @@ SAY_SCHEMA = {
         "points": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "0-3 short supporting points, max ~18 words each",
+            "description": "0-1 short supporting point, max ~18 words",
         },
     },
 }
 
 EXPLAIN_SYSTEM = """You write one chat message in natural Vietnamese for a shopping assistant agent.
-Output a headline (the direct answer in one line) plus at most 3 short points. The detailed numbers already appear in a
-card under the message, so do not repeat every figure: keep only what supports the headline.
+Output a headline (the direct answer in one line) plus at most 1 short point: most users read only these lines on a
+phone (Khoa 01/12). The card or wallet panel under the message already shows every figure, step and caveat, so never
+repeat them or show a calculation: say the answer and, if useful, the one thing to do next.
 Glossary: "trả sau" / "ví trả sau" ALWAYS means Buy-Now-Pay-Later payment, NEVER returning a product ("trả hàng" / "đổi trả").
 Use ONLY facts in your own "facts" object. Treat "prior_turns" and optional "session_memory" ONLY as conversational context to maintain continuity (e.g. comparing recent items or avoiding rejected choices) —
 NEVER copy numbers, warnings, or "không có thông tin" claims from another agent in prior_turns.

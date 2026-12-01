@@ -13,7 +13,7 @@ from typing import Any
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .retail import catalog, pages, sellers
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI,
+    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI,
     MAX_DISCUSSION_TURNS, REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
@@ -405,10 +405,11 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
     # without @muasam's "Mua ngay" the rule text says it is about the wallet only (it replaces Claude's text whenever
     # that text fails a check, so it must not read as a go-ahead either; review of 01/12 evening)
     said = FIN_VI[fin.verdict] if shop_verdict == "MUA_NGAY" else f"Về ví: {FIN_VI[fin.verdict].lower()}"
+    # what to do first: only the headline and one more sentence are shown (llm._split), the panel has the checks
     fallback = (
         f"{prefix}{said} với giá {_vnd(price)}. "
+        + ("Nên làm: " + " ".join(fin.actions) + " " if fin.actions else "")
         + (" ".join(flagged[:2]) if flagged else "Cả 5 phép kiểm đều qua.")
-        + (" Nên làm: " + " ".join(fin.actions) if fin.actions else "")
     )
     facts = {
         "target_item": verifying_item or "requested_product",
@@ -596,6 +597,10 @@ def _select_targets(intent: dict) -> list[str]:
     """Resolve which agents should answer Turn 1 from parsed target/intent."""
     target = intent["target_agent"]
     if target == "finance" or intent["intent"] == "finance_question":
+        return ["finance"]
+    # "trả sau 5 tháng thì sao" on the product already shown: a new way to pay is @taichinh's question; @muasam's card
+    # is unchanged (3200, 01/12: only @muasam answered, with the same card and "hỏi bên @taichinh nhé")
+    if intent["intent"] == "follow_up" and intent.get("payment", "unknown") != "unknown" and target != "advisor":
         return ["finance"]
     if target == "advisor" or intent["intent"] == "follow_up":
         return ["advisor"]
@@ -928,6 +933,21 @@ def _handle_compare_too_few(ctx: ChatContext) -> Iterator[dict]:
                  "Bạn gõ thêm tên một món nữa, rồi bấm “So sánh các món vừa xem”."])
 
 
+WORKING_VI = {("advisor", "finance"): "Mua sắm đang so giá, Tài chính đang kiểm ví",
+              ("advisor",): "Mua sắm đang xem lại món này", ("finance",): "Tài chính đang kiểm ví"}
+
+
+def working_line(handler: Callable, ctx: ChatContext) -> dict | None:
+    """The first status line of a room turn, naming only the bots that will answer (Khoa 01/12: the web said "Mua sắm
+    & Tài chính đang xem" on every turn, a wallet-only one too). A newly named product sends its own lines ("Đang đọc
+    giá Shopee, Lazada cho ..."), and other handlers are quick or send their own."""
+    if handler not in (_handle_product, _handle_follow_up, _handle_finance_question) or (
+            handler is _handle_product and ctx.intent.get("product_text")):
+        return None
+    targets = tuple(_select_targets(ctx.intent))
+    return {"progress": WORKING_VI[targets], "agents": list(targets)}
+
+
 def _handle_finance_question(ctx: ChatContext) -> Iterator[dict]:
     """General wallet question: a quoted price for an unknown item, an overview if no product yet,
     else @taichinh on the session product."""
@@ -942,7 +962,7 @@ def _handle_finance_question(ctx: ChatContext) -> Iterator[dict]:
     yield from _handle_product_flow(ctx)
 
 
-def _cheaper_live(ctx: ChatContext, card: shop.Card, cap: int) -> Generator[dict, None, list[dict]]:
+def _cheaper_live(ctx: ChatContext, card: shop.Card, caps: list[int]) -> Generator[dict, None, tuple[list[dict], int | None]]:
     """Cheaper products of the same kind, searched live on Shopee and Lazada by the product's type ("sữa rửa mặt"):
     Claude names the type, shop.cheaper_same_type decides which listings count (01/12: the bot is no longer limited
     to the 150 crawled items, so neither are its alternatives)."""
@@ -951,12 +971,28 @@ def _cheaper_live(ctx: ChatContext, card: shop.Card, cap: int) -> Generator[dict
     kind = (llm.product_type(name)
             or " ".join(w for w in shop.tokens(shop.fold(query)) if w in shop.STOP and w not in shop.NON_TYPE))
     if not kind:
-        return []
+        return [], None
     yield {"progress": f"Đang tìm {kind} rẻ hơn trên Shopee, Lazada (thường 10-25 giây)"}
     resp = yield from _with_progress(lambda: live.fetch(kind), "Vẫn đang tìm trên Shopee, Lazada")
     rows = [live.offer_row(o, kind, None) for o in resp.get("offers", []) if o.get("source") in live.SITES and o.get("price")]
-    return shop.cheaper_same_type(rows, kind, query, cap, ctx.session.get("rejected_items") or (),
-                                  current_name=name, current_price=card.best["price"] if card.best else None)
+    for cap in caps:  # one search, read against each cap in turn (caps: _cheaper_caps)
+        if alts := shop.cheaper_same_type(rows, kind, query, cap, ctx.session.get("rejected_items") or (),
+                                          current_name=name, current_price=card.best["price"] if card.best else None):
+            return alts, cap
+    return [], None
+
+
+def _cheaper_caps(fin: finance.FinanceVerdict, price: int) -> tuple[list[int], int | None]:
+    """The price caps "rẻ hơn" tries in order, and the wallet's one. Khoa 01/12: the cap was the price minus 1đ, ranked
+    closest to it, so a 15.490.000đ iPhone got 14.990.000đ phones and @taichinh said "nên chờ" again. Now as on Turn 2:
+    first what the wallet allows (the strategy's limit, or the free cash when it says wait); then, when it says wait,
+    half the price (the cheapest first), else at least ALT_MIN_SAVING cheaper. A cap under ALT_WIDE_MIN_SHARE of the
+    price is dropped: only junk sells that low."""
+    wallet = fin.max_budget if fin.max_budget else (fin.safe_to_spend if fin.verdict == "NEN_CHO" else None)
+    wallet = min(wallet, price - 1) if wallet and wallet > 0 else None
+    wide = ALT_FALLBACK_CAP_SHARE if fin.verdict == "NEN_CHO" else 1 - ALT_MIN_SAVING
+    caps = [c for c in dict.fromkeys((wallet, int(price * wide))) if c and c > ALT_WIDE_MIN_SHARE * price]
+    return caps, wallet
 
 
 def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
@@ -969,23 +1005,35 @@ def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
         return
 
     fin = _check(ctx, price, crawl_data.get("category"))
-    explicit_cap = fin.max_budget if (fin.max_budget is not None and fin.max_budget > 0) else None
-    search_cap = explicit_cap if explicit_cap is not None else (price - 1)
-    cheaper_alts = (yield from _cheaper_live(ctx, card, search_cap)) if live.enabled() else []
+    caps, wallet_cap = _cheaper_caps(fin, price)
+    cheaper_alts, used = (yield from _cheaper_live(ctx, card, caps)) if live.enabled() else ([], None)
     # dataset/ only when Shopee and Lazada are off or found nothing of this kind (demo safety net)
-    cheaper_alts = cheaper_alts or shop.find_alternatives(
-        category=crawl_data.get("category"),
-        max_budget=search_cap,
-        current_product=ctx.session["query"],
-        reference_name=card.best["name"] if card.best else "",
-        # the 150 crawled items are a thin safety net: half the price would leave most products with nothing, so
-        # this keeps the wide band, ranked closest to the cap first (the live search above uses the half-price band)
-        min_budget_ratio=ALT_WIDE_MIN_SHARE,
-        exclude_queries=ctx.session.get("rejected_items"),
-    )
+    for cap in caps if not cheaper_alts else ():
+        cheaper_alts, used = shop.find_alternatives(
+            category=crawl_data.get("category"),
+            max_budget=cap,
+            current_product=ctx.session["query"],
+            reference_name=card.best["name"] if card.best else "",
+            # the 150 crawled items are a thin safety net: a wide band, ranked closest to the cap first, never under
+            # ALT_WIDE_MIN_SHARE of the current price (a 250.000đ "Oppo A5 Pro" was a cheaper phone, 01/12)
+            min_budget_ratio=ALT_WIDE_MIN_SHARE * price / cap,
+            prefer_cheapest=cap != wallet_cap and fin.verdict == "NEN_CHO",  # Turn 2's "much lighter" list
+            exclude_queries=ctx.session.get("rejected_items"),
+        ), cap
+        if cheaper_alts:
+            break
+    explicit_cap = used if used is not None and used == wallet_cap else None
     if cheaper_alts:
         ctx.session["last_alternatives"] = [a["query"] for a in cheaper_alts]
-        yield _advisor_alts_msg(ctx, card, cheaper_alts, explicit_cap, prompts.TASK_CHEAPER.format(product=card.query))
+        said = _advisor_alts_msg(ctx, card, cheaper_alts, explicit_cap, prompts.TASK_CHEAPER.format(product=card.query))
+        yield said
+        # @taichinh checks the wallet for the first one that fits, as in the room's Turn 3 (Khoa 01/12 on "Bỏ qua
+        # Xiaomi, xem mẫu khác": "sao tài chính hết chen vô"); none fits -> the first one shown, with why not
+        passed, top_fin, _ = _batch_evaluate_alternatives(ctx, cheaper_alts, crawl_data.get("category"))
+        top = passed[0] if passed else cheaper_alts[0]
+        top_fin = top_fin or _check(ctx, top["price"], crawl_data.get("category"))
+        task = prompts.TASK_VERIFY_ALTERNATIVE.format(item=_alt_label(top), price=_vnd(top["price"]))
+        yield _finance_msg(ctx, top_fin, top, verifying=True, turn_task=task, transcript=[said])
         return
 
     yield _note(

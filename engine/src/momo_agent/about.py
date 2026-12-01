@@ -61,8 +61,8 @@ def _rules() -> list[dict]:
          f"{TRUSTED_SELLER}/100 điểm (nền 30, ghi hàng chính hãng +15, từ 4,5 sao trên ít nhất 20 đánh giá +10, giá chỉ "
          "thấy qua trang so sánh -10).", "origin": team},
         {"step": "Đọc đánh giá", "rule": "Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá trùng nguyên văn "
-         "chỉ tính một lần; đánh giá ít nội dung (chỉ khen giao nhanh, đóng gói) giảm trọng số; đánh giá tuyển cộng tác "
-         "viên, lặp nhiều lần bị bỏ. Điểm được kéo về 4 sao khi còn ít đánh giá.", "origin": team},
+         "chỉ tính một lần; đánh giá quá ngắn hoặc chủ yếu nói giao hàng, đóng gói, đổi trả được tính nhẹ hơn; đánh giá "
+         "quảng cáo, tuyển cộng tác viên, lặp nhiều lần bị bỏ. Điểm được kéo về 4 sao khi còn ít đánh giá.", "origin": team},
         {"step": "Đọc đánh giá", "rule": f"Cần ít nhất {REVIEW_MIN_TRUSTED} đánh giá có nội dung mới nói về chất lượng. "
          f"Dưới {_num(REVIEW_BAD_AVG)} sao sau khi lọc là “Không nên mua”.", "origin": team},
         {"step": "Đọc đánh giá", "rule": "Bot đọc các trang đánh giá đầu theo thứ tự sắp xếp của sàn, không phải mẫu "

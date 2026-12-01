@@ -190,12 +190,24 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
                 raise KeyError("action")
             if intent.get("category") not in INTENT_SCHEMA["properties"]["category"]["enum"]:
                 intent["category"] = "other"
-            return intent
+            return _guard_writes(intent, folded)
         except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
             pass
 
     # [02]: Accent-folded rule-based fallback when the LLM is unavailable
-    return _rule_parse(message, current_query, resolved, known)
+    return _guard_writes(_rule_parse(message, current_query, resolved, known), folded)
+
+
+# Writing the user's data needs the user's words: Claude read "Tại sao nên chờ 7 ngày nguội" as save_watchlist and the
+# bot saved the item instead of answering (3200, 01/12). Routing is Claude's (INTENT_SYSTEM); this only stops a write.
+SAVE_WORDS = re.compile(r"\b(luu|nhac|theo doi|dat cho nguoi|giu lai|save)\b")
+
+
+def _guard_writes(intent: dict, folded: str) -> dict:
+    """No watchlist write without a word that asks for one."""
+    if intent["action"] == "save_watchlist" and not SAVE_WORDS.search(folded):
+        intent["action"] = "none"
+    return intent
 
 
 def _rule_parse(message: str, current_query: str | None, resolved: str | None, known: list[str]) -> dict:
@@ -239,9 +251,9 @@ def _rule_parse(message: str, current_query: str | None, resolved: str | None, k
 
 
 def _split(text: str) -> dict:
-    """Turn a plain fallback paragraph into headline + up to 3 points."""
+    """Turn a plain fallback paragraph into headline + at most 1 point (the card has the rest), like Claude's text."""
     parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text) if p.strip()]
-    return {"headline": parts[0] if parts else text, "points": parts[1:4]}
+    return {"headline": parts[0] if parts else text, "points": parts[1:2]}
 
 def say(
     agent: str,
@@ -306,7 +318,7 @@ def say(
     if out:
         try:
             msg = json.loads(out)
-            msg["points"] = [p for p in msg.get("points", []) if p.strip()][:3]
+            msg["points"] = [p for p in msg.get("points", []) if p.strip()][:1]  # one point: the card has the rest
         except json.JSONDecodeError:
             msg = None
     if msg is not None and check is not None and not check(msg):

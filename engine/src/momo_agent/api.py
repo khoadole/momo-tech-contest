@@ -187,6 +187,8 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     )
     handler = room.select_handler(ctx)
     emitted: list[dict] = []
+    if first := room.working_line(handler, ctx):
+        yield first
     try:
         for msg in handler(ctx):
             if "progress" in msg:  # "Đang đọc giá Shopee, Lazada...": a status line, not a chat message

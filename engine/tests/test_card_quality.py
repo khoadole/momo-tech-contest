@@ -125,3 +125,26 @@ def test_brand_of_names_a_brand_or_nothing():
     assert shop.brand_of("Sữa rửa mặt CeraVe 236ml").lower() == "cerave"
     assert shop.brand_of("Tai nghe chụp tai", brand="Sony") == "Sony"
     assert shop.brand_of("Tai nghe chụp tai", brand="OEM") == ""
+
+
+def test_card_lists_the_reviews_it_scored_with_a_link_to_check():
+    card = shop.recommend(shop.crawl("airpods 4"))
+    items = card.review_list
+    assert items and len(items) <= card.reviews["n"]
+    assert {i["label"] for i in items} <= {"TRUSTED_INFORMATIVE", "LOW_INFO", "SUSPICIOUS"}
+    assert all(i["quote"] and i["url"] and i["source"] and 1 <= i["rating"] <= 5 for i in items)
+    dates = [i["date"] for i in items if i["date"]]
+    assert dates == sorted(dates, reverse=True)
+    # every quote on the card is one of the listed reviews, so the user can find it again
+    for q in card.reviews["complaints"]:
+        assert any(i["quote"].startswith(q["quote"][:100]) for i in items)
+
+
+def test_review_list_skips_duplicates_and_empty_text():
+    rows = [{"product_id": 1, "rating": 1, "content": "Hỏng sau hai ngày dùng, loa rè, đổi trả mất cả tuần", "source": "tiki",
+             "created_at": 1770172940, "purchased": True},
+            {"product_id": 1, "rating": 1, "content": "Hỏng sau hai ngày dùng, loa rè, đổi trả mất cả tuần", "source": "tiki"},
+            {"product_id": 1, "rating": 5, "content": "", "source": "tiki"}]
+    items = shop.review_list(rows, {1: "https://tiki.vn/p1"})
+    assert len(items) == 1 and items[0]["url"] == "https://tiki.vn/p1" and items[0]["purchased"]
+    assert items[0]["date"] and items[0]["date"].startswith("2026")

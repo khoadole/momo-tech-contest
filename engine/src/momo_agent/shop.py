@@ -19,8 +19,8 @@ from urllib.parse import unquote
 from . import evidence
 from .constants import (
     ALT_CHEAPER_MIN_SHARE, ALT_MIN_SOLD, ALT_WIDE_MIN_SHARE, LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, LOWER_PRICE_NOTE,
-    OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, PRICE_MAX_AGE_H, REJECT_STOPWORDS, REVIEW_BAD_AVG,
-    REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
+    OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, PRICE_MAX_AGE_H, REJECT_STOPWORDS, REVIEW_BAD_AVG, REVIEW_LIST_MAX,
+    REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_QUOTE_MAX, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
 )
 
 DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
@@ -80,7 +80,10 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao(?! (?:chet|hanh|ve da|ve suc)\b)|
                        # fryer parts ("Giỏ chiên nướng, khay hứng dầu cho nồi chiên ... Lock and Lock 5.2L", 152.000đ,
                        # was offered as a cheaper fryer in the real test of 01/12)
                        r"|gio chien|khay hung dau|khay nuong|giay lot"
-                       r"|bo dan|mieng dan|skin dan)\b")  # "Bộ dán Macbook Air M2/M3 ..." (ĐMX map run 01/12)
+                       r"|bo dan|mieng dan|skin dan"  # "Bộ dán Macbook Air M2/M3 ..." (ĐMX map run 01/12)
+                       # phone covers: "Dành Cho Oppo A5 Pro ... Vỏ Lật Dọc Điện Thoại Retro Ví Da" at 100.440đ was
+                       # offered as a cheaper phone than an iPhone 15 (01/12 evening)
+                       r"|vo lat|vo dien thoai|vo bao ve|flip case|flip cover|vi da)\b")
 # Parts that name themselves in a title's first words only: a product's own title may mention them later ("Liberty 4
 # NC, hộp sạc không dây", "Smart Tivi LG ... tặng giá treo, cho phòng khách"; review of 01/12 evening).
 ACCESSORY_HEAD = re.compile(
@@ -94,7 +97,9 @@ ACCESSORY_HEAD = re.compile(
     # "... Adapter for Windows" is not an adapter
     r"|adapter)\b"
     # "Tương thích với dây giày Nike Air Force 1 ...": a listing that opens with "fits" sells something for the product
-    r"|^tuong thich\b")
+    r"|^tuong thich\b"
+    # a title that opens with "Vỏ" sells a cover ("Vỏ cổ điển Oppo A5 Pro 5G Flip Cover"); not "Nồi cơm vỏ inox"
+    r"|^vo\b")
 
 
 def _accessory(f: str, core: str) -> bool:
@@ -406,6 +411,16 @@ def all_queries() -> tuple[str, ...]:
 
 def product_count() -> int:
     return len(all_queries())
+
+
+# a brand's other lines: "bỏ qua Xiaomi" suggested a Poco phone (3200, 01/12). Only lines sold under their own name.
+SUB_BRANDS = {"xiaomi": ("poco", "redmi"), "apple": ("beats",), "oppo": ("oneplus",), "vivo": ("iqoo",)}
+
+
+def with_sub_brands(rejected) -> list[str]:
+    """The user's rejections plus the sub-brands of a rejected brand, folded."""
+    out = [fold(x).strip() for x in rejected or () if x and x.strip()]
+    return list(dict.fromkeys([*out, *(s for x in out for s in SUB_BRANDS.get(x, ()))]))
 
 
 def rejected_in(text: str, known_queries: list[str] | tuple[str, ...]) -> list[str]:
@@ -768,6 +783,45 @@ WEIGHT = {"TRUSTED_INFORMATIVE": 1.0, "LOW_INFO": 0.25, "SUSPICIOUS": 0.0}
 BAYESIAN_PRIOR_M = 5.0
 BAYESIAN_PRIOR_C = 4.0
 
+def review_labels(reviews: list[dict]) -> list[tuple[dict, str]]:
+    """Reviews with identical non-empty text per product dropped, each with its review_label."""
+    norm = lambda r: " ".join(tokens(r.get("content") or ""))
+    dup = Counter((r["product_id"], norm(r)) for r in reviews if norm(r))
+    seen_texts: set[tuple[int, str]] = set()
+    deduped: list[dict] = []
+    for r in reviews:
+        key = (r["product_id"], norm(r))
+        if key[1] and key in seen_texts:
+            continue
+        if key[1]:
+            seen_texts.add(key)
+        deduped.append(r)
+
+    return [(r, review_label(r, dup.get((r["product_id"], norm(r)), 1))) for r in deduped]
+
+
+def _cut(text: str, n: int) -> str:
+    return text if len(text) <= n else text[:n].rstrip() + "…"
+
+
+def _review_day(v) -> str | None:
+    """created_at as YYYY-MM-DD: Tiki gives epoch seconds, other sites an ISO string."""
+    if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()):
+        return datetime.fromtimestamp(int(v)).date().isoformat()
+    return v[:10] if isinstance(v, str) and len(v) >= 10 else None
+
+
+def review_list(reviews: list[dict], url_by_id: dict) -> list[dict]:
+    """Every review the score was computed from, newest first, for the web to show and filter (never sent to Claude):
+    the user can read the 1★ ones and open the listing to check a quote is real (01/12)."""
+    labeled = sorted(review_labels(reviews), key=lambda rl: str(_review_day(rl[0].get("created_at")) or ""),
+                     reverse=True)
+    return [{"rating": r["rating"], "quote": _cut(r.get("content") or "", REVIEW_QUOTE_MAX), "label": label,
+             "source": r.get("source"), "date": _review_day(r.get("created_at")),
+             "purchased": r.get("purchased") in (True, "True", "true", 1), "url": url_by_id.get(r["product_id"])}
+            for r, label in [rl for rl in labeled if (rl[0].get("content") or "").strip()][:REVIEW_LIST_MAX]]
+
+
 def review_summary(reviews: list[dict]) -> dict:
     """Summarize deduplicated reviews with capped low-info influence and Bayesian smoothing.
 
@@ -783,21 +837,9 @@ def review_summary(reviews: list[dict]) -> dict:
     """
     if not reviews:
         return {"n": 0, "trusted_n": 0}
-    # [01]: Deduplicate identical non-empty review texts per product before scoring
-    norm = lambda r: " ".join(tokens(r.get("content") or ""))
-    dup = Counter((r["product_id"], norm(r)) for r in reviews if norm(r))
-    seen_texts: set[tuple[int, str]] = set()
-    deduped: list[dict] = []
-    for r in reviews:
-        key = (r["product_id"], norm(r))
-        if key[1] and key in seen_texts:
-            continue
-        if key[1]:
-            seen_texts.add(key)
-        deduped.append(r)
-
-    # [02]: Label each deduplicated review and cap total weight of LOW_INFO so volume cannot drown trusted reviews
-    labeled = [(r, review_label(r, dup.get((r["product_id"], norm(r)), 1))) for r in deduped]
+    # [01]: Deduplicate and label, then cap total weight of LOW_INFO so volume cannot drown trusted reviews
+    labeled = review_labels(reviews)
+    deduped = [r for r, _ in labeled]
     counts = dict(Counter(l for _, l in labeled))
     trusted_n = counts.get("TRUSTED_INFORMATIVE", 0)
     low_info_n = counts.get("LOW_INFO", 0)
@@ -855,6 +897,7 @@ class Card:
     steps: list[dict] = field(default_factory=list)  # evidence trail, see evidence.py
     missing: list[str] = field(default_factory=list)  # evidence the verdict still lacks, in words
     next_checks: list[str] = field(default_factory=list)  # what the user can check before paying, one per gap
+    review_list: list[dict] = field(default_factory=list)  # shop.review_list, for the web only
     display: str | None = None  # the chosen listing's title, tidy and accented; `query` stays the folded search key
 
 
@@ -1089,6 +1132,7 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     readable = Counter(r["source"] for r in same if r["source"] in REVIEW_SOURCES)
     read_from = {s: {"reviews": sum(1 for r in reviews if r["source"] == s), "listings": n} for s, n in readable.items()}
     rv = card.reviews = review_summary(reviews)
+    card.review_list = review_list(reviews, {r["id"]: r.get("url") for r in same if r.get("id") is not None})
     # the platform's own rating of the matched listings, over all their reviews: a second, independent source
     rated = [r for r in same if r.get("rating") and r.get("review_count")]
     plat_n = sum(r["review_count"] for r in rated)
@@ -1424,7 +1468,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
     Ranked official store first, then most sold (search rows carry no review count), then cheaper; one per brand.
     `current_name`: the chosen listing's own title, which names the sub-type and features better than the query."""
     need = set(tokens(fold(type_phrase))) - CONNECTIVITY
-    rejected = [set(tokens(fold(x))) for x in exclude if x and x.strip()]
+    rejected = [set(tokens(x)) for x in with_sub_brands(exclude)]
     floor = ALT_CHEAPER_MIN_SHARE * min(cap, current_price or cap)  # a wallet cap under the price lowers the band
     here = f"{current_name} {current_query}"
     kind, form = _product_subtype(current_name) or _product_subtype(current_query), audio_form(here)
@@ -1536,7 +1580,7 @@ def find_alternatives(
     if current_subtype is None:  # type unknown: no alternative beats one of the wrong kind
         return []
     current_form = audio_form(f"{reference_name} {current_product}")  # earbuds never get an over-ear set (01/12)
-    excluded_tokens = [fold(x).strip() for x in (exclude_queries or ()) if x and x.strip()]
+    excluded_tokens = with_sub_brands(exclude_queries)
 
     # [02]: Group same-category offers by canonical query, enforcing matching sub-type and exclusions
     grouped: dict[str, list[dict]] = {}

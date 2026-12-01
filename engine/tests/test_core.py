@@ -172,12 +172,14 @@ def test_room_state_turns_and_batch_verification(monkeypatch):
     assert [m["agent"] for m in tight_msgs] == ["advisor", "finance", "advisor"]
     assert tight_msgs[2]["alternatives"]
 
-    # [03]: Follow-up asking for cheaper options stays in advisor-only alternative search
+    # [03]: Follow-up asking for cheaper options: @muasam lists them, @taichinh checks the first that fits (Khoa 01/12:
+    # it used to be @muasam alone, "sao tài chính hết chen vô")
     cheaper_msgs = c.post(
         "/api/chat",
         json={"session_id": "room_8020", "message": "có cái nào rẻ hơn không", "persona": "nhanvien", "strategy": "80_20"},
     ).json()["messages"]
-    assert [m["agent"] for m in cheaper_msgs] == ["advisor"] and cheaper_msgs[0]["alternatives"]
+    assert [m["agent"] for m in cheaper_msgs] == ["advisor", "finance"] and cheaper_msgs[0]["alternatives"]
+    assert cheaper_msgs[1]["finance"]["price"] in [a["price"] for a in cheaper_msgs[0]["alternatives"]]
 
 
 def test_working_memory_persistence_rejection_compare_and_watchlist(monkeypatch):
@@ -404,3 +406,78 @@ def test_cheaper_same_type_live_rows():
     assert shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 159_999, ["senka"],
                                   current_price=160_000)[1:] == []
     assert shop.sold_count("300k+ sold") == 300_000 and shop.sold_count("Đã bán 1,4k") == 1_400
+
+
+def test_a_new_way_to_pay_on_the_same_product_goes_to_taichinh(monkeypatch):
+    """3200, 01/12: "trả sau 5 tháng thì sao" after "airpods pro 2 trả sau 3 tháng được không" got only @muasam's card
+    again, saying "hỏi bên @taichinh nhé"; @taichinh never answered."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "pay5", "message": m}).json()["messages"]
+    ask("airpods pro 2 trả sau 3 tháng được không")
+    msgs = ask("trả sau 5 tháng thì sao")
+    assert [m["agent"] for m in msgs] == ["finance"], [m["agent"] for m in msgs]
+    assert "5 tháng" in json.dumps(msgs[0]["finance"], ensure_ascii=False) or msgs[0]["finance"].get("months") == 5
+
+
+def test_the_first_status_line_names_only_the_bots_that_answer(monkeypatch):
+    """Khoa 01/12: the web said "Mua sắm & Tài chính đang xem" on every turn, a wallet-only one too."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+
+    def lines(m):
+        with c.stream("POST", "/api/chat/stream", json={"session_id": "busy", "message": m}) as r:
+            return [json.loads(x) for x in r.iter_lines() if x.strip()]
+    lines("airpods pro 2")
+    first = lines("trả sau 5 tháng thì sao")[0]
+    assert first == {"progress": "Tài chính đang kiểm ví", "agents": ["finance"]}, first
+
+
+def test_skipping_a_brand_skips_its_sub_brands_and_taichinh_checks_the_pick(monkeypatch):
+    """3200, 01/12: "Bỏ qua Xiaomi, xem mẫu khác" suggested a Poco phone, and @taichinh said nothing about it."""
+    assert set(shop.with_sub_brands(["Xiaomi"])) == {"xiaomi", "poco", "redmi"}
+    rows = [{"name": f"Điện Thoại {n} 8GB/256GB", "price": p, "source": "shopee", "seller": "Shop", "sold": "2k",
+             "official": True, "url": f"https://shopee.vn/x-i.1.{i}"}
+            for i, (n, p) in enumerate([("Poco X7 Pro", 8_000_000), ("Samsung Galaxy A56", 8_500_000)])]
+    alts = shop.cheaper_same_type(rows, "điện thoại", "iphone 15", 10_000_000, ["xiaomi"], current_price=10_000_000)
+    assert "poco" not in " ".join(shop.fold(a["name"]) for a in alts)
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "skip", "message": m}).json()["messages"]
+    ask("tai nghe sony wh-1000xm5")
+    msgs = ask("tìm mẫu rẻ hơn")
+    assert [m["agent"] for m in msgs][-2:] == ["advisor", "finance"], [m["agent"] for m in msgs]
+
+
+def test_cheaper_follow_up_uses_the_wallet_and_skips_junk(monkeypatch):
+    """Khoa 01/12: "Tìm mẫu rẻ hơn" for a 15.490.000đ iPhone 15 listed 14.990.000đ phones (cap = price - 1đ, closest
+    first), and the student wallet got a 100.440đ "Oppo A5 Pro" that was a phone cover."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    for persona in ("nhanvien", "sinhvien"):
+        ask = lambda m: c.post("/api/chat", json={"session_id": f"cheap-{persona}", "message": m,
+                                                  "persona": persona}).json()["messages"]
+        price = next(m["card"]["best"]["price"] for m in ask("iphone 15") if m.get("card"))
+        alts = next(m["alternatives"] for m in ask("tìm mẫu rẻ hơn") if m.get("alternatives"))
+        assert all(0.1 * price < a["price"] <= 0.5 * price for a in alts), (persona, [a["price"] for a in alts])
+
+
+def test_cheaper_caps_when_the_wallet_is_fine_ask_for_a_real_saving():
+    from types import SimpleNamespace as NS
+    caps, wallet = room._cheaper_caps(NS(max_budget=None, verdict="MUA_DUOC", safe_to_spend=50_000_000), 10_000_000)
+    assert caps == [9_000_000] and wallet is None  # at least 10% cheaper, not 9.999.999đ
+    caps, wallet = room._cheaper_caps(NS(max_budget=None, verdict="NEN_CHO", safe_to_spend=546_000), 15_490_000)
+    assert caps == [7_745_000] and wallet == 546_000  # 546.000đ is under 10% of the price: only junk there
+
+
+def test_why_cooling_off_is_answered_not_saved(monkeypatch):
+    """3200, 01/12: Claude read "Tại sao nên chờ 7 ngày nguội" as save_watchlist; the bot saved the item instead of
+    answering. No watchlist write without a word that asks for one (who answers is Claude's call: chat_eval.jsonl)."""
+    def claude(system, user, schema=None, max_tokens=2000):
+        if schema is not llm.INTENT_SCHEMA:
+            return None
+        return json.dumps({"intent": "follow_up", "product_text": "", "payment": "unknown", "months": 1,
+                           "target_agent": "auto", "clarify": "", "action": "save_watchlist", "rejected": []})
+    monkeypatch.setattr(llm, "_call", claude)
+    assert llm.parse("Tại sao nên chờ 7 ngày nguội", current_query="sony wh-1000xm5")["action"] == "none"
+    assert llm.parse("lưu chờ nguội giúp mình", current_query="sony wh-1000xm5")["action"] == "save_watchlist"

@@ -46,6 +46,10 @@ def _outcome(msgs: list[dict], had_context: bool) -> str:
         return "greet"
     if head.startswith("Việc này nằm ngoài"):
         return "off_topic"
+    if agents == ["finance"] and head.startswith("Đã lưu"):  # the watchlist was written
+        return "saved"
+    if not any("card" in m for m in msgs) and any(m.get("alternatives") for m in msgs):
+        return "alternatives"  # "Tìm mẫu rẻ hơn", "Bỏ qua X, xem mẫu khác"
     if agents == ["advisor"] and "card" not in msgs[0] and head.startswith("Mình chưa có dữ liệu cho “"):
         return "not_found"
     if any("card" in m for m in msgs):
