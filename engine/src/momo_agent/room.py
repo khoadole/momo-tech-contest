@@ -692,8 +692,11 @@ def _static_handler(note: dict) -> Callable[[ChatContext], Iterator[dict]]:
 
 def _handle_unclear(ctx: ChatContext) -> Iterator[dict]:
     """Ask a concise clarifying question when the user's product need is too vague."""
-    question = ctx.intent.get("clarify") or "Bạn đang tìm loại sản phẩm nào, tầm giá bao nhiêu?"
-    yield _note("advisor", question, ["Có tên mẫu hoặc link thì mình so giá chính xác hơn."])
+    # Khuy 01/12: never ask for a price range; the bot does not search by price, so the answer would change nothing
+    question = ctx.intent.get("clarify") or ""
+    if not question or re.search(r"tam gia|ngan sach|bao nhieu tien|khoang gia", shop.fold(question)):
+        question = "Bạn đang tìm món nào?"
+    yield _note("advisor", question, ["Gõ tên mẫu (kèm số model) hoặc dán link để mình so giá chính xác."])
 
 
 def _handle_product_flow(ctx: ChatContext) -> Iterator[dict]:

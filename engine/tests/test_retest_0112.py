@@ -266,6 +266,16 @@ def test_reviews_step_says_where_reviews_were_read():
     assert where.startswith("Shopee: 0 đánh giá, 2 tin khớp")
 
 
+def test_a_vague_request_is_asked_for_a_model_never_a_price_range(monkeypatch):
+    """Khuy 01/12: the bot does not search by price, so it never asks "tầm giá bao nhiêu" (also when Claude writes it)."""
+    for clarify in ("", "Bạn muốn mua quà gì, tầm giá bao nhiêu?"):
+        ctx = type("C", (), {"intent": {"clarify": clarify}})()
+        note = next(room._handle_unclear(ctx))
+        assert "giá bao nhiêu" not in note["headline"] and "số model" in note["points"][0]
+    ctx = type("C", (), {"intent": {"clarify": "Bạn muốn mua quà cho mẹ loại gì: máy sấy tóc, nồi chiên hay tai nghe?"}})()
+    assert next(room._handle_unclear(ctx))["headline"].startswith("Bạn muốn mua quà cho mẹ loại gì")
+
+
 def test_source_gap_words():
     assert evidence.source_gap_vi("lazada", {"status": "paused", "n": 0}) == "Lazada đang tạm dừng, chưa so được giá ở đó"
     assert evidence.source_gap_vi("shopee", {"status": "ok", "n": 0, "unpriced": 1}) == \

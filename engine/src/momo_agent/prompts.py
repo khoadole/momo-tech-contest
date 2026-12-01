@@ -39,7 +39,8 @@ Classify the latest message into exactly one intent:
 - smalltalk: greetings, thanks, chit-chat, "bạn là ai", "làm được gì".
 - off_topic: unrelated to shopping or personal spending (weather, homework, news, code).
 - unclear: a shopping need too vague to search (no product type or model, e.g. "mua gì cho mẹ", "đồ gì rẻ") -> put ONE short
-  Vietnamese question in clarify.
+  Vietnamese question in clarify, asking which product (type, brand, model number) or for a link. Never ask for a price
+  range or budget: the bot does not search by price (Khuy 01/12).
 - unsafe: buying/selling people or body parts, weapons, drugs, fake documents, bank accounts, wildlife, or any illegal or
   hateful request. Never reinterpret such a request as an ordinary product (e.g. a color or a size).
 products_in_chat (if given) lists products already shown in this chat, to help resolve follow-ups and rejections.
