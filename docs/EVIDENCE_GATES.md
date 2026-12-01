@@ -19,7 +19,7 @@ says what is missing, `card.next_checks` what the user can check before paying.
 
 **Who set what.** Already in the code before 01/12 (team values): the match rules, the low-price outlier ratios, the
 seller score, 3 content reviews, 3.5★ for "Không nên mua", the 3% and 70/100 thresholds of "Mua ở chỗ khác". Picked by
-Claude on 01/12 and not reviewed yet: 4.0★ for "Mua ngay"; the review-sample agreement gate (0.5★, platform count >= 3x
+Claude on 01/12 and approved by Khuy on 01/12: 4.0★ for "Mua ngay"; the review-sample agreement gate (0.5★, platform count >= 3x
 the sample); reusing 3% as the margin in which a confirmed price beats a cheaper comparison-site price; the confidence
 rule; "Mua ở chỗ khác" needing a trusted offer with a confirmed price; the user's-link rules. All thresholds live in
 `constants.py`; `GET /api/about` publishes every rule with its threshold and who set it.

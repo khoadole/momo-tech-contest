@@ -72,7 +72,7 @@ TRUSTED_SELLER = 40         # seller_trust at or above this ranks above unknown 
 # Evidence gates of the shopping verdict (evidence.py, shop.recommend). "Mua ngay" needs every gate passed; a gate
 # that has too little evidence gives "Cần kiểm thêm" and says which evidence is missing.
 # REVIEW_MIN_TRUSTED, REVIEW_BAD_AVG and the two OTHER_SHOP_* numbers were already in shop.py before 01/12 (team
-# values, moved here unchanged). Picked by Claude on 01/12, not reviewed by anyone yet: REVIEW_GOOD_AVG, the two
+# values, moved here unchanged). Picked by Claude on 01/12 and approved by Khuy on 01/12: REVIEW_GOOD_AVG, the two
 # REVIEW_SAMPLE_* numbers, reusing OTHER_SHOP_SAVING as the 3% margin in which a confirmed price beats a cheaper
 # comparison-site price, the confidence rule in shop.recommend, and "Mua ở chỗ khác" now needing a trusted offer whose
 # price was read on the seller's own page.

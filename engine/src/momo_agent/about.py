@@ -42,7 +42,7 @@ def _dataset() -> dict:
 
 def _rules() -> list[dict]:
     """Every rule that moves a verdict, with its threshold and who set it."""
-    team, claude = "Quy tắc của nhóm", "Claude đề xuất 01/12, nhóm chưa duyệt"
+    team, claude = "Quy tắc của nhóm", "Claude đề xuất, Khuy duyệt 01/12"
     return [
         {"step": "Lọc đúng sản phẩm", "rule": "Tin bán phải trùng số model, dung lượng, phiên bản (Pro, Max...), tình "
          "trạng (mới hay cũ) và nguồn hàng (chính hãng hay xách tay). Tin khác biến thể được tách riêng, phụ kiện bị loại.",
@@ -71,7 +71,7 @@ def _rules() -> list[dict]:
          f"một nơi bán đáng tin có giá đã xác nhận, khi nơi bán trong link dưới {OTHER_SHOP_TRUST}/100 điểm còn nơi kia "
          "từ mức đó trở lên, hoặc khi tin trong link có giá thấp bất thường. Link khác biến thể hay phụ kiện thì bot "
          "nói rõ và không so giá.", "origin": "Ngưỡng của nhóm; điều kiện “giá đã xác nhận” và phần link do Claude "
-                                             "thêm 01/12, nhóm chưa duyệt"},
+                                             "thêm, Khuy duyệt 01/12"},
         {"step": "Độ tin cậy", "rule": "Cao: giá đã xác nhận ở ít nhất 2 nơi bán, nơi bán đáng tin và từ 5 đánh giá có "
          "nội dung. Trung bình: giá đã xác nhận và có ít nhất 2 tin bán hoặc đủ đánh giá. Còn lại: thấp.",
          "origin": claude},
