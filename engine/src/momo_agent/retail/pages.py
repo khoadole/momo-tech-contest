@@ -89,6 +89,11 @@ def warranty_in_page(text: str) -> Optional[str]:
     return "; ".join(p[:80] for p in parts) or None
 
 
+# A product's own review count above this is a store-wide number: pharmacity.vn's Cocoon page said 136.723 (01/12).
+# Claude đề xuất, chưa ai duyệt.
+MAX_PRODUCT_REVIEW_COUNT = 20_000
+
+
 def read_page(url: str, query: str, same: Callable[[str, str], bool], fetcher: Optional[PoliteFetcher] = None) -> dict:
     """Read one product page for `query`. `same(query, name)`: the offer name is exactly the product (caller's rule).
 
@@ -105,8 +110,11 @@ def read_page(url: str, query: str, same: Callable[[str, str], bool], fetcher: O
         return {"status": "no_product", "url": url}
     shown, _ = jsonld.verified_offers(main, page.visible_text)
     named = [o for o in shown if same(query, o.name or main.name or "")]
+    rating = main.rating
+    count = rating.count if rating and rating.count and rating.count <= MAX_PRODUCT_REVIEW_COUNT else None
     base = {"url": strip_query(r.final_url or url), "fetched_at": r.fetched_at, "name": main.name,
-            "warranty": warranty_in_page(page.visible_text)}
+            "warranty": warranty_in_page(page.visible_text), "rating": rating.value if rating else None,
+            "review_count": count}
     if not shown:
         return {**base, "status": "no_price"}
     if not named:
@@ -145,10 +153,14 @@ def offer_row(site: Site, query: str, category: Optional[str], page: dict, live:
     seller = SELLER.get(site.id, site.hosts[0])
     when = page.get("fetched_at") or page.get("checked_at")
     w = page.get("warranty") if live else None  # warranty only from a page read now, with the current sentence rules
+    from . import sellers  # the seller's return / warranty policy page, from the offline review (01/12)
+    policy = sellers.warranty_policy(site.id)
     return {
         "query_idx": -1, "category": category, "query": query, "source": site.id, "id": f"{site.id}:{page['url']}",
         "name": page.get("name") or query, "price": page["price"], "list_price": page.get("list_price"),
-        "seller": seller, "brand": None, "rating": None, "review_count": None, "sold": None, "official": True,
+        "seller": seller, "brand": None, "rating": page.get("rating") if live else None,
+        "review_count": page.get("review_count") if live else None, "sold": None, "official": True,
+        **({"warranty_policy": policy} if policy else {}),
         "authentic": None, "url": page["url"], "fetched_at": when, "relevant": True, "price_is_reference": False,
         "price_from": "retailer_page" if live else "retailer_page_earlier", "stock": page.get("availability"),
         **({"warranty": {"text": w, "from": f"trang {site.name} ghi", "url": page["url"]}} if w else {}),

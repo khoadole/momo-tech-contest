@@ -115,6 +115,29 @@ def fetch_config() -> RetailerConfig:
     return RetailerConfig(sites=sites)
 
 
+@lru_cache(maxsize=8)
+def _policies(path: str) -> dict[str, dict]:
+    """{seller id: {"url", "quote"}} of the return / warranty policy each usable reviewed seller has."""
+    out: dict[str, dict] = {}
+    root = Path(path)
+    for f in sorted(root.glob("*.json")) if root.is_dir() else []:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for d in data.get("sites") or []:
+            p = d.get("warranty_policy") if isinstance(d, dict) and d.get("verdict") == USE else None
+            if isinstance(p, dict) and p.get("url"):
+                out.setdefault(str(d.get("id", "")).strip().lower(), {"url": p["url"], "quote": p.get("quote")})
+    return out
+
+
+def warranty_policy(site_id: str) -> Optional[dict]:
+    """The seller's return / warranty policy {"url", "quote"} from its review, or None."""
+    return _policies(str(REVIEW_DIR)).get(site_id)
+
+
 def reset() -> None:
     """Forget the loaded files (tests, or after the review files change)."""
     _load.cache_clear()
+    _policies.cache_clear()
