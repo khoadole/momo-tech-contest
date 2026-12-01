@@ -190,6 +190,16 @@ def test_word_plus_size_codes_and_covers():
     assert shop.match("Chảo Tefal So Chef 24cm", "Chảo Tefal So Matcha (24cm/28cm)") == "DIFFERENT"  # still needs "chef"
 
 
+def test_spare_parts_are_not_the_product():
+    """Real price service 01/12: a door gasket and a water valve "for LG FV1409S4W" matched the washer itself."""
+    assert shop.match("may giat lg fv1409s4w", "Gioăng ron cửa máy giặt LG FV1409S4W 9kg mới chính hãng") == "DIFFERENT"
+    assert shop.match("may giat lg fv1409s4w", "Van Cấp Nước Đôi Máy Giặt LG FV1409S4W 9kg Mới Chính Hãng") == "DIFFERENT"
+    assert shop.match("may giat lg fv1409s4w", "Máy giặt LG Inverter 9 kg FV1409S4W") == "SAME"
+    hinted = offer(5, name="Máy giặt LG FV1409S4W 9kg", price=150_000, match_hint="phu kien (tu dau ten)")
+    card = shop.recommend({**data([hinted]), "query": "may giat lg fv1409s4w"})
+    assert card.verdict == "CHUA_DU_DU_LIEU"  # the service's accessory hint takes the listing out
+
+
 def test_star_format():
     assert evidence.star(4.68) == "4,7★" and evidence.star(4) == "4,0★"
 

@@ -61,7 +61,11 @@ def tokens(s: str) -> list[str]:
 
 ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng dan|dan man|day deo|hop dung|khoa an toan|silicon"
                        r"|nut tai|dem tai|bo dung cu|ve sinh|gia do|tui dung|applecare|cap sac|day sac|cu sac|loi loc"
-                       r"|vo boc|tam phu|ao trum)\b")  # covers ("vỏ bọc máy giặt"): added 01/12
+                       r"|vo boc|tam phu|ao trum"  # covers ("vỏ bọc máy giặt"): added 01/12
+                       # spare parts, added 01/12 after the real price service matched "Gioăng ron cửa máy giặt LG
+                       # FV1409S4W" (300.000đ) as the washer itself
+                       r"|gioang|ron cua|ron cao su|van cap nuoc|van xa|linh kien|phu tung|bo mach|mach dieu khien"
+                       r"|day curoa|bom xa|ong xa|ong cap nuoc|cam bien|remote)\b")
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 USED = re.compile(r"\bcu\b|like new|\b9\d%|da qua su dung|trung bay|refurb|tan trang|\bcpo\b|\bkich hoat\b|ban cu")
 GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\block\b")
@@ -586,8 +590,10 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
                                               "rating", "review_count", "fetched_at")},
                      # a Shopee/Lazada search card has no shop name: say so instead of printing None
                      "seller": o.get("seller") or f"shop chưa rõ tên trên {evidence.source_vi(o.get('source'))}",
-                     "match": match(q, o["name"]), "trust": seller_trust(o), "official": is_official(o),
-                     "reasons": trust_reasons(o)})
+                     # momo-price-service marks accessories by the first words ("phu kien ..."): a second opinion
+                     # that can only take a listing out, never put one in
+                     "match": "DIFFERENT" if str(o.get("match_hint") or "").startswith("phu kien") else match(q, o["name"]),
+                     "trust": seller_trust(o), "official": is_official(o), "reasons": trust_reasons(o)})
     same = [r for r in rows if r["match"] == "SAME"]
     card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
                       "why": "khác biến thể (cũ/xách tay/dung lượng)" if r["match"] == "VARIANT" else "khác sản phẩm/phụ kiện"}
