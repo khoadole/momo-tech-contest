@@ -189,7 +189,15 @@ enough, the bot must also look at the trusted retail sites.
   page without a product, no page at FPT Shop, Viettel Store, Phong Vũ.
 - "samsung galaxy s24 fe" (not in the list): FPT Shop page 12.490.000đ; "Cần kiểm thêm" because the listings name two
   configurations.
-- "tai nghe airpods 4" unchanged ("Mua ngay", Hoàng Hà 2.990.000đ). 386 tests; chat scorer without a key 0,814.
+- "iphone 16e 128gb" (not in the list, pages on all 6 chains): no page price. Hoàng Hà's page names the product but
+  lists no price of its own (opened and checked); CellphoneS out of stock. Shopee again gave only cases and other phones.
+- Page-price hit rate for off-list products: 2 products with pages tried, too few to call it high or low. For the 150
+  products the map found a page price for 37.
+- "tai nghe airpods 4" unchanged ("Mua ngay", Hoàng Hà 2.990.000đ). 387 tests; chat scorer without a key 0,814.
+- Fixed after the run (3001d4a): a name without a model number ("máy giặt lg 9kg" matched 10 washer pages) reads no
+  retailer page, since the bot asks which model; a reopened session (`api._get_session`) keeps the retailer rows of an
+  off-list product. Tested only with stubs, not run for real: the branch with live prices off, and a pasted
+  Shopee/Lazada link of an off-list product.
 
 **Picked by Claude, not reviewed:** 2 pages per site per chat; the repair/part/case word list.
 

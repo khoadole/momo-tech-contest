@@ -2,7 +2,7 @@
 
 ## Cập nhật 01/12, 14:40: tìm thêm trên trang các chuỗi bán lẻ cho món ngoài danh sách
 
-- Máy 84, bản 3200/8200 của Khoa chạy `main` 6e20c9e: món ngoài 150 món giờ được tìm cả trên trang 6 chuỗi bán lẻ (danh
+- Máy 84, bản 3200/8200 của Khoa chạy `main` 3001d4a: món ngoài 150 món giờ được tìm cả trên trang 6 chuỗi bán lẻ (danh
   sách link lưu sẵn ở `dataset/retail_catalog/`), không chỉ Shopee và Lazada. Chi tiết: `docs/EVIDENCE_GATES.md`, mục
   cuối.
 - Chỉ khởi động lại engine 8200 (tmux `momo-engine`); web không đổi nên không build lại. 386 test qua trên máy 84.
