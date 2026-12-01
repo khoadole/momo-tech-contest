@@ -129,7 +129,12 @@ def _websearch_note() -> str:
             "các site chuỗi bán lẻ ở trên, kể cả Thế Giới Di Động và Điện Máy Xanh. Bot chỉ lấy link tới trang bán từ "
             "kết quả tìm, không lấy giá trong đoạn trích; giá vẫn đọc trên chính trang bán theo luật trên. Giới hạn: "
             f"tối đa {websearch.MAX_USES} lần tìm cho một câu hỏi, nhớ kết quả {websearch.CACHE_H} giờ, tối đa "
-            f"{websearch.SEARCHES_PER_HOUR} lần gọi một giờ.")
+            f"{websearch.SEARCHES_PER_HOUR} lần gọi một giờ. "
+            "Với mỹ phẩm, sức khoẻ, tạp hoá, thời trang ngoài danh sách, bot tìm trên toàn web "
+            f"({websearch.OPEN_MAX_USES} lần tìm, xem {websearch.TOP_K} kết quả đầu) nhưng chỉ mở trang của nơi bán đã "
+            "được Claude kiểm trước cho đúng nhóm hàng đó (pháp nhân, robots.txt, điều khoản, trang mẫu; danh sách ở "
+            "dataset/seller_review, Claude đề xuất, chưa duyệt). Site lạ trong kết quả không được đọc giá, chỉ ghi lại "
+            f"để kiểm lần sau. Phần tìm chạy bằng model {websearch.model()}, tách khỏi model trò chuyện.")
 
 
 def _privacy() -> dict:

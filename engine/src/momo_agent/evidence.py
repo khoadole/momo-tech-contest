@@ -98,6 +98,10 @@ def websearch_vi(w: dict | None) -> str | None:
     if not w or w.get("status") == "disabled":
         return None
     st, n = w.get("status"), w.get("links") or 0
+    if st in ("ok", "cached") and "kept" in w:  # the open search kept on reviewed sellers (retail/catalog.py, 01/12)
+        r, k = w.get("results") or 0, w.get("kept") or 0
+        return (f"tìm trên web: {r} kết quả, giữ {k} trang của nơi bán đã kiểm cho nhóm hàng này" if k
+                else f"tìm trên web: {r} kết quả, chưa có trang nào của nơi bán đã kiểm cho nhóm hàng này")
     if st in ("ok", "cached"):
         return (f"tìm trên web: {n} trang của các chuỗi bán lẻ" if n
                 else "tìm trên web: không thấy trang nào của các chuỗi bán lẻ")
