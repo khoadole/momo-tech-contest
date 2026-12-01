@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 CATEGORIES = ("phone", "audio", "computer", "accessory", "gaming", "home", "beauty", "health", "fashion", "grocery")
 NON_TECH = ("beauty", "health", "grocery", "fashion")
 USE = "use_for_price"
+USABLE_TIERS = ("A", "A tạm", "B")  # tiers of note 29/11; anything else is not a trusted seller yet
 
 
 def default_review_dir() -> Path:
@@ -53,6 +54,8 @@ def _site(d: dict, retailers: RetailerConfig) -> Optional[Site]:
     rid = d.get("retailers_json_id")
     if rid:
         return retailers.site(str(rid).strip().lower())
+    if str(d.get("tier") or "").strip() not in USABLE_TIERS:
+        return None  # "chưa xếp" (household business, multi-seller market): Khuy has not said yes to those (01/12)
     legal = dict(d.get("legal_entity") or {})
     legal["tax_id"] = legal.get("tax_id") or ""
     legal["name"] = legal.get("name") or ""

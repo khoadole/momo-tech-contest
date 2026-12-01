@@ -6,9 +6,9 @@ import pytest
 from momo_agent.retail import sellers
 
 
-def _seller(sid, host, verdict="use_for_price", **extra):
+def _seller(sid, host, verdict="use_for_price", tier="B", **extra):
     return {"id": sid, "name": sid.title(), "domains": [host], "hosts": [host], "retailers_json_id": None,
-            "legal_entity": {"name": f"Cong ty {sid}", "tax_id": None}, "tier": "B", "verdict": verdict,
+            "legal_entity": {"name": f"Cong ty {sid}", "tax_id": None}, "tier": tier, "verdict": verdict,
             "robots": {"url": f"https://{host}/robots.txt", "summary": "ok"}, "terms": [], **extra}
 
 
@@ -54,6 +54,15 @@ def test_retailers_json_id_reuses_the_existing_site(review_dir):
 def test_missing_dir_and_malformed_file_are_skipped(review_dir, tmp_path):
     assert sellers.sellers_by_category(tmp_path / "nope") == {}
     assert "fashion" not in sellers.sellers_by_category(review_dir)
+
+
+def test_an_unranked_seller_is_not_used_even_with_use_for_price(review_dir):
+    # 01/12 review: household businesses and a multi-seller market were "chưa xếp" yet "use_for_price"
+    data = json.loads((review_dir / "beauty.json").read_text(encoding="utf-8"))
+    data["sites"].append(_seller("hokinhdoanh", "hokinhdoanh.vn", tier="chưa xếp"))
+    (review_dir / "beauty.json").write_text(json.dumps(data), encoding="utf-8")
+    sellers.reset()
+    assert [s.id for s in sellers.sellers_by_category(review_dir)["beauty"]] == ["hasaki"]
 
 
 def test_a_missing_tax_id_is_empty_not_the_word_none(review_dir):
