@@ -160,5 +160,7 @@ unknown, "Hỏi rõ bảo hành" is added to what the user can check.
   bot took the one matching product of its data ("nồi chiên philips" -> HD9252). The card names the guess.
 - A Shopee search-card price stays a confirmed price; the card says it was read on the search page.
 - The free-cash figure stays in @muasam's counter-offer, because the room is the user and the two bots.
+- A vague request is asked for a product type, brand, model number or link, never a price range, because the bot
+  does not search by price. This applies to the default question and to the one Claude writes.
 - Also from 01/12, not a decision: @taichinh's Claude text gets the same code check as @muasam's. Every money amount
   must be in the facts, and there is no "không ảnh hưởng" promise when a wallet check failed.
