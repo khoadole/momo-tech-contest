@@ -2,6 +2,11 @@
 
 ## Trạng thái mới nhất (01/12, chiều): thêm giá trên trang chuỗi bán lẻ, lọc đánh giá, bảo hành
 
+- **Service giá mới của Khuy, `/v1/status` lúc 12:58:** Shopee `ok` (lần đọc gần nhất 12:39), Lazada `ok` (12:45),
+  extension đang kết nối, cảnh báo Telegram bật. Trong các lần chạy thật 11:22-12:57, Shopee trả 51-64 tin mỗi câu, và
+  trang sản phẩm Shopee có huy hiệu Mall: Apple Flagship Store và SamCenter Official Store được nhận là chính hãng.
+  Lỗi crawl Shopee của tối 30/11 không còn trên service này.
+
 - **Đã chạy lại 9 câu thật (11:22, vòng 2, sau c5623e7).** 7 câu ra thẻ đúng luật. Câu S25 Ultra lần đầu ra "Mua
   ngay" nhờ giá Shopee Mall đã xác nhận: SamCenter Official Store 25.290.000đ. Link Lazada đọc được vì Lazada hết tạm
   dừng. Hai câu (WH-1000XM5, máy giặt FV1409S4M1) bị proxy web cắt ở giây 30, vì đọc cả Shopee lẫn Lazada mất hơn 30
