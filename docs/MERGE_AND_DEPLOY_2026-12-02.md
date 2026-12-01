@@ -1,16 +1,20 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
-## Tìm trên Google (nhánh `huy/google-search`, CHƯA gộp, CHƯA bật trên 3200)
+## Tìm trên web bằng Claude (01/12, 16:40): ĐÃ ở `main` (f9b1301), CHƯA chạy trên 3200
 
-- Khuy chọn 01/12 (phương án B): tự đọc trang kết quả Google bằng Chrome riêng (profile `~/.momo-google/profile`,
-  không đăng nhập, DevTools 127.0.0.1:9224), dù robots.txt của Google cấm `/search`. Code ở nhánh `huy/google-search`
-  (f8f9009, 394 test với bản giả lập trình duyệt).
-- **Lần tìm thật đầu tiên từ máy 84, khoảng 15:34 01/12, bị Google chặn:** lịch sử của profile ghi trang bị chuyển
-  sang `google.com/sorry/index` (trang "lưu lượng bất thường"). Không giải captcha, không đổi IP. Đừng tìm thử lại
-  từ máy 84 trước 21:34 01/12 (6 giờ, đúng luật dừng của code).
-- Chrome này còn chạy trong tmux `huy-google-chrome` (không tải gì). Tắt: `tmux kill-session -t huy-google-chrome`.
-- Trước khi bật: lưu trạng thái tạm dừng, bộ nhớ kết quả và số lần tìm ra đĩa (hiện chỉ trong bộ nhớ, mỗi lần khởi
-  động lại engine sẽ tìm lại); thêm lùi lại khi lỗi hoặc quá thời gian; lưu URL cuối và ảnh màn hình khi bị chặn.
+- **Đổi từ tự đọc Google sang công cụ tìm web của Claude (Khuy duyệt 01/12).** Tự đọc Google bị chặn ngay lần tìm thật
+  đầu tiên từ máy 84 (khoảng 15:34, trang `google.com/sorry`); nhánh `huy/google-search` đã xoá, Chrome Google đã tắt.
+- Code: `engine/src/momo_agent/retail/websearch.py`. Một lần gọi API với công cụ `web_search_20250305`,
+  `allowed_domains` = các chuỗi bán lẻ đang bật; chỉ dùng URL của kết quả, giá vẫn đọc trên trang bán. Bật bằng
+  `ENABLE_WEB_SEARCH=1` trong `engine/.env` (cần key Claude của engine).
+- Đo thật trên máy 84 với `claude-haiku-5-5`: khoảng 4 giây và 0,012 USD mỗi câu hỏi (1 lần tìm, 16-21 nghìn token vào).
+  Qua engine thử 8201: "oppo reno13 f" ra giá trang FPT Shop 9.990.000đ; "iphone 16e 128gb" và "iphone 12 mini" xem đủ 8
+  chuỗi (kể cả ĐMX, TGDĐ) nhưng trang hết hàng hoặc không ghi giá; "tai nghe airpods 4" không đổi. 392 test.
+- **Chưa chạy trên 3200 vì thư mục của Khoa đang có người sửa:** từ 15:13 đến 16:40 có 14 file sửa chưa commit và 4
+  file mới (có `docs/superpowers/`), và lúc 16:31 engine 8200 và web 3200 được khởi động lại bằng code đang sửa đó (trong
+  tmux `momo-engine`, `momo-web`). `git pull` bị từ chối vì đụng `about.py` và `room.py`; không ai stash hay ghi đè.
+  Người đang sửa commit xong thì gộp `main` (sẽ phải gộp tay `about.py`, `room.py`), thêm `ENABLE_WEB_SEARCH=1` vào
+  `engine/.env`, rồi khởi động lại engine.
 
 ## Cập nhật 01/12, 14:40: tìm thêm trên trang các chuỗi bán lẻ cho món ngoài danh sách
 
