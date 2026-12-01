@@ -118,13 +118,16 @@ TASK_ADVISOR_VERDICT = (
     "Trả lời câu hỏi của người dùng về sản phẩm này theo kết luận code đã tính, dựa trên các bước kiểm trong checks_done."
 )
 TASK_COUNTER_WITHIN_CAP = "Trả lời đề nghị của @taichinh, giới thiệu các mẫu trong tầm {cap}."
-TASK_COUNTER_LIGHTER = (  # no money figure of the wallet here: @muasam's message is not private (real retest 01/12)
-    "Nghe @taichinh báo chưa đủ tiền mặt ngay, chủ động gợi ý các mẫu cùng loại nhẹ ví hơn hẳn {product}. "
-    "Nếu passed_wallet_check là false: nói rõ các mẫu này rẻ hơn nhưng vẫn chưa vừa tiền rảnh hiện tại, không nói là hợp "
-    "ví. "
+# No money figure of the wallet here: @muasam's message is not private. The fit sentence is chosen in code
+# (room._turn_alternatives): given as a condition, Claude wrote "chưa vừa tiền rảnh" for options that had passed the
+# wallet check, right before @taichinh confirmed one of them (real retest 01/12).
+TASK_COUNTER_LIGHTER = (
+    "Nghe @taichinh báo chưa đủ tiền mặt ngay, chủ động gợi ý các mẫu cùng loại nhẹ ví hơn hẳn {product}. {fit} "
     "Mẫu nào price_seen_only_on_comparison_site là true thì nói giá thấy qua trang so sánh, cần xác nhận. "
     "Không khen cấu hình hay chất lượng: facts không có thông tin đó."
 )
+FIT_PASSED = "Các mẫu này đã qua phép kiểm ví của @taichinh; @taichinh sẽ xác nhận mẫu đầu tiên."
+FIT_FAILED = "Các mẫu này rẻ hơn nhưng vẫn chưa vừa tiền rảnh hiện tại: nói rõ như vậy, không nói là hợp ví."
 TASK_VERIFY_ALTERNATIVE = (
     "Kiểm tra ví cho mẫu thay thế {item} ({price}). Chỉ dựa trên facts tài chính, không nhắc đổi trả hàng."
 )

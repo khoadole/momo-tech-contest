@@ -2,9 +2,12 @@
 (RoomState), and the single-purpose handlers (watchlist, compare, cheaper). No HTTP or storage setup here."""
 import json
 import re
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .constants import (
@@ -15,7 +18,9 @@ from .constants import (
 # Picked on 01/12 from the evidence sweep so a first-time user sees each kind of answer (default persona nhanvien):
 # every gate passed ("Mua ngay"), a pasted link (link check + wallet counter-offer), missing evidence ("Cần kiểm thêm"
 # twice: comparison-site price; too few reviews), and the pay-later questions. Re-check after the dataset changes.
-EXAMPLES = ["tai nghe xiaomi redmi buds 6",
+# The first one was "tai nghe xiaomi redmi buds 6" until the retest fixes of 01/12: its "Mua ngay" came from a Buds 6
+# Play listing at 302.000đ, and the plain Buds 6 is seen only on websosanh.
+EXAMPLES = ["tai nghe airpods 4",
             "https://tiki.vn/tai-nghe-bluetooth-true-wireless-sony-wf-1000xm5-hang-chinh-hang-p271312499.html",
             "iphone 15 128gb", "tai nghe sony wh-1000xm5 có nên mua không?",
             "airpods pro 2 trả sau 3 tháng được không", "@taichinh nếu trả sau thì sao?"]
@@ -63,6 +68,23 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
 def _check(ctx: "ChatContext", price: int, category: str | None) -> finance.FinanceVerdict:
     """finance.check with the request's persona, payment plan and strategy."""
     return finance.check(price, ctx.persona, ctx.payment, ctx.months, strategy=ctx.strategy, category=category)
+
+
+HEARTBEAT_S = 6  # seconds between progress lines while a live read runs (the web proxy drops a silent stream)
+_LIVE_POOL = ThreadPoolExecutor(8, thread_name_prefix="live")
+
+
+def _with_progress(fn: Callable[[], Any], label: str) -> Generator[dict, None, Any]:
+    """Run fn in a worker thread and return its result; while it runs, yield a progress line every HEARTBEAT_S seconds.
+    Real retest 01/12: with Shopee and Lazada both live a turn took 30+ s, and the web proxy cut two answers after the
+    first progress line."""
+    t0 = time.monotonic()
+    fut = _LIVE_POOL.submit(fn)
+    while True:
+        try:
+            return fut.result(timeout=HEARTBEAT_S)
+        except FutureTimeout:
+            yield {"progress": f"{label} ({int(time.monotonic() - t0)} giây)"}
 
 
 def _recommend(ctx: "ChatContext", data: dict) -> shop.Card:
@@ -584,7 +606,8 @@ class RoomState:
         if self.alt_budget_cap is not None:
             task = prompts.TASK_COUNTER_WITHIN_CAP.format(cap=_vnd(self.alt_budget_cap))
         else:
-            task = prompts.TASK_COUNTER_LIGHTER.format(safe=_vnd(max(0, self.fin.safe_to_spend)), product=self.card.query)
+            task = prompts.TASK_COUNTER_LIGHTER.format(
+                product=self.card.query, fit=prompts.FIT_PASSED if self.passed_alts else prompts.FIT_FAILED)
         return [_advisor_alts_msg(self.ctx, self.card, self.active_alternatives, self.alt_budget_cap, task,
                                   transcript=self.transcript, wallet_ok=bool(self.passed_alts))]
 
@@ -790,7 +813,8 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             site = ("Shopee" if "shopee" in link else "Lazada") if link else None
             yield {"progress": f"Đang đọc trang {site} bạn gửi (thường 10-20 giây)" if link and not query else
                    f"Đang đọc giá Shopee, Lazada cho “{(query or ask)[:60]}” (thường 10-20 giây)"}
-            resp = live.fetch(ask)
+            resp = yield from _with_progress(lambda: live.fetch(ask), f"Vẫn đang đọc trang {site} bạn gửi" if link
+                                             else "Vẫn đang đọc giá Shopee, Lazada")
             if link and not query:  # a link whose words name nothing known: try the title the service read on the page
                 query = shop.resolve(resp.get("query") or "")
             if query:

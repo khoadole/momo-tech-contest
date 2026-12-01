@@ -158,6 +158,28 @@ def test_link_progress_and_service_title_fallback(monkeypatch, tmp_path):
     assert any(e["label"] == "Tin bán trong link" and "iPhone 16" in e["value"] for e in product["evidence"])
 
 
+def test_a_slow_live_read_keeps_the_stream_talking(monkeypatch, tmp_path):
+    """Real retest 01/12, round 2: Shopee + Lazada took 30+ s and the web proxy cut the answer after the first line."""
+    import time as _time
+    monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path / "m.db"))
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    monkeypatch.setenv("ENABLE_LIVE_PRICES", "1")
+    monkeypatch.setenv("PRICE_SERVICE_URL", "http://127.0.0.1:8300")
+    monkeypatch.setenv("PRICE_SERVICE_TOKEN", "test-token")
+    monkeypatch.setattr(room, "HEARTBEAT_S", 0.05)
+
+    def slow(text):
+        _time.sleep(0.3)
+        return {"query": text, "offers": [], "reviews": [], "sources": {"shopee": {"status": "empty", "n": 0},
+                                                                          "lazada": {"status": "empty", "n": 0}}}
+
+    monkeypatch.setattr(live, "fetch", slow)
+    lines = [json.loads(x) for x in TestClient(api.app).post(
+        "/api/chat/stream", json={"session_id": "hb", "message": "iphone 16 128gb"}).text.splitlines() if x]
+    beats = [x["progress"] for x in lines if x.get("progress", "").startswith("Vẫn đang đọc giá Shopee, Lazada")]
+    assert len(beats) >= 2 and any("card" in x for x in lines)
+
+
 def test_source_gap_words():
     assert evidence.source_gap_vi("lazada", {"status": "paused", "n": 0}) == "Lazada đang tạm dừng, chưa so được giá ở đó"
     assert evidence.source_gap_vi("shopee", {"status": "ok", "n": 0, "unpriced": 1}) == \
