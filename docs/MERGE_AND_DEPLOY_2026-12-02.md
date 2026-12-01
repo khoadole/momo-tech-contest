@@ -1,6 +1,29 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
-## Trạng thái mới nhất (01/12, chiều): thêm giá trên trang chuỗi bán lẻ, lọc đánh giá, bảo hành
+## Trạng thái mới nhất (01/12, 13:40): chỉ còn một bản, web 3200 của Khoa
+
+Khuy chốt 01/12: gộp hết vào bản của Khoa và chỉ chạy một bản. Trước đó tài liệu này ghi "không đụng bản 8200 của
+Khoa"; quy tắc đó không còn áp dụng.
+
+- **Link dùng và nộp:** `http://100.80.63.84:3200` (máy trong cùng tailnet). Mở lại trang thì nhấn Ctrl+Shift+R.
+- **Code:** thư mục của Khoa `/home/cxview/data/khoa.do/randomshit/momo-tech-contest`, fast-forward 79b75ee lên
+  `main` 28d0262 (cây làm việc sạch trước khi kéo). 379 test qua trên máy 84.
+- **Cấu hình:** thêm 4 dòng vào cuối `engine/.env` của Khoa: `ENABLE_LIVE_PRICES=1`, `PRICE_SERVICE_URL`,
+  `PRICE_SERVICE_TOKEN` (service giá mới của Khuy) và `ENABLE_RETAIL_PAGES=1`. Bản `.env` cũ lưu ở
+  `engine/.env.bak-2026-12-01` (git bỏ qua).
+- **Tiến trình:** engine 8200 ở tmux `momo-engine`, web 3200 ở tmux `momo-web`, cùng lệnh Khoa vẫn dùng:
+  `uv run uvicorn momo_agent.api:app --host 127.0.0.1 --port 8200 --env-file .env` và
+  `npx next start -H 100.80.63.84 -p 3200` (node v22 của nvm, web đã build lại vì `next.config.ts` đổi).
+- **Bản thử 8201/3201 đã tắt** (tmux `huy-engine`, `huy-web`). Các mục bên dưới nhắc 8201/3201 là lịch sử.
+- **Đã kiểm qua 3200 từ laptop (13:38-13:40):**
+  - "iphone 12 mini" giờ hỏi Shopee và Lazada trực tiếp (64 và 40 tin) thay vì câu cũ "bản thử mới quét 150 món".
+    Kết luận vẫn là "Chưa đủ dữ liệu", vì cả 104 tin đều là phụ kiện hoặc máy khác.
+  - "tai nghe airpods 4" ra "Mua ngay" ở Hoàng Hà 2.990.000đ, giá đọc trên trang chuỗi bán lẻ.
+  - `web/e2e/flow.py`: desktop và mobile đạt.
+- **Quay lại bản cũ nếu cần:** `git checkout 79b75ee`, chép `engine/.env.bak-2026-12-01` đè lên `engine/.env`, build
+  lại web, rồi khởi động lại hai tmux trên.
+
+## Trạng thái (01/12, chiều): thêm giá trên trang chuỗi bán lẻ, lọc đánh giá, bảo hành
 
 - **Service giá mới của Khuy, `/v1/status` lúc 12:58:** Shopee `ok` (lần đọc gần nhất 12:39), Lazada `ok` (12:45),
   extension đang kết nối, cảnh báo Telegram bật. Trong các lần chạy thật 11:22-12:57, Shopee trả 51-64 tin mỗi câu, và
