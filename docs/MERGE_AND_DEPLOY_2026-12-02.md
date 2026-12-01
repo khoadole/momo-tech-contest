@@ -1,5 +1,19 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
+## Trạng thái mới nhất (01/12, ~10:30): giá trực tiếp BẬT, dùng service mới của Khuy
+
+- Khuy dựng service cào Shopee + Lazada mới, gọi qua Tailscale `http://100.77.135.71:8300` (`192.168.1.29:8300` chỉ
+  trong Wi-Fi của máy đó). Engine thử 8201 trên máy 84 trỏ sang service này, `ENABLE_LIVE_PRICES=1`, token riêng của
+  service mới nằm trong `~/Documents/huy.khanh/momo-run/live.env` (quyền 600). Cấu hình cũ (service máy 84) lưu ở
+  `live.env.84-service`.
+- Code chạy: `main` 997c0f0 (gồm commit 79b75ee của GadGadGad). 306 test trên máy 84; web build lại.
+- Thử thật qua cổng 3201: "iphone 16 128gb" (Shopee 63 tin trong 10,5 giây), "máy giặt lg 9kg" (bot hỏi lại mẫu nào vì
+  không có số model), "máy giặt lg fv1409s4w" (chỉ thấy gioăng và van linh kiện: "Chưa đủ dữ liệu"), e2e desktop và
+  mobile đạt với Claude Haiku.
+- Service mới: Lazada bị captcha ngay lần đầu rồi tạm dừng; cảnh báo Telegram đang tắt nên không ai được báo khi bị chặn.
+- Quay về service máy 84: `cp ~/Documents/huy.khanh/momo-run/live.env.84-service ~/Documents/huy.khanh/momo-run/live.env`
+  rồi khởi động lại tmux `huy-engine` như lệnh bên dưới.
+
 ## Trạng thái (01/12, 08:10, Khuy cho phép gộp, đẩy và chạy)
 
 - `main` trên GitHub: e589df6 lên edf67ed (fast-forward), nhánh `huy/bang-chung` cũng đã đẩy.
