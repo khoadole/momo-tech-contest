@@ -15,7 +15,7 @@
 - **Giá trên trang chuỗi bán lẻ** (`ENABLE_RETAIL_PAGES=1`, gói `engine/src/momo_agent/retail/`, bản đồ
   `dataset/retail_pages.jsonl`): chi tiết ở `docs/EVIDENCE_GATES.md`, mục "Retailer pages".
   - **Bản đồ:** 110 giá đã xác nhận trên trang cho 37 trên 150 món, ở 7 site.
-  - **Máy 84** đang chạy `main` 1075932 với `ENABLE_RETAIL_PAGES=1` trong `momo-run/live.env`; 377 test qua. Từ
+  - **Máy 84** đang chạy `main` 54c9c1f (luật Khuy chốt chiều 01/12, xem `docs/EVIDENCE_GATES.md` mục cuối; 378 test) với `ENABLE_RETAIL_PAGES=1` trong `momo-run/live.env`; 377 test qua. Từ
     1075932: lời @taichinh do Claude viết cũng qua bộ kiểm của code (số tiền phải có trong dữ kiện, không hứa "không ảnh
     hưởng" khi có phép kiểm ví trượt). Thử thật 3 câu với Claude Haiku: 9 lần gọi, 1 lời bị chặn và thay bằng câu
     viết theo luật. Shop từng rao một món rẻ bất thường được nhớ 24 giờ cho món đó.

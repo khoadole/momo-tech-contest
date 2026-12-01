@@ -150,3 +150,15 @@ unknown, "Hỏi rõ bảo hành" is added to what the user can check.
 - the 12 s wait for retailer pages;
 - the ad and complaint patterns;
 - the 700-request cap of the one-off map run.
+
+## Khuy's rule decisions (01/12, after the real tests)
+
+- A review of 3★ or less at the chosen seller that says the goods were fake, used or came without a warranty card
+  blocks "Mua ngay": the card says "Cần kiểm thêm" and quotes the review. On the 150 products, 2 cards leave
+  "Mua ngay".
+- A model the bot picked itself never reaches "Mua ngay". This is the case when the user typed no model number and the
+  bot took the one matching product of its data ("nồi chiên philips" -> HD9252). The card names the guess.
+- A Shopee search-card price stays a confirmed price; the card says it was read on the search page.
+- The free-cash figure stays in @muasam's counter-offer, because the room is the user and the two bots.
+- Also from 01/12, not a decision: @taichinh's Claude text gets the same code check as @muasam's. Every money amount
+  must be in the facts, and there is no "không ảnh hưởng" promise when a wallet check failed.
