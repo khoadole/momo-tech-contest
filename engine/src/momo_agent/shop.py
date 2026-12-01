@@ -115,6 +115,12 @@ def _word_size_codes(name: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def model_numbers(name: str) -> set[str]:
+    """Model numbers in a product name: numbered tokens and codes, minus word-plus-size pairs ("lg 9kg" names a brand
+    and a size, not a model). Empty means the name does not pin down one product."""
+    return attrs(name).digits - set(_word_size_codes(name))
+
+
 def match(anchor: str, other: str) -> str:
     """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'."""
     a, b = attrs(anchor), attrs(other)

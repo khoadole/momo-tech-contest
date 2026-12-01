@@ -94,17 +94,30 @@ def test_a_product_outside_the_dataset_is_answered_from_live_rows(monkeypatch, t
                    sp(3, name="Vỏ bọc máy giặt LG 9kg chống bụi", price=120_000)],
                   [{"source": "shopee", "product_id": "sp1", "rating": 5, "content": t} for t in GOOD])
     enable(monkeypatch, lambda text: resp)
-    assert shop.resolve("máy giặt lg 9kg") is None  # not one of the 150 crawled products
+    assert shop.resolve("máy giặt lg fv1409s4w") is None  # not one of the 150 crawled products
     c = TestClient(api.app)
-    lines = [json.loads(x) for x in c.post("/api/chat/stream", json={"session_id": "lv", "message": "máy giặt lg 9kg",
+    ask = "máy giặt lg fv1409s4w 9kg"
+    lines = [json.loads(x) for x in c.post("/api/chat/stream", json={"session_id": "lv", "message": ask,
                                                                      "persona": "giadinh"}).text.splitlines() if x]
     assert "Shopee" in lines[0]["progress"]  # the status line comes first...
     card = next(m["card"] for m in lines if "card" in m)
-    assert card["query"] == "may giat lg 9kg" and card["best"]["source"] == "shopee"
+    assert card["query"] == "may giat lg fv1409s4w 9kg" and card["best"]["source"] == "shopee"
     assert card["reviews"]["n"] == 3 and "Vỏ bọc" not in json.dumps(card["offers"], ensure_ascii=False)
-    msgs = c.post("/api/chat", json={"session_id": "lv2", "message": "máy giặt lg 9kg"}).json()["messages"]
+    msgs = c.post("/api/chat", json={"session_id": "lv2", "message": ask}).json()["messages"]
     assert all("progress" not in m for m in msgs) and any("card" in m for m in msgs)  # ...and never a chat message
     assert all("progress" not in t["summary"] for t in api.SESSIONS["lv"]["recent_turns"])
+
+
+def test_no_model_number_asks_which_model_instead_of_comparing(monkeypatch, tmp_path):
+    """Real service 01/12: "máy giặt lg 9kg" matched 53 listings of different models; comparing them misleads."""
+    monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path / "m.db"))
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    resp = answer([sp(1), sp(2, name="Máy giặt LG AI DD 9kg FB1209S6W", price=6_990_000),
+                   sp(3, name="Máy giặt LG cửa trên 9kg T2109VSAB", price=4_980_000)])
+    enable(monkeypatch, lambda text: resp)
+    msgs = TestClient(api.app).post("/api/chat", json={"session_id": "lv4", "message": "máy giặt lg 9kg"}).json()["messages"]
+    assert msgs[0]["headline"].startswith("Bạn muốn mẫu nào?") and "card" not in msgs[0]
+    assert "T2109VSAB" in msgs[0]["points"][0]  # shows models it saw, cheapest first
 
 
 def test_nothing_live_either_says_so(monkeypatch, tmp_path):

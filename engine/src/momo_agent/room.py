@@ -294,6 +294,25 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False) 
     return _note("advisor", f"Mình chưa có dữ liệu cho “{label}” (bản thử mới quét {shop.product_count()} món).", points)
 
 
+def _ask_model(product_text: str, query: str, data: dict) -> dict:
+    """Live rows found, but the request names no model: ask which one instead of comparing different models."""
+    seen, names = set(), []
+    for o in sorted(data["offers"], key=lambda o: o.get("price") or 0):
+        if shop.match(query, o["name"]) == "DIFFERENT":
+            continue
+        name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)", " ", o["name"])).strip()[:70]
+        key = shop.fold(name)[:40]
+        if key not in seen:
+            seen.add(key)
+            names.append(name)
+        if len(names) == 3:
+            break
+    srcs = ", ".join(evidence.source_vi(s) for s, v in data["sources"].items() if v.get("n"))
+    return _note("advisor", f"Bạn muốn mẫu nào? “{product_text[:50]}” trên {srcs} có nhiều mẫu khác nhau, giá khác nhau.",
+                 [f"Ví dụ: {'; '.join(names)}." if names else "Mình chưa lọc được mẫu nào.",
+                  "Gõ tên kèm số model (hoặc dán link Shopee, Lazada) để mình so đúng một sản phẩm."])
+
+
 def _wallet_overview(persona: finance.Profile, strategy: str) -> dict:
     """@taichinh answer to a general money question with no product: what is safe to spend right now."""
     probe = finance.check(1, persona, strategy=strategy)  # a 1đ item: read the budget checks without a purchase
@@ -720,6 +739,12 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                 data = live.only(query, resp)
                 if not query or not live.has_offers(data):
                     yield _not_found(ctx, product_text, live_tried=True)
+                    return
+                if not link and not shop.model_numbers(query):
+                    # same rule as the dataset path: no model number, no price comparison. Seen 01/12 on the real
+                    # service: "máy giặt lg 9kg" matched 53 listings of different LG 9 kg models, and the card
+                    # compared their prices as if they were one product.
+                    yield _ask_model(product_text, query, data)
                     return
         elif query:
             data = shop.crawl(query)
