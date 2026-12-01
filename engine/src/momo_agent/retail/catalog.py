@@ -25,8 +25,10 @@ from typing import Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from .. import shop
-from . import pages, websearch
-from .config import load_config
+from . import candidates as review_queue  # not `candidates`: that name is this module's link matcher below
+from . import pages, sellers, websearch
+from .config import Site, load_config
+from .fetch import host_of
 
 CATALOG_DIR = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[4] / "dataset")) / "retail_catalog"
 PAGES_PER_SITE = 2  # matched pages opened per site in one chat (Claude đề xuất, chưa ai duyệt)
@@ -103,6 +105,8 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
     cfg = load_config()
     if not pages.enabled():
         return [], {"status": "disabled", "n": 0}
+    if category in sellers.NON_TECH and websearch.enabled():
+        return _open_rows(query, category, same)
     cat = catalog()
     enabled_ids = cfg.enabled_ids()
     w_links, w_status = [], None
@@ -123,7 +127,16 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
             todo.append((cfg.site(sid), found))
         else:
             sites[sid] = "no_page"
+    rows = _read(todo, query, category, same, sites)
+    read_at = min((cat[s]["read_at"] or "" for s in on if s in cat), default="") or None
+    return rows, {"status": "ok", "n": len(rows), "sites": {s: sites[s] for s in on if s in sites},
+                  "catalog_read_at": read_at, **extra}
 
+
+def _read(todo: list[tuple[Site, list[str]]], query: str, category: Optional[str], same: Callable[[str, str], bool],
+          sites: dict[str, str]) -> list[dict]:
+    """Read each site's pages in parallel (one thread per site, stop at the first page that settles it) within
+    LIVE_TIMEOUT_S; the page status of each site goes into `sites`, the offer rows of the "ok" pages are returned."""
     def one(urls: list[str]) -> dict:
         page = {"status": "no_page"}
         for url in urls:
@@ -143,6 +156,36 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
         sites[site.id] = page["status"]
         if page["status"] == "ok":
             rows.append(pages.offer_row(site, query, category, page, live=True))
-    read_at = min((cat[s]["read_at"] or "" for s in on if s in cat), default="") or None
-    return rows, {"status": "ok", "n": len(rows), "sites": {s: sites[s] for s in on if s in sites},
-                  "catalog_read_at": read_at, **extra}
+    return rows
+
+
+def _open_rows(query: str, category: str, same: Callable[[str, str], bool]) -> tuple[list[dict], dict]:
+    """The open path (Khuy 01/12, A+B), for the non-tech categories: one open web search, the top result URLs kept
+    only when a seller reviewed for `category` (sellers.py) owns them, at most PAGES_PER_SITE pages per seller; hosts
+    nobody reviewed go to the review queue (candidates.py), never to the card. Only a tier A seller counts as
+    "official" (brand store, listed by the brand, or audited national chain). Status: {"status", "n", "sites",
+    "web_search": {..., "kept": urls kept, "unknown": unreviewed hosts}, "mode": "open"}."""
+    if not sellers.sites_for(category):
+        return [], {"status": "no_sellers", "n": 0, "mode": "open"}  # no paid search when nothing could be kept
+    links, w_status = websearch.search_open(query)
+    by_site: dict[str, tuple[Site, list[str]]] = {}
+    unknown: list[str] = []
+    for url in links:
+        site = sellers.site_for(url, category)
+        if site is not None:
+            urls = by_site.setdefault(site.id, (site, []))[1]
+            if len(urls) < PAGES_PER_SITE:
+                urls.append(url)
+            continue
+        host = host_of(url)
+        if host and not review_queue.skipped(host) and host not in unknown:
+            unknown.append(host)
+    for host in unknown:
+        review_queue.record(host, category, query)
+    web = {**w_status, "kept": sum(len(u) for _, u in by_site.values()), "unknown": len(unknown)}
+    sites: dict[str, str] = {}
+    rows = _read(list(by_site.values()), query, category, same, sites)
+    tier = {s.id: s.tier for s, _ in by_site.values()}
+    for r in rows:
+        r["official"] = str(tier.get(r["source"], "")).startswith("A")
+    return rows, {"status": "ok", "n": len(rows), "sites": sites, "web_search": web, "mode": "open"}
