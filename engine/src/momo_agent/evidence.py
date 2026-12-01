@@ -93,6 +93,15 @@ def source_gap_vi(src: str, info: dict) -> str | None:
     return f"{name} {SOURCE_STATUS_VI.get(st, st)}, chưa so được giá ở đó"
 
 
+def retail_checked_vi(info: dict | None) -> str | None:
+    """What each trusted retailer's page said for this product ("CellphoneS (hết hàng), FPT Shop (không có trang bán
+    mẫu này)"); None when that source did not run. Used by the card's reason and the not-found reply."""
+    sites = (info or {}).get("sites") or {}
+    if not sites:
+        return None
+    return ", ".join(f"{source_vi(s)} ({RETAIL_PAGE_VI.get(st.split(' ')[0], st)})" for s, st in sites.items())
+
+
 def ev(label: str, value: str, source: str | None = None, url: str | None = None, as_of: str | None = None) -> dict:
     """One evidence item; empty fields are left out so the UI shows only what is known."""
     item = {"label": label, "value": value}

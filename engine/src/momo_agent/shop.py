@@ -805,6 +805,10 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     if not same:
         reason = ("Chỉ thấy tin bán giá thấp bất thường, không có nơi bán đáng tin." if junk
                   else "Không tìm thấy nơi bán nào khớp đúng sản phẩm và biến thể.")
+        # the trusted retailers looked at, page by page (01/12: the reply for "iphone 12 mini" named only Shopee and
+        # Lazada, so the user could not tell that CellphoneS said out of stock and MediaMart's page was gone)
+        if seen := evidence.retail_checked_vi(data.get("sources", {}).get("retail")):
+            reason += f" Trang các chuỗi bán lẻ uy tín: {seen}."
         return _stop(card, "match", reason)
 
     # [03]: Price: most trusted seller group first, then the cheapest; a price read on the seller's own page wins

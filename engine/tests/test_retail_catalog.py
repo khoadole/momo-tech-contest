@@ -80,6 +80,22 @@ def test_rows_say_what_each_site_gave_and_only_a_page_price_counts(monkeypatch, 
     assert len([u for u in opened if "hoanghamobile" in u]) == 1  # out of stock is an answer: no second page
 
 
+def test_the_reason_names_what_each_retailer_page_said_when_nothing_matches():
+    """Real run 01/12 14:09: for "iphone 12 mini" CellphoneS said out of stock and MediaMart's page was gone, but the
+    reply only spoke of Shopee and Lazada."""
+    case = {"id": "sp1", "source": "shopee", "name": "Ốp lưng iPhone 12 Mini da chống sốc", "price": 129_999,
+            "seller": "shop A", "url": "https://shopee.vn/op-i.1.1"}
+    card = shop.recommend({"query": "iphone 12 mini", "category": None, "offers": [case], "reviews": [],
+                           "sources": {"shopee": {"status": "ok", "n": 1},
+                                       "retail": {"status": "ok", "n": 0, "sites": {"cellphones": "out_of_stock",
+                                                                                    "mediamart": "http_404",
+                                                                                    "fptshop": "no_page"}}},
+                           "fetched_at": None})
+    assert card.verdict == "CHUA_DU_DU_LIEU"
+    assert card.reasons[-1].endswith("Trang các chuỗi bán lẻ uy tín: CellphoneS (hết hàng), MediaMart (trang không "
+                                     "còn), FPT Shop (không có trang bán mẫu này).")
+
+
 def test_off_by_default_and_no_lists_mean_no_request(monkeypatch, tmp_path):
     monkeypatch.setattr(pages, "read_page", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no request")))
     assert catalog.rows_for("iphone 12 mini", None, shop.page_is_product) == ([], {"status": "disabled", "n": 0})

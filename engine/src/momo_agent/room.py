@@ -399,11 +399,8 @@ def _live_status_vi(sources: dict) -> str:
 def _retail_checked_vi(info: dict | None) -> str | None:
     """Which trusted retailers were looked at for an off-list product and what each one's page said ("CellphoneS
     (hết hàng), FPT Shop (không có trang bán mẫu này)"); None when that source did not run."""
-    sites = (info or {}).get("sites") or {}
-    if not sites:
-        return None
-    said = [f"{evidence.source_vi(s)} ({evidence.RETAIL_PAGE_VI.get(st.split(' ')[0], st)})" for s, st in sites.items()]
-    return f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {', '.join(said)}."
+    said = evidence.retail_checked_vi(info)
+    return f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {said}." if said else None
 
 
 def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None,
