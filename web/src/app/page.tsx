@@ -46,8 +46,9 @@ type Msg = {
   finance?: Finance;
   alternatives?: Alternative[];
   max_budget?: number | null;
+  wallet_ok?: boolean | null;  // true: passed @taichinh's wallet check; false: none did (cheaper, still not fitting)
 };
-type Persona = { 
+type Persona = {
   name: string; income: number; payday: number;
   balance: number; safe_to_spend?: number;
   goal: { name: string; target: number; saved: number; monthly: number };
@@ -1310,7 +1311,8 @@ function Message({
           />
         )}
         {m.alternatives && m.alternatives.length > 0 && (
-          <AlternativesBox alternatives={m.alternatives} maxBudget={m.max_budget} onPick={onPick} disabled={disabled} />
+          <AlternativesBox alternatives={m.alternatives} maxBudget={m.max_budget} walletOk={m.wallet_ok} onPick={onPick}
+            disabled={disabled} />
         )}
       </div>
     </div>
@@ -1320,18 +1322,24 @@ function Message({
 function AlternativesBox({
   alternatives,
   maxBudget,
+  walletOk,
   onPick,
   disabled,
 }: {
   alternatives: Alternative[];
   maxBudget?: number | null;
+  walletOk?: boolean | null;
   onPick: (t: string) => void;
   disabled: boolean;
 }) {
+  // "vừa ngân sách" only when they fit: the lighter fallback list did not pass the wallet check (real retest 01/12)
+  const title = walletOk === false
+    ? "Mẫu cùng loại rẻ hơn (vẫn chưa vừa tiền rảnh hiện tại)"
+    : maxBudget ? `Gợi ý thay thế vừa ngân sách (≤ ${vnd(maxBudget)})` : "Gợi ý thay thế rẻ hơn";
   return (
     <div className="mt-3 rounded-[var(--radius-card)] border border-rule bg-paper-2 px-3.5 py-3 text-xs">
       <p className="mb-2 flex items-center justify-between gap-2 font-medium text-ink">
-        <span>Gợi ý thay thế vừa ngân sách{maxBudget ? ` (≤ ${vnd(maxBudget)})` : ""}</span>
+        <span>{title}</span>
         <span className="text-[11px] font-normal text-ink-3">Bấm tên món để xem chi tiết</span>
       </p>
       <ul className="flex flex-col gap-1.5">

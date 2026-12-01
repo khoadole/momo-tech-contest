@@ -62,3 +62,41 @@ of accessory or variant listings). After: Mua ngay 27, Cần kiểm thêm 120, C
 reasons for "Cần kiểm thêm": the cheapest official price is seen only on websosanh (74), fewer than 3 content reviews
 of the matched listings, and review samples that disagree with the platform. Shopee/Lazada data with confirmed prices
 and reviews lowers this; lowering the gates does not.
+
+## Real retest of 01/12 and what changed
+
+**Run:** 9 questions through web 3201 -> engine 8201 -> Khuy's new price service (machine 84, live prices on). An audit
+compared each answer with the raw service data and the rules above. The fixes are covered by
+`engine/tests/test_retest_0112.py`. All rules below were picked by Claude on 01/12 and have not been reviewed by the team.
+
+- **Match.** These are no longer counted as the product:
+  - display and demo units ("[HTB]", "demo" in the title or the link);
+  - "Likenew", "Kích t12" and "2nd" units ("2nd Gen" still counts);
+  - Canadian iPhones (VC/A). ZP/A stays: official Vietnamese AirPods carry it;
+  - ear pads, tips, silicone covers, straps and camera-lens glass sold under the product's model code;
+  - "Play" and "Active" right after the model number: "Redmi Buds 6 Play" is not "Redmi Buds 6".
+
+  "5G" in a title is the network, not a size. On the 150 products, three cards changed: Redmi Buds 6, Smart Band 9 and
+  Switch OLED had mixed in these editions or used units. The verdicts are now Mua ngay 27, Cần kiểm thêm 120 and Chưa đủ
+  dữ liệu 3. The labeled pairs went from 0.832 to 0.839, still with 3 false "same". That is a fit number: the rules were
+  tuned on those pairs.
+- **Same-shop rule.** When a Shopee shop lists the product abnormally cheap, its other listings of that product are set
+  aside too. The shop is identified by the shop id in the link; official stores are exempt. Real case: a washer at
+  4.980.000đ was excluded, but its 6.497.857đ copy from the same shop had become the best price.
+- **Price wording.**
+  - "Lowest confirmed price" now always names its seller group ("trong nhóm nơi bán chính hãng").
+  - A cheaper confirmed price at a less trusted seller is shown as such, but never chosen.
+  - An unverified seller is never called "nơi đáng tin".
+  - A price read from a Shopee search card says so, instead of "read on the seller's page".
+- **Sources.** A paused, blocked or captcha'd site is reported with its status ("Lazada đang tạm dừng, chưa so được giá
+  ở đó"), never as "no listing". A page read without a price is counted as unpriced. One function
+  (`evidence.source_gap_vi`) feeds the caveats, the not-found reply and the facts Claude phrases from.
+- **User's link.** A link that the link check flags (yellow) is never suggested as one to open. The card says not to buy
+  or enter information through it. A Shopee or Lazada link is matched to its listing by item id. When the link's own
+  words name nothing known, the product title the service read on the page is tried instead.
+- **Product step.** When the user gave no model number and the bot took the one matching product in its data ("nồi
+  chiên philips" -> HD9252), the step is `warn` and says so. It is display only: whether a guessed model may still reach
+  "Mua ngay" is open for Khuy.
+- **Alternatives.** Alternatives are labeled with the listing's own name, not the dataset query. A price seen only on
+  websosanh says so. When none passed the wallet check, the text says they are cheaper but still do not fit, and
+  @muasam's prompt no longer carries the free-cash figure.

@@ -66,11 +66,28 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng da
                        # spare parts, added 01/12 after the real price service matched "Gioăng ron cửa máy giặt LG
                        # FV1409S4W" (300.000đ) as the washer itself
                        r"|gioang|ron cua|ron cao su|van cap nuoc|van xa|linh kien|phu tung|bo mach|mach dieu khien"
-                       r"|day curoa|bom xa|ong xa|ong cap nuoc|cam bien|remote)\b")
+                       r"|day curoa|bom xa|ong xa|ong cap nuoc|cam bien|remote"
+                       # ear pads, tips and covers sold under the headphone's model code; camera-lens glass: added
+                       # after the real retest 01/12 ("1 Cặp Mút Đệm Tai Nghe Sony WH-1000XM5", "Kính Camera Dành Cho
+                       # Galaxy S25 Ultra", "AirPods Pro 2 Strap Case") where only the low-price rule caught them
+                       r"|cap mut|mut dem|dem mut|mieng dem|ear ?pads?|earmuffs?|nut boc|silicone|cover|strap|kinh camera)\b")
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
-USED = re.compile(r"\bcu\b|like new|\b9\d%|da qua su dung|trung bay|refurb|tan trang|\bcpo\b|\bkich hoat\b|ban cu")
-GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\block\b")
+# Edition words that name a different product only right after the model number: "Redmi Buds 6 Play" (330.000đ) and
+# "Redmi Buds 6 Active" (575.000đ) are not "Redmi Buds 6" (1.460.000đ), but "WH-1000XM5 Active Noise Cancelling" is.
+SUFFIX = {"play", "active"}
+# "htb" (hàng trưng bày) and "demo" mark display units (real retest 01/12: "[HTB] Điện thoại iPhone 16 128GB" at
+# Nguyễn Kim was the confirmed fallback price); "likenew" is a used phone
+USED = re.compile(r"\bcu\b|like ?new|\b9\d%|da qua su dung|trung bay|\bhtb\b|\bdemo\b|refurb|tan trang|\bcpo\b"
+                  r"|\bkich hoat\b|\bkich t\d|ban cu"  # "(Kích t12-giao ngay)": activated in December
+                  r"|(?<!gen )\b2nd\b(?! ?(gen|the he))")  # "Switch Oled 2nd" is second-hand; "2nd Gen" is not
+# Apple region codes of imported units: ll/a US, j/a Japan, za/a Singapore, vc/a Canada (vc/a added 01/12). Not zp/a:
+# official Vietnamese AirPods carry it (Nguyễn Kim "Airpods Pro 2 (MTJV3ZP/A)").
+# In a link only the display-unit words count: SEO slugs are long ("...da-kich-hoat-bao-hanh-dien-tu..." on Tiki
+# Trading's new S25 Ultra), and "cu" there is often "củ sạc"
+USED_IN_LINK = re.compile(r"\bdemo\b|\bhtb\b|trung bay|like ?new")
+GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\bvc/a\b|\block\b")
 SIZE = re.compile(r"(\d+(?:[.,]\d+)?)\s?(tb|gb|ml|l|kg|g|inch|cm|mah|w)\b")
+NETWORK = {"4g", "5g"}  # "Galaxy S25 Ultra 5G" names the network, not a 5 g size (made such titles VARIANT before 01/12)
 # generic words that describe the category, colour or listing, not the model
 STOP = set("""chinh hang vn a vna moi 100 nguyen seal dien thoai di dong may tai nghe cho danh voi va the khong day bluetooth wireless
 true loa chuot ban phim tinh laptop xach bang sac cu adapter cong usb type c o cung gan ngoai vong deo tay thong minh kem chong nang
@@ -98,16 +115,27 @@ def codes(folded: str) -> set[str]:
     return {a + b for a, b in CODE.findall(folded)}
 
 
-def attrs(name: str) -> Attrs:
+def _slug(url: str | None) -> str:
+    """The readable words of a listing link's path ("...-iphone-16-ultramarine-128gb-demo-a3287..."), folded."""
+    path = re.sub(r"^https?://[^/]+", "", url or "")
+    return re.sub(r"[-/_.]", " ", fold(unquote(path)))
+
+
+def attrs(name: str, url: str | None = None) -> Attrs:
+    """Attributes of a listing title; `url` adds the link's own words to the used / display-unit check."""
     f = fold(name)
-    sizes = {f"{float(n.replace(',', '.')):g}{u}" for n, u in SIZE.findall(f)}
+    sizes = {f"{float(n.replace(',', '.')):g}{u}" for n, u in SIZE.findall(f)} - NETWORK
     core = re.sub(r"\(.*?\)|\[.*?\]", " ", f)  # codes / promos in brackets are not the model name
     t = [x for x in tokens(core) if not SIZE.fullmatch(x)]
     model = {x for x in t if x not in STOP and x not in TIERS}
-    return Attrs(model=model, digits={x for x in model if any(c.isdigit() for c in x) and x not in {"4g", "5g"}}
+    edition = {w for prev, w, nxt in zip(t, t[1:], t[2:] + [""]) if w in SUFFIX and any(c.isdigit() for c in prev)
+               and not (w == "active" and nxt in ("noise", "anc"))}
+    return Attrs(model=model - edition, digits={x for x in model if any(c.isdigit() for c in x) and x not in NETWORK}
                  | {c for c in codes(core) if not SIZE.fullmatch(c)},
-                 tier={x for x in t if x in TIERS}, sizes=sizes, used=bool(USED.search(f)), grey=bool(GREY.search(f)),
-                 accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4])) or re.search(r"\b(danh )?cho\b", f) and ACCESSORY.search(f)))
+                 tier={x for x in t if x in TIERS} | edition, sizes=sizes,
+                 used=bool(USED.search(f) or (url and USED_IN_LINK.search(_slug(url)))), grey=bool(GREY.search(f)),
+                 accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4]))
+                                or re.search(r"\b(danh )?cho\b|\bfor\b", f) and ACCESSORY.search(f)))
 
 
 def _word_size_codes(name: str) -> dict[str, tuple[str, str]]:
@@ -126,9 +154,10 @@ def model_numbers(name: str) -> set[str]:
     return attrs(name).digits - set(_word_size_codes(name))
 
 
-def match(anchor: str, other: str) -> str:
-    """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'."""
-    a, b = attrs(anchor), attrs(other)
+def match(anchor: str, other: str, url: str | None = None) -> str:
+    """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'. `url`: the listing's link,
+    whose words also count for used / display units (Nguyễn Kim's demo iPhone says "-demo-" only in its link)."""
+    a, b = attrs(anchor), attrs(other, url)
     if a.accessory != b.accessory:
         return "DIFFERENT"
     bt = set(tokens(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(other)))) | set(tokens(other)) | codes(fold(other))
@@ -251,9 +280,9 @@ def _resolve(text: str) -> str | None:
     # category words ("tai nghe", "noi chien") don't identify a product, so they never count toward a match...
     words = all_words - STOP
     user_type = all_words & STOP - NON_TYPE
-    def model_key(ws):  # model numbers (not sizes, not long ids) + tier words must agree
+    def model_key(ws):  # model numbers (not sizes, not long ids) + tier and edition words must agree
         return ({w for w in ws if any(c.isdigit() for c in w) and not SIZE.fullmatch(w) and not (w.isdigit() and len(w) >= 5)},
-                {w for w in ws if w in TIERS})
+                {w for w in ws if w in TIERS or w in SUFFIX})
     ud, ut = model_key(words)
     best, score = None, 0.0
     for q in _queries().values():
@@ -547,13 +576,25 @@ def _stop(card: Card, failed_key: str, reason: str) -> Card:
     return card
 
 
+def market_ids(url: str | None) -> tuple[str, ...] | None:
+    """The shop and item ids in a Shopee link (slug form "...-i.<shop>.<item>" or "/product/<shop>/<item>"), or the item
+    id of a Lazada link ("-i<item>"); None for anything else. Two links to one listing can differ in every other part."""
+    m = re.search(r"shopee\.vn/(?:\S*?-i\.(\d+)\.(\d+)|product/(\d+)/(\d+))", url or "")
+    if m:
+        return ("shopee", m.group(1) or m.group(3), m.group(2) or m.group(4))
+    m = re.search(r"lazada\.vn/\S*?-i(\d+)", url or "")
+    return ("lazada", m.group(1)) if m else None
+
+
 def linked_offer(offers: list[dict], url: str | None) -> dict | None:
-    """The offer the user's link points at (same page link, or the same Tiki product id), or None if not crawled."""
+    """The offer the user's link points at (same page link, same Tiki product id, same Shopee/Lazada item), or None."""
     if not url:
         return None
     tiki_id = re.search(r"tiki\.vn/\S*?-p(\d+)\.html", url)
+    ids = market_ids(url)
     return next((o for o in offers if (o.get("url") and o["url"].split("?")[0] in url)
-                 or (tiki_id and o.get("source") == "tiki" and str(o.get("id")) == tiki_id.group(1))), None)
+                 or (tiki_id and o.get("source") == "tiki" and str(o.get("id")) == tiki_id.group(1))
+                 or (ids and market_ids(o.get("url")) == ids)), None)
 
 
 def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
@@ -563,10 +604,10 @@ def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
         r = min(junk, key=lambda r: r["price"])
         out.append(f"Có nơi rẻ {_vnd(r['price'])} ({r['seller']}), thấp bất thường so với mặt bằng; nguy cơ hàng giả, "
                    "cũ hoặc phụ kiện nên đã loại.")
-    missing = [evidence.source_vi(s) for s, v in data["sources"].items() if v.get("status") not in ("ok", "stale") or
-               not v.get("n")]
-    if missing:
-        out.append(f"Chưa có tin bán từ {', '.join(missing)} cho món này.")
+    # site by site: a paused or blocked site was not read, which is not the same as "no listing" (real retest 01/12)
+    gaps = [g for s, v in data["sources"].items() if (g := evidence.source_gap_vi(s, v))]
+    if gaps:
+        out.append("; ".join(gaps) + ".")
     stale = [f"{evidence.source_vi(s)} (đọc lúc {(v.get('stale_from') or '')[11:16]})" for s, v in data["sources"].items()
              if v.get("status") == "stale"]
     if stale:
@@ -576,12 +617,21 @@ def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
     return out
 
 
-def recommend(data: dict, user_offer_url: str | None = None) -> Card:
+GROUP_VI = {2: "nơi bán chính hãng", 1: "nơi bán uy tín", 0: "nơi bán chưa xác minh"}
+
+
+def shopee_shop(url: str | None) -> str | None:
+    ids = market_ids(url)
+    return ids[1] if ids and ids[0] == "shopee" else None
+
+
+def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool = False) -> Card:
     """Run the evidence-gated checks on one product's crawled data and return the decision card.
 
     Order: sources -> match -> price -> seller -> reviews -> verdict. A check with no usable evidence stops the chain
     ("Chưa đủ dữ liệu"). "Mua ngay" needs every check passed; otherwise the card says "Cần kiểm thêm" and lists what is
     missing in `card.missing`. Each check leaves one step in `card.steps` (evidence.py).
+    link_warning: linkcheck found scam signs in the user's link (yellow); the card then never tells them to open it.
     """
     q = data["query"]
     card = Card(verdict="CHUA_DU_DU_LIEU", query=q, coverage=data["sources"])
@@ -595,12 +645,13 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     rows = []
     for o in data["offers"]:
         rows.append({**{k: o.get(k) for k in ("id", "source", "name", "price", "url", "price_is_reference",
-                                              "rating", "review_count", "fetched_at")},
+                                              "rating", "review_count", "fetched_at", "price_from")},
                      # a Shopee/Lazada search card has no shop name: say so instead of printing None
                      "seller": o.get("seller") or f"shop chưa rõ tên trên {evidence.source_vi(o.get('source'))}",
                      # momo-price-service marks accessories by the first words ("phu kien ..."): a second opinion
                      # that can only take a listing out, never put one in
-                     "match": "DIFFERENT" if str(o.get("match_hint") or "").startswith("phu kien") else match(q, o["name"]),
+                     "match": "DIFFERENT" if str(o.get("match_hint") or "").startswith("phu kien")
+                     else match(q, o["name"], o.get("url")),
                      "trust": seller_trust(o), "official": is_official(o), "reasons": trust_reasons(o)})
     same = [r for r in rows if r["match"] == "SAME"]
     card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
@@ -620,8 +671,19 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
         if not new:
             break
         junk += new
-    card.excluded = [{"name": r["name"], "seller": r["seller"], "price": r["price"],
-                      "why": "giá thấp bất thường (nghi hàng giả/phụ kiện/cũ)"} for r in junk] + card.excluded
+    # A Shopee shop that lists this product abnormally cheap is not trusted for its other listings of it either (real
+    # retest 01/12: the shop whose 4.980.000đ washer was excluded also had a 6.497.857đ copy, exactly half the list
+    # price with no sales, and that copy became the "best price"). Keyed by the shop id in the link; official stores
+    # are exempt, since their junk row is usually a mis-matched accessory, not a copycat.
+    junk_shops = {k for r in junk if not r["official"] and (k := shopee_shop(r.get("url")))}
+    same_shop = [r for r in same if r not in junk and not r["official"] and shopee_shop(r.get("url")) in junk_shops]
+    for r in same_shop:
+        r["price_flag"] = "cùng shop với tin giá thấp bất thường"
+    card.excluded = ([{"name": r["name"], "seller": r["seller"], "price": r["price"],
+                       "why": "giá thấp bất thường (nghi hàng giả/phụ kiện/cũ)"} for r in junk]
+                     + [{"name": r["name"], "seller": r["seller"], "price": r["price"],
+                         "why": "cùng shop với một tin giá thấp bất thường"} for r in same_shop] + card.excluded)
+    junk += same_shop
     same = [r for r in same if r not in junk]
     card.steps.append(evidence.match_step(q, rows, same, junk))
     if not same:
@@ -639,12 +701,19 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
     confirmed = min((r for r in top if not r.get("price_is_reference")), key=lambda r: r["price"], default=None)
     best = confirmed if confirmed and confirmed["price"] <= cheapest["price"] * (1 + OTHER_SHOP_SAVING) else cheapest
     other = confirmed if best is not confirmed else (cheapest if cheapest is not best else None)
+    group = GROUP_VI[tier(best)]  # `other` comes from the same group, so "thấp nhất" is only true within it
+    # a confirmed price below the chosen group's, at a less trusted seller: shown, never chosen (real retest 01/12:
+    # "lowest confirmed price 22.990.000đ" was false next to a confirmed 21.990.000đ Shopee row)
+    ref = min((r["price"] for r in (best, other) if r is not None and not r.get("price_is_reference")),
+              default=best["price"])
+    lower = min((r for r in pool if tier(r) < tier(best) and not r.get("price_is_reference") and r["price"] < ref),
+                key=lambda r: r["price"], default=None)
     card.best = best
     cheapest_per_seller = {}
     for r in sorted(same, key=lambda r: r["price"]):  # unnamed shops are not one seller: key them by their link
         cheapest_per_seller.setdefault(r["seller"] if not r["seller"].startswith("shop chưa rõ tên") else r["url"], r)
     card.offers = list(cheapest_per_seller.values())[:8]
-    card.steps.append(evidence.price_step(best, same, other))
+    card.steps.append(evidence.price_step(best, same, other, group, lower, GROUP_VI[tier(lower)] if lower else None))
 
     # [04]: Seller
     card.steps.append(evidence.seller_step(best, best["reasons"], tier(best)))
@@ -680,12 +749,21 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
                      key=lambda r: (-tier(r), r["price"]), default=None)
 
     basis = [f"{len(same)} tin bán khớp đúng sản phẩm, giá giữa {_vnd(med)}"]
-    if user_offer_url and linked is None:
+    if user_offer_url and link_warning:
+        # real retest 01/12: for "shopee-sale.vn/iphone-16-128gb" the card said "open the link you sent" right after
+        # the link check flagged it as a fake Shopee site
+        card.missing.append("link bạn gửi có dấu hiệu lừa đảo (xem bước Soi link), nên bot không mở và không so giá "
+                            "với link đó")
+        card.next_checks.append("Đừng mua hay nhập thông tin qua link bạn gửi; tìm món này trong ứng dụng hoặc trang "
+                                "chính thức của sàn")
+    elif user_offer_url and linked is None:
         card.missing.append("chưa có dữ liệu của chính tin bán trong link bạn gửi (shop, giá), nên chưa so được link "
                             "đó với nơi khác")
         card.next_checks.append("Mở link bạn gửi, so shop và giá ở đó với nơi bot gợi ý bên dưới")
     elif linked is not None and mine is None:
-        why = ("giá thấp bất thường so với các tin khớp đúng, nguy cơ hàng giả, cũ hoặc phụ kiện" if linked_junk else
+        why = ("cùng shop với một tin giá thấp bất thường" if linked.get("price_flag") == "cùng shop với tin giá thấp "
+               "bất thường" else
+               "giá thấp bất thường so với các tin khớp đúng, nguy cơ hàng giả, cũ hoặc phụ kiện" if linked_junk else
                "khác biến thể (cũ, xách tay hoặc khác dung lượng)" if linked["match"] == "VARIANT" else
                "là sản phẩm khác hoặc phụ kiện")
         card.reasons.append(f"Tin trong link bạn gửi ({linked['seller']}, {_vnd(linked['price'])}) không được tính "
@@ -694,10 +772,12 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
         card.missing.append(f"giá chỉ thấy qua trang so sánh {evidence.source_vi(best.get('source'))}, chưa thấy trên "
                             "trang của nơi bán")
         card.next_checks.append(f"Mở trang {best['seller']} xem giá {_vnd(best['price'])} còn đúng không"
-                                + (f"; nếu không, giá đã xác nhận thấp nhất là {_vnd(other['price'])} tại "
-                                   f"{other['seller']}" if other is not None and not other.get("price_is_reference") else ""))
+                                + (f"; nếu không, giá đã xác nhận thấp nhất trong nhóm {group} là "
+                                   f"{_vnd(other['price'])} tại {other['seller']}"
+                                   if other is not None and not other.get("price_is_reference") else ""))
     else:
-        basis.append(f"giá {_vnd(best['price'])} đọc trên trang của {best['seller']}")
+        basis.append(f"giá {_vnd(best['price'])} đọc {evidence.price_read_vi(best)}"
+                     + ("" if best.get("price_from") == "search_card" else f" ({best['seller']})"))
     if not seller_ok:
         card.missing.append(f"{best['seller']} chưa có dấu hiệu là nơi bán chính hãng hay uy tín")
         card.next_checks.append("Xem shop có huy hiệu chính hãng (Mall, LazMall, Tiki Trading) và chính sách đổi trả "
@@ -740,14 +820,20 @@ def recommend(data: dict, user_offer_url: str | None = None) -> Card:
         card.verdict = "CAN_KIEM_THEM"
         card.reasons.append("Cần kiểm thêm: " + "; ".join(card.missing) + ".")
 
-    card.reasons.append(f"Giá tốt nhất ở nơi đáng tin: {_vnd(best['price'])} tại {best['seller']}"
+    # "nơi đáng tin" only for a seller that is one (real retest 01/12: an unverified Shopee shop was called that)
+    lead = (f"Giá tốt nhất ở {group}" if tier(best) >= 1 else f"Giá thấp nhất tìm được ({group})")
+    card.reasons.append(f"{lead}: {_vnd(best['price'])} tại {best['seller']}"
                         + (f" (thấy qua {evidence.source_vi(best.get('source'))}, cần xác nhận trên trang bán)"
                            if not price_ok else "") + ".")
     if other is not None and other.get("price_is_reference"):
         card.reasons.append(f"{other['seller']} báo {_vnd(other['price'])} qua {evidence.source_vi(other.get('source'))}, "
                             "chưa xác nhận trên trang bán.")
     elif other is not None:
-        card.reasons.append(f"Giá đã xác nhận trên trang bán thấp nhất: {_vnd(other['price'])} tại {other['seller']}.")
+        card.reasons.append(f"Giá đã xác nhận thấp nhất trong nhóm {group}: {_vnd(other['price'])} tại "
+                            f"{other['seller']}.")
+    if lower is not None:
+        card.reasons.append(f"Có giá đã xác nhận rẻ hơn ở {GROUP_VI[tier(lower)]}: {_vnd(lower['price'])} tại "
+                            f"{lower['seller']}; bot không chọn vì nơi bán kém tin cậy hơn.")
     card.reasons.append(f"{len(same)} tin bán khớp đúng sản phẩm; giá giữa {_vnd(med)}.")
     if enough_reviews:
         low = rv["labels"].get("LOW_INFO", 0) + rv["labels"].get("SUSPICIOUS", 0)
@@ -875,7 +961,7 @@ def find_alternatives(
             candidate_subtype = _product_subtype(f"{candidate_query} {offer['name']}")
             if candidate_subtype != current_subtype:
                 continue
-        if match(candidate_query, offer["name"]) != "SAME":
+        if match(candidate_query, offer["name"], offer.get("url")) != "SAME":
             continue
         grouped.setdefault(candidate_query, []).append(offer)
     

@@ -65,12 +65,20 @@ def _check(ctx: "ChatContext", price: int, category: str | None) -> finance.Fina
     return finance.check(price, ctx.persona, ctx.payment, ctx.months, strategy=ctx.strategy, category=category)
 
 
+def _recommend(ctx: "ChatContext", data: dict) -> shop.Card:
+    """shop.recommend on the session's data and link; a link with scam signs is never offered as one to open."""
+    url = ctx.session.get("url")
+    report = linkcheck.check_message(url) if url else None
+    return shop.recommend(data, url, link_warning=report is not None and report.level in ("yellow", "red"))
+
+
 def _card_steps(ctx: "ChatContext", card: shop.Card) -> list[dict]:
     """The whole evidence trail: what the bot understood, the link check, then shop.recommend's checks."""
     url = ctx.session.get("url")
     asked = ctx.session.get("asked") or url or card.query
     listing = shop.linked_offer(ctx.session["data"]["offers"], url)
-    steps = [evidence.product_step(asked, card.query, bool(url), listing)]
+    guessed = not url and not shop.model_numbers(shop.product_words(asked)) and bool(shop.model_numbers(card.query))
+    steps = [evidence.product_step(asked, card.query, bool(url), listing, guessed_model=guessed)]
     if url:
         steps.append(evidence.link_step(linkcheck.check_message(url), linkcheck.parse(url).host))
     else:
@@ -149,8 +157,12 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
         "checks_done": evidence.short(steps),
         "other_offers": _brief(card.offers),
         "excluded": _brief(card.excluded),
-        "sources": {s: v.get("n", v["status"]) for s, v in data["sources"].items()},
+        # a count only for a site that was read; otherwise why not, so a paused site is never phrased as "0 tin bán"
+        "sources": {s: v["n"] if v.get("status") in ("ok", "stale") and v.get("n") else
+                    evidence.source_gap_vi(s, v) or evidence.SOURCE_STATUS_VI.get(v.get("status"), v.get("status"))
+                    for s, v in data["sources"].items()},
         "data_time": data["fetched_at"],
+        "best_price_read_at": card.best.get("fetched_at") if card.best else None,
         "strategy": STRATEGY_VI.get(ctx.strategy, ctx.strategy),
         "user_payment_intent": {"method": ctx.payment, "months": ctx.months, "handled_by": "finance"},
     }
@@ -168,24 +180,46 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
     }
 
 
+def _alt_label(a: dict) -> str:
+    """The listing's own name, short: "Tai nghe Bluetooth True Wireless Redmi Buds 6 Play". Not the dataset query, which
+    named a different edition in the real retest 01/12 ("xiaomi redmi buds 6" for a Buds 6 Play listing)."""
+    name = re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", a.get("name") or a.get("query") or "")
+    name = re.split(r"\s[-|–]\s", name)[0]
+    return re.sub(r"\s+", " ", name).strip()[:70] or a.get("query", "")
+
+
 def _advisor_alts_msg(ctx: "ChatContext", card: shop.Card, alternatives: list[dict], max_budget: int | None,
-                      turn_task: str, transcript: list[dict] | None = None) -> dict:
-    """@muasam suggesting same-type alternatives (Turn 2 counter-offer, or a "rẻ hơn" follow-up)."""
-    alt_summary = ", ".join(f"{a['query']} ({_vnd(a['price'])} tại {a['seller']})" for a in alternatives)
-    budget_label = f"trong tầm {_vnd(max_budget)} " if max_budget is not None else "rẻ hơn "
+                      turn_task: str, transcript: list[dict] | None = None, wallet_ok: bool | None = None) -> dict:
+    """@muasam suggesting same-type alternatives (Turn 2 counter-offer, or a "rẻ hơn" follow-up).
+
+    wallet_ok: True when they passed @taichinh's wallet check, False when none did (the lighter fallback list: the text
+    then says they are cheaper, not that they fit; real retest 01/12), None when not checked ("rẻ hơn" follow-up).
+    A price seen only on a comparison site is labeled as such."""
+    def one(a):
+        ref = f", giá thấy qua {evidence.source_vi('websosanh')}, cần xác nhận" if a.get("price_is_reference") else ""
+        return f"{_alt_label(a)} ({_vnd(a['price'])} tại {a['seller']}{ref})"
+    alt_summary = "; ".join(one(a) for a in alternatives)
+    if wallet_ok is False:
+        lead = "Mình thấy vài mẫu cùng loại rẻ hơn, nhưng vẫn chưa vừa tiền rảnh hiện tại của bạn"
+    elif max_budget is not None:
+        lead = f"Mình lọc được vài mẫu cùng loại trong tầm {_vnd(max_budget)}"
+    else:
+        lead = "Mình lọc được vài mẫu cùng loại rẻ hơn"
     facts = {
         "original_product": card.query,
         "strategy": STRATEGY_VI.get(ctx.strategy, ctx.strategy),
         "max_budget": _vnd(max_budget) if max_budget is not None else None,
-        "alternatives": [{"name": a["name"], "query": a["query"], "seller": a["seller"], "price": _vnd(a["price"])}
+        "passed_wallet_check": wallet_ok,
+        "alternatives": [{"name": _alt_label(a), "seller": a["seller"], "price": _vnd(a["price"]),
+                          "price_seen_only_on_comparison_site": bool(a.get("price_is_reference"))}
                          for a in alternatives],
     }
     return {
         "agent": "advisor",
-        **_say(ctx, "advisor", facts, f"Mình lọc được vài mẫu cùng nhóm {budget_label}ổn nhất: {alt_summary}.",
-               turn_task, transcript),
+        **_say(ctx, "advisor", facts, f"{lead}: {alt_summary}.", turn_task, transcript),
         "structured_summary": f"Gợi ý {len(alternatives)} mẫu cùng loại: {alt_summary}.",
         "alternatives": alternatives,
+        "wallet_ok": wallet_ok,
         **({"max_budget": max_budget} if max_budget is not None else {}),
     }
 
@@ -207,7 +241,7 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
         "seller": item["seller"],
         "url": item.get("url"),
     }
-    verifying_item = item["query"] if verifying else None
+    verifying_item = _alt_label(item) if verifying else None
     flagged = [x.detail for x in fin.checks if not x.ok]
     prefix = f"Kiểm tra mẫu thay thế {verifying_item}: " if verifying else f"[{fin_dict['strategy_vi']}] "
     fallback = (
@@ -272,19 +306,9 @@ def _price_check(ctx: "ChatContext", label: str, price: int) -> dict:
 
 
 def _live_status_vi(sources: dict) -> str:
-    """Why the live sites gave nothing, site by site: "Shopee đọc được trang nhưng không thấy giá; Lazada đang tạm dừng"."""
-    parts = []
-    for s, v in (sources or {}).items():
-        st, n = v.get("status"), v.get("n") or 0
-        if st == "disabled":
-            continue
-        if st in ("ok", "stale") and (n or v.get("unpriced")):
-            parts.append(f"{evidence.source_vi(s)} đọc được {n or v.get('unpriced')} tin nhưng không tin nào có giá")
-        elif st in ("ok", "empty"):
-            parts.append(f"{evidence.source_vi(s)} không thấy tin bán")
-        else:
-            parts.append(f"{evidence.source_vi(s)} {evidence.SOURCE_STATUS_VI.get(st, st)}")
-    return "; ".join(parts)
+    """Why the live sites gave nothing, site by site ("Shopee đọc được 1 tin nhưng không thấy giá; Lazada đang tạm
+    dừng, chưa so được giá ở đó"). `sources` as live.merge leaves them (n = priced rows, plus "unpriced")."""
+    return "; ".join(g for s, v in (sources or {}).items() if (g := evidence.source_gap_vi(s, v)))
 
 
 def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None) -> dict:
@@ -324,8 +348,11 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, 
 def _ask_model(product_text: str, query: str, data: dict) -> dict:
     """Live rows found, but the request names no model: ask which one instead of comparing different models."""
     seen, names = set(), []
+    kind = shop._product_subtype(query)  # a fryer request never lists phones as examples (real retest 01/12)
     for o in sorted(data["offers"], key=lambda o: o.get("price") or 0):
-        if shop.match(query, o["name"]) == "DIFFERENT":
+        if shop.match(query, o["name"], o.get("url")) == "DIFFERENT":
+            continue
+        if kind and (k := shop._product_subtype(o["name"])) and k != kind:
             continue
         name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)", " ", o["name"])).strip()[:70]
         key = shop.fold(name)[:40]
@@ -335,8 +362,11 @@ def _ask_model(product_text: str, query: str, data: dict) -> dict:
         if len(names) == 3:
             break
     srcs = ", ".join(evidence.source_vi(s) for s, v in data["sources"].items() if v.get("n"))
+    if not names:
+        return _note("advisor", f"Mình chưa thấy tin bán đúng loại “{product_text[:50]}” trên {srcs}.",
+                     ["Gõ tên kèm số model (hoặc dán link Shopee, Lazada) để mình tìm đúng sản phẩm."])
     return _note("advisor", f"Bạn muốn mẫu nào? “{product_text[:50]}” trên {srcs} có nhiều mẫu khác nhau, giá khác nhau.",
-                 [f"Ví dụ: {'; '.join(names)}." if names else "Mình chưa lọc được mẫu nào.",
+                 [f"Ví dụ: {'; '.join(names)}.",
                   "Gõ tên kèm số model (hoặc dán link Shopee, Lazada) để mình so đúng một sản phẩm."])
 
 
@@ -475,7 +505,7 @@ class RoomState:
     def build(cls, ctx: ChatContext) -> "RoomState":
         """Evaluate shopping card, finance checks, and pre-verified alternatives into initial RoomState."""
         crawl_data = ctx.session["data"]
-        card = shop.recommend(crawl_data, ctx.session.get("url"))
+        card = _recommend(ctx, crawl_data)
         price = card.best["price"] if card.best else 0
         fin = _check(ctx, price, crawl_data.get("category")) if price else None
         candidates, alt_budget_cap = _find_candidate_alternatives(
@@ -556,14 +586,14 @@ class RoomState:
         else:
             task = prompts.TASK_COUNTER_LIGHTER.format(safe=_vnd(max(0, self.fin.safe_to_spend)), product=self.card.query)
         return [_advisor_alts_msg(self.ctx, self.card, self.active_alternatives, self.alt_budget_cap, task,
-                                  transcript=self.transcript)]
+                                  transcript=self.transcript, wallet_ok=bool(self.passed_alts))]
 
     def _turn_verify_alternative(self) -> list[dict]:
         """Turn 3: @taichinh confirms the top alternative that already passed the wallet check."""
         if not self.will_counter or not self.passed_alts or not self.verified_alt_fin:
             return []
         top = self.passed_alts[0]
-        task = prompts.TASK_VERIFY_ALTERNATIVE.format(item=top["query"], price=_vnd(top["price"]))
+        task = prompts.TASK_VERIFY_ALTERNATIVE.format(item=_alt_label(top), price=_vnd(top["price"]))
         return [_finance_msg(self.ctx, self.verified_alt_fin, top, verifying=True, turn_task=task,
                              transcript=self.transcript)]
 
@@ -634,7 +664,7 @@ def _handle_watchlist_save(ctx: ChatContext) -> Iterator[dict]:
         return
 
     crawl_data = ctx.session["data"]
-    card = shop.recommend(crawl_data, ctx.session.get("url"))
+    card = _recommend(ctx, crawl_data)
     if not card.best:
         yield _note("finance", "Món này chưa có giá rõ ràng để lưu theo dõi.", private=True)
         return
@@ -708,7 +738,7 @@ def _handle_finance_question(ctx: ChatContext) -> Iterator[dict]:
 def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
     """"Rẻ hơn" / rejection follow-up: same-type alternatives, skipping everything the user rejected."""
     crawl_data = ctx.session["data"]
-    card = shop.recommend(crawl_data, ctx.session.get("url"))
+    card = _recommend(ctx, crawl_data)
     price = card.best["price"] if card.best else 0
     if price <= 0:
         yield from _handle_product_flow(ctx)
@@ -757,15 +787,19 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         if live.enabled():
             link = live.marketplace_link(product_text)
             ask = link or query or shop.product_words(product_text)
-            yield {"progress": f"Đang đọc giá Shopee, Lazada cho “{(query or ask)[:60]}” (thường 10-20 giây)"}
+            site = ("Shopee" if "shopee" in link else "Lazada") if link else None
+            yield {"progress": f"Đang đọc trang {site} bạn gửi (thường 10-20 giây)" if link and not query else
+                   f"Đang đọc giá Shopee, Lazada cho “{(query or ask)[:60]}” (thường 10-20 giây)"}
             resp = live.fetch(ask)
+            if link and not query:  # a link whose words name nothing known: try the title the service read on the page
+                query = shop.resolve(resp.get("query") or "")
             if query:
                 data = live.merge(shop.crawl(query), resp)
             else:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
                 if not query or not live.has_offers(data):
-                    yield _not_found(ctx, product_text, live_tried=True, live_sources=resp.get("sources"))
+                    yield _not_found(ctx, product_text, live_tried=True, live_sources=data["sources"])
                     return
                 if not link and not shop.model_numbers(query):
                     # same rule as the dataset path: no model number, no price comparison. Seen 01/12 on the real

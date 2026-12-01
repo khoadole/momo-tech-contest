@@ -63,6 +63,23 @@ def source_vi(source: str | None) -> str:
     return SOURCE_VI.get(source or "", source or "nguồn không rõ")
 
 
+def source_gap_vi(src: str, info: dict) -> str | None:
+    """Why one source gave no priced listing, in words ("Lazada đang tạm dừng, chưa so được giá ở đó"); None when it
+    gave some, or was not asked (status "disabled", e.g. Lazada for a Shopee link). Shared by the card's caveats, the
+    not-found reply and the facts Claude phrases from: before 01/12 a paused or blocked site reached the user as
+    "không có tin bán" in 7 of the 9 real retest answers."""
+    st, n, name = info.get("status"), info.get("n") or 0, source_vi(src)
+    if st == "disabled" or (st in ("ok", "stale") and n):
+        return None
+    if st == "ok" and info.get("unpriced"):
+        return f"{name} đọc được {info['unpriced']} tin nhưng không thấy giá"
+    if st in ("ok", "empty"):
+        return f"{name} không có tin bán món này"
+    if st == "no_data":
+        return f"{name} chưa có dữ liệu cho món này"
+    return f"{name} {SOURCE_STATUS_VI.get(st, st)}, chưa so được giá ở đó"
+
+
 def ev(label: str, value: str, source: str | None = None, url: str | None = None, as_of: str | None = None) -> dict:
     """One evidence item; empty fields are left out so the UI shows only what is known."""
     item = {"label": label, "value": value}
@@ -92,12 +109,22 @@ def skip_after(steps: list[dict], failed_key: str) -> None:
 
 # ---------- steps built in room.py (they need the chat message) ----------
 
-def product_step(product_text: str, query: str, from_link: bool, listing: dict | None = None) -> dict:
-    """What the bot understood the user asked about, and how it got there."""
+def product_step(product_text: str, query: str, from_link: bool, listing: dict | None = None,
+                 guessed_model: bool = False) -> dict:
+    """What the bot understood the user asked about, and how it got there.
+
+    guessed_model: the user named a brand and a type but no model number, and the bot took the one such product in its
+    data ("nồi chiên philips" -> "noi chien khong dau philips hd9252"). Shown as warn, so the trail never claims the
+    model came from the user."""
     how = "từ link bạn gửi" if from_link else "từ tên bạn gõ"
     items = [ev("Bạn gửi", product_text[:160]), ev("Bot hiểu là", query)]
     rule = ("Số model, dung lượng và phiên bản (Pro, Max, Plus...) phải khớp; thiếu số model thì bot hỏi lại chứ không "
             "đoán.")
+    if guessed_model and not from_link:
+        rule = ("Số model, dung lượng và phiên bản (Pro, Max, Plus...) phải khớp. Bạn chưa gõ số model: bot lấy mẫu cùng "
+                "hãng, cùng loại có trong dữ liệu và báo ra đây.")
+        return step("product", "warn", f"Bạn chưa nói số model; bot đang xem mẫu “{query}”. Nếu không phải mẫu bạn "
+                    "định mua, gõ tên kèm số model.", items, rule)
     if listing:
         items.append(ev("Tin bán trong link", listing["name"], listing.get("source"), listing.get("url"),
                         listing.get("fetched_at")))
@@ -169,8 +196,13 @@ def match_step(query: str, rows: list[dict], same: list[dict], junk: list[dict])
     if other:
         items.append(ev("Khác sản phẩm hoặc phụ kiện", f"{len(other)} tin, đã loại"))
     for r in sorted(junk, key=lambda r: r["price"])[:2]:
-        items.append(ev("Giá thấp bất thường, đã loại", f"{vnd(r['price'])} · {r['seller']}", r.get("source"),
-                        r.get("url")))
+        why = ("Cùng shop với tin giá thấp bất thường, đã loại" if (r.get("price_flag") or "").startswith("cùng shop")
+               else "Giá thấp bất thường, đã loại")
+        items.append(ev(why, f"{vnd(r['price'])} · {r['seller']}", r.get("source"), r.get("url")))
+    n_shop = sum(1 for r in junk if (r.get("price_flag") or "").startswith("cùng shop"))
+    if n_shop:
+        items.append(ev("Cùng shop với tin giá thấp bất thường", f"{n_shop} tin, đã loại (shop đó không được tin cho "
+                        "món này)"))
     rule = (f"Tin bán phải trùng số model, dung lượng, phiên bản, tình trạng (mới/cũ) và nguồn hàng (chính hãng/xách "
             f"tay). Tin có giá dưới {round(LOW_PRICE_ANY * 100)}% giá giữa, hoặc dưới {round(LOW_PRICE_UNOFFICIAL * 100)}% "
             f"giá giữa khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc phụ kiện.")
@@ -181,11 +213,24 @@ def match_step(query: str, rows: list[dict], same: list[dict], junk: list[dict])
                 f"{len(rows) - len(same)} tin khác đã được tách hoặc loại.", items, rule)
 
 
-def price_step(best: dict, same: list[dict], other: dict | None) -> dict:
-    """Best price among matched offers, the middle price, and whether the price was read on the seller's own page.
+def price_read_vi(o: dict) -> str:
+    """Where a price was read, in words. A Shopee/Lazada search card is not the listing's own page: before 01/12 the
+    trail said "trên trang của nơi bán" for those too (real retest, máy giặt LG FV1409S4M1)."""
+    if o.get("price_is_reference"):
+        return f"qua trang so sánh {source_vi(o.get('source'))}, chưa thấy trên trang của nơi bán"
+    if o.get("price_from") == "search_card":
+        return f"trên trang tìm kiếm của {source_vi(o.get('source'))}, bot chưa mở trang sản phẩm"
+    return "trên trang của nơi bán"
+
+
+def price_step(best: dict, same: list[dict], other: dict | None, group: str | None = None,
+               lower: dict | None = None, lower_group: str | None = None) -> dict:
+    """Best price among matched offers, the middle price, and where the price was read.
 
     `other`: when the chosen price is unconfirmed, the cheapest confirmed one in the same seller group (a fallback the
-    user can rely on); when the chosen price is confirmed, a cheaper unconfirmed one (worth a look, not relied on)."""
+    user can rely on); when the chosen price is confirmed, a cheaper unconfirmed one (worth a look, not relied on).
+    `group`: that seller group in words ("nơi bán chính hãng"). `lower`: a cheaper confirmed price at a less trusted
+    seller (`lower_group`), shown so "thấp nhất trong nhóm" is never read as "thấp nhất"."""
     med = statistics.median(r["price"] for r in same)
     prices = sorted(r["price"] for r in same)
     sellers = len({r.get("url") if r["seller"].startswith("shop chưa rõ tên") else r["seller"] for r in same})
@@ -195,15 +240,19 @@ def price_step(best: dict, same: list[dict], other: dict | None) -> dict:
            best.get("fetched_at")),
         ev("Khoảng giá của tin bán đúng sản phẩm", f"{vnd(prices[0])} đến {vnd(prices[-1])}, giá giữa {vnd(med)} "
            f"({len(same)} tin, {sellers} nơi bán)"),
-        ev("Cách đọc giá", "trên trang của nơi bán" if confirmed else f"qua trang so sánh {source_vi(best.get('source'))}, "
-           "chưa thấy trên trang của nơi bán"),
+        ev("Cách đọc giá", price_read_vi(best)),
     ]
     if other is not None and other.get("price_is_reference"):
         items.append(ev("Có nơi báo rẻ hơn, chưa xác nhận", f"{vnd(other['price'])} tại {other['seller']}",
                         other.get("source"), other.get("url")))
     elif other is not None:
-        items.append(ev("Giá đã xác nhận thấp nhất cùng nhóm nơi bán", f"{vnd(other['price'])} tại {other['seller']}",
-                        other.get("source"), other.get("url"), other.get("fetched_at")))
+        items.append(ev(f"Giá đã xác nhận thấp nhất trong nhóm {group or 'nơi bán này'}",
+                        f"{vnd(other['price'])} tại {other['seller']}", other.get("source"), other.get("url"),
+                        other.get("fetched_at")))
+    if lower is not None:
+        items.append(ev(f"Giá đã xác nhận rẻ hơn ở {lower_group or 'nơi bán kém tin cậy hơn'}, không chọn",
+                        f"{vnd(lower['price'])} tại {lower['seller']}", lower.get("source"), lower.get("url"),
+                        lower.get("fetched_at")))
     diff = (best["price"] - med) / med if med else 0
     where = "ngang giá giữa" if abs(diff) < 0.01 else (f"thấp hơn giá giữa {round(-diff * 100)}%" if diff < 0 else
                                                        f"cao hơn giá giữa {round(diff * 100)}%")
@@ -211,7 +260,8 @@ def price_step(best: dict, same: list[dict], other: dict | None) -> dict:
             "bán được ưu tiên khi chỉ đắt hơn tối đa 3%. Giá chưa gồm phí ship và mã giảm giá.")
     if not confirmed:
         return step("price", "warn", f"{vnd(best['price'])} ({where}), nhưng giá chỉ thấy qua trang so sánh.", items, rule)
-    return step("price", "pass", f"{vnd(best['price'])} tại {best['seller']}, {where}.", items, rule)
+    card_note = "; giá đọc trên trang tìm kiếm, chưa mở trang sản phẩm" if best.get("price_from") == "search_card" else ""
+    return step("price", "pass", f"{vnd(best['price'])} tại {best['seller']}, {where}{card_note}.", items, rule)
 
 
 def seller_step(best: dict, reasons: list[str], tier: int) -> dict:

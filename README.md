@@ -14,7 +14,7 @@ export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
 cd web && npm run build && npm run start -- -p 3200
 
 # kiểm thử
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 294 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch (không cần key; Windows thêm --with tzdata)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 316 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch + giá trực tiếp (không cần key)
 cd engine && uv run python -m momo_agent.eval -v         # chấm luật trên tập nhãn
 uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>   # e2e trình duyệt, cần web + engine đang chạy
 ```

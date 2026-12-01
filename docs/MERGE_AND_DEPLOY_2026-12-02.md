@@ -44,7 +44,7 @@ Nhánh `huy/bang-chung` đi từ `main` e589df6 và `main` trên GitHub chưa đ
 cd momo-tech-contest-soi-link
 git fetch origin && git log --oneline origin/main -1     # còn là e589df6 thì fast-forward được
 git checkout main && git merge --ff-only huy/bang-chung
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q  # 300 test (Windows thêm --with tzdata)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q  # 316 test (01/12)
 git push origin main huy/bang-chung
 ```
 

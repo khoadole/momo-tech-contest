@@ -150,4 +150,4 @@ def test_nothing_live_either_says_so(monkeypatch, tmp_path):
     msgs = TestClient(api.app).post("/api/chat", json={"session_id": "lv3", "message": "máy giặt lg 9kg"}).json()["messages"]
     points = " ".join(msgs[0]["points"])
     assert "chưa có dữ liệu" in msgs[0]["headline"]
-    assert "Shopee bị chặn bằng captcha" in points and "Lazada không thấy tin bán" in points  # why, site by site
+    assert "Shopee bị chặn bằng captcha" in points and "Lazada không có tin bán" in points  # why, site by site

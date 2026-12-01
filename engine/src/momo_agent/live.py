@@ -9,8 +9,8 @@ Rows use the same fields as scripts/to_khoadole_dataset.py of the service repo, 
 and a dataset row alike. Any failure (timeout, 401, service down, blocked site) becomes a per-site status the evidence
 trail shows ("lỗi khi đọc", "bị chặn bằng captcha"...): this module never raises into the chat.
 
-Written 01/12 against USAGE.md sections 3-5 and tested with a response in that shape only: the live path has not been
-run against the real service yet (Khuy checks the Shopee bot on the morning of 02/12).
+Written 01/12 against USAGE.md sections 3-5; run against the real service on 01/12 (9 questions through web 3201 on
+machine 84, Khuy's new service over Tailscale). What that run found is fixed and covered by tests/test_retest_0112.py.
 """
 import json
 import os
