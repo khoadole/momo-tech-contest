@@ -625,7 +625,7 @@ class PoliteFetcher:
         except httpx.HTTPError as exc:
             self._record(RequestRecord(site.id, kind, url, "network", None, int((time.perf_counter() - t0) * 1000)))
             log.warning("retailer %s %s request failed: %s", site.id, kind, type(exc).__name__)
-            raise _Stop("network")
+            raise _Stop("network") from exc
         self._record(RequestRecord(site.id, kind, url, "sent", status, int((time.perf_counter() - t0) * 1000)))
         return status, headers, b"".join(chunks)
 

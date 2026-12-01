@@ -33,7 +33,7 @@ from typing import Callable, Optional
 
 from . import jsonld
 from .config import Site, kill_switch_on, load_config
-from .fetch import ChatBudget, PoliteFetcher, strip_query
+from .fetch import PoliteFetcher, strip_query
 
 MAP_PATH = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[4] / "dataset")) / "retail_pages.jsonl"
 SELLER = {  # the seller name the dataset uses for each site (shop.OFFICIAL has these)

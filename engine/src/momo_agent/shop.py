@@ -97,7 +97,7 @@ GREY = re.compile(r"quoc te|xach tay|noi dia|\beu\b|\bll/a\b|\bj/a\b|\bza/a\b|\b
 SIZE = re.compile(r"(\d+(?:[.,]\d+)?)\s?(tb|gb|ml|l|kg|g|inch|cm|mah|w)\b")
 NETWORK = {"4g", "5g"}  # "Galaxy S25 Ultra 5G" names the network, not a 5 g size (made such titles VARIANT before 01/12)
 # generic words that describe the category, colour or listing, not the model
-STOP = set("""chinh hang vn a vna moi 100 nguyen seal dien thoai di dong may tai nghe cho danh voi va the khong day bluetooth wireless
+STOP = set("""chai chinh hang vn a vna moi 100 nguyen seal dien thoai di dong may tai nghe cho danh voi va the khong day bluetooth wireless
 true loa chuot ban phim tinh laptop xach bang sac cu adapter cong usb type c o cung gan ngoai vong deo tay thong minh kem chong nang
 sua duong da nuoc trang rua mat noi chien dau loc khi xay sinh to com hut bui cam ui hoi am sieu toc giat xa vai den xanh dam hong
 vang bac xam do tim titan nhat sang toi trong suot choang dau mau ban new bh bao hanh thang nam sale tro gia freeship mall official
@@ -137,7 +137,7 @@ def attrs(name: str, url: str | None = None) -> Attrs:
     core = re.sub(r"\(.*?\)|\[.*?\]", " ", f)  # codes / promos in brackets are not the model name
     t = [x for x in tokens(core) if not SIZE.fullmatch(x)]
     model = {x for x in t if x not in STOP and x not in TIERS}
-    edition = {w for prev, w, nxt in zip(t, t[1:], t[2:] + [""]) if w in SUFFIX and any(c.isdigit() for c in prev)
+    edition = {w for prev, w, nxt in zip(t, t[1:], t[2:] + [""], strict=False) if w in SUFFIX and any(c.isdigit() for c in prev)
                and not (w == "active" and nxt in ("noise", "anc"))}
     return Attrs(model=model - edition, digits={x for x in model if any(c.isdigit() for c in x) and x not in NETWORK}
                  | {c for c in codes(core) if not SIZE.fullmatch(c)},

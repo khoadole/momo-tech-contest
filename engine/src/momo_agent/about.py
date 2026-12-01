@@ -139,7 +139,7 @@ def _privacy() -> dict:
     if st["enabled"]:
         sent.append({"to": f"Anthropic (Claude, mẫu {st['model']})",
                      "what": "Tin nhắn bạn gõ, tên sản phẩm và các dữ kiện code đã tính cho câu trả lời; với "
-                             "@taichinh cả các số của hồ sơ tài chính mẫu đang chọn.",
+                             "@taichinh cả các số của hồ sơ mẫu hoặc của Ví của tôi bạn nhập.",
                      "why": "hiểu câu hỏi và viết lời trả lời"})
     if live.enabled():
         sent.append({"to": "Dịch vụ lấy giá của nhóm (máy chủ riêng, mở trang Shopee và Lazada bằng trình duyệt)",
@@ -165,7 +165,8 @@ def _privacy() -> dict:
             f"trả tiền, tối đa {memory.MAX_RECENT_PRODUCTS} món vừa xem, các mẫu bạn đã bỏ qua, và tóm tắt "
             f"{memory.MAX_RECENT_TURNS} lượt chat gần nhất (mỗi câu của bạn cắt còn 140 ký tự). Xoá cuộc trò chuyện "
             "trong danh sách cuộc trò chuyện thì phần này trên máy chủ cũng bị xoá.",
-            "Danh sách chờ nguội lưu trên máy chủ theo hồ sơ mẫu, tới khi bạn xoá.",
+            "Danh sách chờ nguội lưu trên máy chủ theo trình duyệt (mã ngẫu nhiên) và hồ sơ, tới khi bạn xoá: món, ngày lương và lý do (lý do có thể có số của ví).",
+            "Số liệu Ví của tôi chỉ nằm trong trình duyệt của bạn; được gửi kèm từng câu hỏi để tính, máy chủ không lưu. Riêng khi bạn lưu một món vào \"chờ nguội\", máy chủ giữ món đó, ngày lương và lý do kèm theo (có thể có số của ví) tới khi bạn xoá món.",
             "Trình duyệt của bạn giữ tối đa 20 cuộc trò chuyện gần nhất (localStorage), không gửi đi đâu.",
         ],
         "advice": "Đừng gõ họ tên, số điện thoại, địa chỉ hay số tài khoản: bot không cần những thông tin đó.",

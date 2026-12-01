@@ -2,10 +2,11 @@
 Run: uv run uvicorn momo_agent.api:app --port 8200"""
 import json
 from collections.abc import Iterator
+from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from . import about, finance, live, llm, memory, room, shop
 
 app = FastAPI(title="momo-agent")
@@ -13,15 +14,66 @@ MEMORY = memory.MemoryStore()
 SESSIONS: dict[str, dict] = {}
 
 
+# A random id the browser keeps in localStorage: it only separates watchlists between people trying the demo.
+# It is not a login (anyone who knows an id can read that list); a real build uses the MoMo account instead.
+UserId = Field("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
+
+
+Money = Field(ge=0, le=10**10)
+Name = Field(max_length=40)
+
+
+class BillIn(BaseModel):
+    name: str = Name
+    amount: int = Money
+    due_day: int = Field(ge=1, le=31)
+
+
+class GoalIn(BaseModel):
+    name: str = Name
+    target: int = Money
+    saved: int = Money
+    monthly: int = Field(ge=1, le=10**10)
+
+
+class EnvelopeIn(BaseModel):
+    limit: int = Money
+    spent: int = Money
+
+
+class WalletIn(BaseModel):
+    """The user's own numbers ("Ví của tôi"): validated here, sent with each chat turn, never stored."""
+    name: str = Name
+    income: int = Field(ge=1, le=10**10)
+    payday: int = Field(ge=1, le=31)
+    balance: int = Money
+    bills: list[BillIn] = Field(max_length=6)
+    bnpl_due: int = Money
+    goal: GoalIn
+    wants_spent: int = Field(0, ge=0, le=10**10)
+    default_strategy: Literal["80_20", "50_30_20", "envelopes"] = "80_20"
+    envelopes: dict[str, EnvelopeIn] | None = Field(None, max_length=10)
+
+
+def _profile(w: WalletIn) -> finance.Profile:
+    d = w.model_dump()
+    if d["envelopes"] is None:
+        del d["envelopes"]  # absent -> scaled defaults
+    return finance.profile_from_wallet(d)
+
+
 class ChatIn(BaseModel):
     session_id: str
     message: str
     persona: str = "nhanvien"
+    user_id: str = UserId
     strategy: str | None = None
+    wallet: WalletIn | None = None
 
 
 class WatchlistIn(BaseModel):
     persona: str = "nhanvien"
+    user_id: str = UserId
     query: str
     name: str
     price: int
@@ -29,6 +81,7 @@ class WatchlistIn(BaseModel):
     url: str | None = None
     reason: str = ""
     cooling_days: int = 0
+    payday: int | None = Field(None, ge=1, le=31)  # the wallet's own payday; absent -> the mock persona's
 
 
 class ResetSessionIn(BaseModel):
@@ -60,23 +113,33 @@ def health():
     return {"ok": True, "llm": llm.status()}
 
 
+def _persona_view(p: finance.Profile) -> dict:
+    return {
+        "name": p.name,
+        "income": p.income,
+        "payday": p.payday,
+        "balance": p.balance,
+        "safe_to_spend": finance.check(1, p, strategy=p.default_strategy).safe_to_spend,
+        "goal": p.goal,
+        "default_strategy": p.default_strategy,
+        "envelopes": p.envelopes,
+        "note": p.note,
+        "bills": [{"name": n, "amount": amt, "due_day": d} for n, amt, d in p.bills],
+        "bnpl_due": p.bnpl_due,
+        "wants_spent": p.wants_spent,
+    }
+
+
 @app.get("/api/personas")
 def personas():
     """Return all mock user profiles including default strategy, envelopes, and live safe_to_spend."""
-    return {
-        k: {
-            "name": p.name,
-            "income": p.income,
-            "payday": p.payday,
-            "balance": p.balance,
-            "safe_to_spend": finance.check(1, p, strategy=p.default_strategy).safe_to_spend,
-            "goal": p.goal,
-            "default_strategy": p.default_strategy,
-            "envelopes": p.envelopes,
-            "note": p.note,
-        }
-        for k, p in finance.PERSONAS.items()
-    }
+    return {k: _persona_view(p) for k, p in finance.PERSONAS.items()}
+
+
+@app.post("/api/wallet/preview")
+def wallet_preview(body: WalletIn):
+    """The profile a typed wallet becomes (same shape as /api/personas), without chatting or storing anything."""
+    return _persona_view(_profile(body))
 
 
 @app.get("/api/examples")
@@ -94,7 +157,10 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     """Parse the message, route it (room.select_handler), yield agent messages, then persist the session."""
     # [01]: Hydrate persistent session memory, active persona, strategy, and parsed message intent
     session_state = _get_session(body.session_id)
-    persona = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
+    if body.persona == "custom" and body.wallet:
+        persona = _profile(body.wallet)
+    else:
+        persona = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
     active_strategy = body.strategy if body.strategy in finance.STRATEGIES else persona.default_strategy
     known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
     intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)))
@@ -110,6 +176,7 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     ctx = room.ChatContext(
         message=body.message,
         persona_key=body.persona,
+        user_id=body.user_id,
         store=MEMORY,
         session=session_state,
         persona=persona,
@@ -138,24 +205,25 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
 
 
 @app.get("/api/watchlist")
-def get_watchlist(persona: str = "nhanvien"):
-    """Return saved cooling-off watchlist items for a user profile."""
-    return {"items": MEMORY.list_watchlist(persona)}
+def get_watchlist(persona: str = "nhanvien", user_id: str = Query("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")):
+    """Return this browser's saved cooling-off watchlist items for a profile."""
+    return {"items": MEMORY.list_watchlist(persona, user_id)}
 
 
 @app.post("/api/watchlist")
 def add_watchlist(body: WatchlistIn):
     """Save or update a cooling-off item in SQLite watchlist and return updated items."""
     p = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
-    MEMORY.upsert_watchlist({**body.model_dump(), "payday": p.payday})
-    return {"items": MEMORY.list_watchlist(body.persona)}
+    MEMORY.upsert_watchlist({**body.model_dump(), "payday": body.payday or p.payday})
+    return {"items": MEMORY.list_watchlist(body.persona, body.user_id)}
 
 
 @app.delete("/api/watchlist")
-def remove_watchlist(persona: str, query: str):
-    """Delete an item from the persona watchlist."""
-    MEMORY.remove_watchlist(persona, query)
-    return {"items": MEMORY.list_watchlist(persona)}
+def remove_watchlist(persona: str, query: str,
+                     user_id: str = Query("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")):
+    """Delete an item from this browser's persona watchlist."""
+    MEMORY.remove_watchlist(persona, query, user_id)
+    return {"items": MEMORY.list_watchlist(persona, user_id)}
 
 
 @app.post("/api/session/reset")

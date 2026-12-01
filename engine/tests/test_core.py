@@ -331,3 +331,47 @@ def test_user_quoted_price_for_unknown_item(monkeypatch):
         assert r[0]["finance"]["price"] == 45_000, msg
 
     assert shop.parse_vnd("1tr2") == 1_200_000 and shop.parse_vnd("tivi 4k") is None and shop.parse_vnd("iphone 15 128gb") is None
+
+
+def test_out_of_reach_item_gets_no_payday_advice():
+    v = finance.check(437_966_000, finance.PERSONAS["nhanvien"])  # RTX 5090 seen live 01/12: 39x monthly income
+    vals = {c.key: c.value for c in v.checks}
+    assert v.out_of_reach and len(v.actions) == 1 and "rẻ hơn" in v.actions[0]
+    assert not any("ngày lương" in a and "Hẹn" in a for a in v.actions)
+    assert vals["goal_delay"] == "~24 năm" and "tháng lương" in vals["impulse"]
+    near = finance.check(5_000_000, finance.PERSONAS["nhanvien"])  # within reach: payday advice stays
+    assert not near.out_of_reach and any("Hẹn mua vào ngày lương" in a for a in near.actions)
+
+
+def test_finance_text_cannot_claim_free_cash_untouched():
+    from momo_agent import room
+    facts = '{"safe": "546.000đ", "free_cash_after_purchase": "60.000đ"}'
+    ok = lambda h: room._finance_text_ok({"headline": h, "points": []}, facts, False, "546.000đ")
+    assert not ok("Mua được, không ảnh hưởng tiền rảnh.")
+    assert not ok("Tiền rảnh vẫn còn khoảng 546.000đ.")  # the amount BEFORE paying, stated as what is left
+    assert ok("Mua xong còn 60.000đ đến ngày lương.")
+
+
+def test_suggest_does_not_match_on_a_product_type_word():
+    assert shop.suggest("chai xịt khử mùi và làm thơm quần áo 300ml") == []  # "chai" (bottle) vs "bàn chải"
+    assert shop.suggest("bàn chải điện")[:1] == ["ban chai dien oral-b"]
+
+
+def test_watchlist_is_per_browser_not_shared_per_persona(monkeypatch):
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    item = {"persona": "nhanvien", "query": "sony wh-1000xm5", "name": "Sony WH-1000XM5", "price": 6_250_000}
+    c.post("/api/watchlist", json={**item, "user_id": "alice"})
+    assert [i["query"] for i in c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "alice"}).json()["items"]] \
+        == ["sony wh-1000xm5"]
+    assert c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "bob"}).json()["items"] == []
+
+    # the chat path ("danh sách chờ nguội") reads the same per-user list
+    ask = lambda uid: c.post("/api/chat", json={"session_id": f"wl-{uid}", "message": "danh sách chờ nguội",
+                                                "persona": "nhanvien", "user_id": uid}).json()["messages"][0]
+    assert "1 món" in ask("alice")["headline"] and "chưa lưu" in ask("bob")["headline"]
+
+    assert c.delete("/api/watchlist", params={"persona": "nhanvien", "query": "sony wh-1000xm5", "user_id": "bob"}) \
+        .json()["items"] == []  # bob cannot delete alice's item
+    assert len(c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "alice"}).json()["items"]) == 1
+    assert c.get("/api/watchlist", params={"persona": "nhanvien", "user_id": "x" * 65}).status_code == 422

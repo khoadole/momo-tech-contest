@@ -14,9 +14,10 @@ export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
 cd web && npm run build && npm run start -- -p 3200
 
 # kiểm thử
-cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 316 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch + giá trực tiếp (không cần key)
+cd engine && env -u ANTHROPIC_API_KEY uv run pytest -q   # 394 test (01/12): luật + cổng bằng chứng + chiến thuật + luồng chat + soi link + Minh bạch + giá trực tiếp + nhãn web/engine khớp nhau (không cần key)
 cd engine && uv run python -m momo_agent.eval -v         # chấm luật trên tập nhãn
 uv run --no-project --with playwright==1.65.2 python web/e2e/flow.py <out_dir>   # e2e trình duyệt, cần web + engine đang chạy
+uv run --no-project --with playwright==1.65.2 python web/e2e/ui_checks.py <out_dir>   # modal, watchlist theo trình duyệt, dòng stream lỗi (cách chạy engine không key ở đầu file)
 ```
 Claude: đặt `ANTHROPIC_API_KEY` trong `engine/.env` (mặc định `claude-opus-5-5`, đổi bằng `CLAUDE_MODEL`, vd `claude-haiku-5-5` rẻ hơn ~40×).
 Không có key → câu trả lời viết theo mẫu, mọi quyết định vẫn chạy như cũ.
@@ -35,7 +36,7 @@ Soi link chạy offline. `ENABLE_LIVE_REPUTATION=1` bật thêm tra tuổi tên 
 | Phán quyết theo cổng bằng chứng: Mua ngay / Mua chỗ khác / Cần kiểm thêm / Không nên mua / Chưa đủ dữ liệu; bước nào trượt thì các bước sau không chạy | `shop.recommend` | luật |
 | Chuỗi bằng chứng từng bước (trạng thái, bằng chứng có nguồn/link/giờ đọc, luật áp dụng), điều còn thiếu, việc người dùng tự kiểm được | `engine/src/momo_agent/evidence.py`, `card.steps` / `missing` / `next_checks` | luật |
 | Gợi ý mẫu thay thế cùng danh mục trong khoảng `0.5×..1× max_budget` | `shop.find_alternatives` | luật |
-| Kiểm tra ví: thanh khoản `safe_to_spend` + phí Ví Trả Sau (`bnpl_cost`) + 3 quy tắc ví (`80_20`, `50_30_20`, `envelopes`) + miễn trừ thiết yếu + chờ nguội & giờ công | `engine/src/momo_agent/finance.py` | luật |
+| Kiểm tra ví: thanh khoản `safe_to_spend` + phí Ví Trả Sau (`bnpl_cost`) + 3 quy tắc ví (`80_20`, `50_30_20`, `envelopes`) + miễn trừ thiết yếu + chờ nguội & giờ công + món ngoài tầm (để dành quá 12 tháng thì khuyên mẫu rẻ hơn, không hẹn ngày lương) | `engine/src/momo_agent/finance.py` | luật |
 | Điều phối tuần tự (tính `max_budget` → tìm `alternatives` → gộp phán quyết) & gọi 2 LLM song song | `engine/src/momo_agent/room.py` (HTTP + session: `api.py`) | luật + thread pool |
 | Viết tin nhắn cho `@muasam` và `@taichinh` | `llm.say` | Claude, chỉ từ dữ liệu có cấu trúc; chưa đủ review thì Claude không nhận điểm hay trích dẫn review |
 | Kiểm lời của Claude cho `@muasam`: không nói mạnh hơn kết luận, không khen chất lượng khi chưa đủ review, không "đảm bảo chính hãng", số tiền phải có trong dữ kiện; sai thì dùng câu mẫu | `room._advisor_text_ok` | luật |
@@ -58,13 +59,14 @@ Chi phí Claude đo thật 29/11: ~2.000 token vào + ~800 token ra mỗi lượ
 ## Dữ liệu (khai báo theo Điều 12.4)
 - Giá/review: crawl ngày 29/11/2026 từ Tiki (API công khai), Nguyễn Kim, websosanh (giá tham khảo) — chi tiết `dataset/README.md`.
 - Hồ sơ tài chính: 3 hồ sơ **giả lập** (`finance.PERSONAS`), hiệu chỉnh theo thu nhập bình quân NSO Q3/2026. Không thu thập dữ liệu người dùng.
+- Ví của tôi: người dùng tự nhập số liệu ví trong modal; số liệu chỉ nằm trong trình duyệt, gửi kèm từng câu hỏi, máy chủ không lưu (`POST /api/wallet/preview`); nút "Xoá ví" trong modal xoá số liệu khỏi trình duyệt. Ngoại lệ: lưu một món vào "chờ nguội" thì máy chủ giữ món, ngày lương và lý do (có thể có số của ví) tới khi người dùng xóa món. Tin riêng của @taichinh không được ghi vào bộ nhớ phiên.
 - Soi link (`engine/src/momo_agent/linkcheck/data/`): `official_domains.json` (tên miền chính thức của Shopee, Lazada, Tiki, TikTok Shop, mỗi mục ghi nguồn; chỉ `shopee.vn` có nguồn bài báo, các mục khác Claude đề xuất, chưa kiểm bằng nút chia sẻ trong app), bản chụp Public Suffix List (publicsuffix.org, bản 2026-11-27, giấy phép MPL 2.0), `blocklist.json` và `domain_ages.json` trống có chủ ý. Dữ liệu giả cho test nằm ở `engine/tests/fixtures/linkcheck/` (chỉ tên miền `.example`), không vào sản phẩm. Code chuyển từ repo `momo-techday-2026` của Khuy ngày 01/12.
 - Không dùng API/sandbox MoMo; không có thanh toán thật.
 
 ## Giới hạn MVP
 - Khi tắt giá trực tiếp: chỉ ~150 sản phẩm đã crawl, giá Shopee chỉ là tham khảo qua websosanh. Khi bật: Shopee/Lazada qua momo-price-service, có thể bị captcha hoặc tạm dừng (thẻ ghi rõ), Shopee mặc định chỉ đọc trang tìm kiếm nên thường không có tên shop và review.
 - Chưa có lịch sử giá → không bao giờ khuyên "chờ sale".
-- Chế độ chờ nguội chỉ hiển thị đề xuất trong phiên, chưa có lưu bền vững hay gửi thông báo nhắc lại sau N ngày.
+- Danh sách chờ nguội lưu bền trong SQLite, tách theo trình duyệt (mã ngẫu nhiên trong `localStorage`, gửi kèm `user_id`) và hồ sơ. Đây không phải đăng nhập: xóa dữ liệu trình duyệt là mất danh sách, ai biết mã thì đọc được; bản thật phải dùng tài khoản MoMo. Chưa gửi thông báo nhắc lại sau N ngày.
 - Phiên chat lưu trong RAM của engine (`SESSIONS`).
 
 ## Tài sản có sẵn / công cụ

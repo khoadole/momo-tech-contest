@@ -53,6 +53,14 @@ type Persona = {
   balance: number; safe_to_spend?: number;
   goal: { name: string; target: number; saved: number; monthly: number };
   note: string; default_strategy?: StrategyId; envelopes?: Record<string, EnvelopeItem>;
+  bills?: { name: string; amount: number; due_day: number }[]; bnpl_due?: number; wants_spent?: number;
+};
+/** "Ví của tôi": the user's own numbers. Lives in this browser only; sent with each chat turn while persona is "custom". */
+type WalletForm = {
+  name: string; income: number; payday: number; balance: number;
+  bills: { name: string; amount: number; due_day: number }[]; bnpl_due: number;
+  goal: { name: string; target: number; saved: number; monthly: number };
+  wants_spent: number; envelopes?: Record<string, EnvelopeItem>; default_strategy: StrategyId;
 };
 type Alternative = { query: string; name: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
 type About = {
@@ -97,10 +105,60 @@ const vnd = (x: number) => x.toLocaleString("vi-VN") + "đ";
 const star = (x?: number | null) => (x == null ? "?" : x.toFixed(1).replace(".", ",")) + "★";
 const LEGACY_STORAGE_KEY = "momo_agent_chat_v1";
 const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
+const USER_STORAGE_KEY = "momo_agent_user_v1";
+const PERSONA_STORAGE_KEY = "momo_agent_persona_v1";
+const WALLET_STORAGE_KEY = "momo_agent_wallet_v1";
+const WALLET_UNSUPPORTED = "Máy chủ chưa hỗ trợ Ví của tôi, thử lại sau.";
+
+function loadWallet(): WalletForm | null {
+  try {
+    const raw = localStorage.getItem(WALLET_STORAGE_KEY);
+    const w = raw ? (JSON.parse(raw) as WalletForm) : null;
+    return w && typeof w.income === "number" && w.goal ? w : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The chosen profile outlives the chat thread: a reload before the first message must keep it. */
+function rememberPersona(key: string) {
+  try { localStorage.setItem(PERSONA_STORAGE_KEY, key); } catch { /* storage blocked */ }
+}
+
+/** A thread saved on "Ví của tôi" only makes sense while the wallet exists; otherwise use a sample profile. */
+function usablePersona(key: string, hasWallet: boolean): string {
+  return key === "custom" && !hasWallet ? "nhanvien" : key;
+}
+
+/** The server computes the wallet view (safe-to-spend etc.); null when it is unreachable or rejects the numbers. */
+async function previewWallet(w: WalletForm): Promise<{ status: number; persona?: Persona }> {
+  try {
+    const r = await fetch("/api/wallet/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(w) });
+    return r.ok ? { status: r.status, persona: (await r.json()) as Persona } : { status: r.status };
+  } catch {
+    return { status: 0 };
+  }
+}
 const MAX_THREADS = 20;
 
 function newSessionId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+let userIdCache = "";
+/** This browser's id, kept in localStorage: it separates watchlists between people trying the demo. Not a login. */
+function userId(): string {
+  if (userIdCache) return userIdCache;
+  try {
+    userIdCache = localStorage.getItem(USER_STORAGE_KEY) || "";
+    if (!userIdCache) {
+      userIdCache = newSessionId();
+      localStorage.setItem(USER_STORAGE_KEY, userIdCache);
+    }
+  } catch {
+    userIdCache ||= newSessionId(); // storage blocked (private mode): one id for this page load
+  }
+  return userIdCache;
 }
 
 function deriveThreadTitle(threadMsgs: Msg[]): string {
@@ -144,6 +202,8 @@ export default function Home() {
   const [menu, setMenu] = useState<{ query: string; index: number } | null>(null);
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
   const [showWalletModal, setShowWalletModal] = useState(false);
+  const [wallet, setWallet] = useState<WalletForm | null>(null);
+  const [showCustomWallet, setShowCustomWallet] = useState(false);
   const [showThreadsModal, setShowThreadsModal] = useState(false);
   const [about, setAbout] = useState<About | null>(null);
   const [showAbout, setShowAbout] = useState(false);
@@ -168,7 +228,7 @@ export default function Home() {
 
   async function refreshWatchlist(targetPersona: string) {
     try {
-      const r = await fetch(`/api/watchlist?persona=${encodeURIComponent(targetPersona)}`);
+      const r = await fetch(`/api/watchlist?persona=${encodeURIComponent(targetPersona)}&user_id=${userId()}`);
       if (!r.ok) return;
       const data: { items: WatchlistItem[] } = await r.json();
       setWatchlist(data.items ?? []);
@@ -180,6 +240,7 @@ export default function Home() {
   useEffect(() => {
     // [01]: Hydrate multi-thread chat history (migrating legacy single-session storage if present)
     let savedPersona = "nhanvien";
+    let personaFromThread = false;
     let savedStrategy: StrategyId | null = null;
     let savedMsgs: Msg[] | null = null;
     let savedThreads: Thread[] = [];
@@ -194,6 +255,7 @@ export default function Home() {
           initialId = match.id;
           savedMsgs = match.msgs.slice(-40);
           savedPersona = match.persona;
+          personaFromThread = true;
           savedStrategy = match.strategy;
         } else {
           initialId = parsed.activeId || newSessionId();
@@ -208,7 +270,7 @@ export default function Home() {
             strategy?: StrategyId;
           };
           initialId = parsed.sessionId || newSessionId();
-          if (parsed.persona) savedPersona = parsed.persona;
+          if (parsed.persona) { savedPersona = parsed.persona; personaFromThread = true; }
           if (parsed.strategy) savedStrategy = parsed.strategy;
           if (Array.isArray(parsed.msgs) && parsed.msgs.length > 0) {
             savedMsgs = parsed.msgs.slice(-40);
@@ -230,6 +292,11 @@ export default function Home() {
     } catch {
       initialId = newSessionId();
     }
+    if (!personaFromThread) {
+      try { savedPersona = localStorage.getItem(PERSONA_STORAGE_KEY) || savedPersona; } catch { /* storage blocked */ }
+    }
+    const storedWallet = loadWallet();
+    savedPersona = usablePersona(savedPersona, !!storedWallet); // before any fetch or send
     session.current = initialId;
     hydrated.current = true;
 
@@ -243,8 +310,22 @@ export default function Home() {
 
     fetch("/api/examples").then((r) => r.json()).then(setExamples).catch(() => {});
     fetch("/api/health").then((r) => r.json()).then((h) => setAi(h.llm)).catch(() => {});
-    fetch("/api/personas").then((r) => r.json()).then((data: Record<string, Persona>) => {
+    fetch("/api/personas").then((r) => r.json()).then(async (data: Record<string, Persona>) => {
       setPersonas(data);
+      let custom: Persona | undefined;
+      if (storedWallet) {
+        custom = (await previewWallet(storedWallet)).persona;
+        if (custom) {
+          setWallet(storedWallet);
+          data = { ...data, custom };
+          setPersonas(data);
+        }
+      }
+      if (savedPersona === "custom" && !custom) {
+        // saved on "Ví của tôi" but the wallet is gone (cleared storage) or the server is not ready: back to a sample profile
+        savedPersona = "nhanvien";
+        setPersona("nhanvien");
+      }
       const profileDefault = data[savedPersona]?.default_strategy;
       if (savedStrategy && profileDefault) {
         setIsCustomRule(savedStrategy !== profileDefault);
@@ -252,7 +333,7 @@ export default function Home() {
         setStrategy(profileDefault);
       }
     }).catch(() => {});
-    fetch(`/api/watchlist?persona=${encodeURIComponent(savedPersona)}`)
+    fetch(`/api/watchlist?persona=${encodeURIComponent(savedPersona)}&user_id=${userId()}`)
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((data: { items?: WatchlistItem[] }) => setWatchlist(data.items ?? []))
       .catch(() => {});
@@ -311,7 +392,8 @@ export default function Home() {
     setBusy(true);
     setBusyLabel("Mua sắm & Tài chính đang xem");
     try {
-      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy });
+      const sendWallet = wallet ?? loadWallet(); // state is set only after the preview resolves; storage is the source of truth
+      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}) });
       // [01]: Try NDJSON streaming endpoint first so multi-turn agent replies appear as they complete
       const streamRes = await fetch("/api/chat/stream", {
         method: "POST",
@@ -392,6 +474,8 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           persona,
+          user_id: userId(),
+          payday: persona === "custom" ? wallet?.payday : undefined, // else the engine uses another profile's payday
           query: f.item_query,
           name: f.item_name ?? f.item_query,
           price: f.price,
@@ -414,7 +498,7 @@ export default function Home() {
   async function removeFromWatchlist(query: string) {
     try {
       const r = await fetch(
-        `/api/watchlist?persona=${encodeURIComponent(persona)}&query=${encodeURIComponent(query)}`,
+        `/api/watchlist?persona=${encodeURIComponent(persona)}&query=${encodeURIComponent(query)}&user_id=${userId()}`,
         { method: "DELETE" },
       );
       if (r.ok) {
@@ -446,10 +530,11 @@ export default function Home() {
     session.current = t.id;
     setActiveThreadId(t.id);
     setMsgs(t.msgs);
-    setPersona(t.persona);
+    const pk = usablePersona(t.persona, !!personas.custom && !!wallet);
+    setPersona(pk);
     setStrategy(t.strategy);
-    setIsCustomRule(t.strategy !== personas[t.persona]?.default_strategy);
-    refreshWatchlist(t.persona);
+    setIsCustomRule(t.strategy !== personas[pk]?.default_strategy);
+    refreshWatchlist(pk);
     setShowThreadsModal(false);
   }
 
@@ -469,10 +554,11 @@ export default function Home() {
         session.current = next.id;
         setActiveThreadId(next.id);
         setMsgs(next.msgs);
-        setPersona(next.persona);
+        const pk = usablePersona(next.persona, !!personas.custom && !!wallet);
+        setPersona(pk);
         setStrategy(next.strategy);
-        setIsCustomRule(next.strategy !== personas[next.persona]?.default_strategy);
-        refreshWatchlist(next.persona);
+        setIsCustomRule(next.strategy !== personas[pk]?.default_strategy);
+        refreshWatchlist(pk);
       } else {
         const nextId = newSessionId();
         session.current = nextId;
@@ -511,6 +597,7 @@ export default function Home() {
   }
 
   function selectPersona(personaKey: string) {
+    rememberPersona(personaKey);
     setPersona(personaKey);
     setIsCustomRule(false);
     const nextDefault = personas[personaKey]?.default_strategy;
@@ -785,6 +872,8 @@ export default function Home() {
           isCustomRule={isCustomRule}
           onSelectPersona={selectPersona}
           onSelectRule={selectRule}
+          hasWallet={!!wallet}
+          onEditWallet={() => { setShowWalletModal(false); setShowCustomWallet(true); }}
           onClose={() => setShowWalletModal(false)}
           watchlist={
             // the rail (and its watchlist) is folded on phones, so the wallet modal carries it there
@@ -799,6 +888,36 @@ export default function Home() {
               />
             </div>
           }
+        />
+      )}
+
+      {showCustomWallet && (
+        <CustomWalletModal
+          personas={personas}
+          persona={persona}
+          wallet={wallet}
+          strategy={strategy}
+          onSaved={(w, view) => {
+            try { localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(w)); } catch { /* storage blocked: kept for this page load only */ }
+            setWallet(w);
+            // selectPersona reads `personas` from this render, so give it the new view directly
+            setPersonas((prev) => ({ ...prev, custom: view }));
+            setPersona("custom");
+            rememberPersona("custom");
+            setIsCustomRule(false);
+            setStrategy(w.default_strategy);
+            upsertThread(session.current, msgs, "custom", w.default_strategy);
+            refreshWatchlist("custom");
+            setShowCustomWallet(false);
+          }}
+          onDeleted={() => {
+            try { localStorage.removeItem(WALLET_STORAGE_KEY); } catch { /* storage blocked: nothing kept anyway */ }
+            setWallet(null);
+            setPersonas((prev) => { const rest = { ...prev }; delete rest.custom; return rest; });
+            if (persona === "custom") selectPersona("nhanvien");
+            setShowCustomWallet(false);
+          }}
+          onClose={() => setShowCustomWallet(false)}
         />
       )}
 
@@ -1004,6 +1123,245 @@ const STRATEGY_SHORT: Record<StrategyId, string> = {
   envelopes: "Hạn mức nhóm",
 };
 
+const MAX_MONEY = 10_000_000_000;
+type Row = { name: string; amount: string; due_day: string };
+type FormState = {
+  income: string; payday: string; balance: string; bills: Row[]; bnpl_due: string;
+  goalName: string; target: string; saved: string; monthly: string; wants_spent: string;
+  limits: Record<string, string>;
+};
+const digits = (v: string) => v.replace(/\D/g, "").slice(0, 11);
+
+function formFrom(src: { income: number; payday: number; balance: number; bills?: Row2[]; bnpl_due?: number; goal: Persona["goal"]; wants_spent?: number; envelopes?: Record<string, EnvelopeItem> }): FormState {
+  const env = src.envelopes ?? {};
+  return {
+    income: String(src.income), payday: String(src.payday), balance: String(src.balance),
+    bills: (src.bills ?? []).map((b) => ({ name: b.name, amount: String(b.amount), due_day: String(b.due_day) })),
+    bnpl_due: String(src.bnpl_due ?? 0),
+    goalName: src.goal.name, target: String(src.goal.target), saved: String(src.goal.saved), monthly: String(src.goal.monthly),
+    wants_spent: String(src.wants_spent ?? 0),
+    limits: Object.fromEntries(Object.entries(env).map(([k, e]) => [k, String(e.limit)])),
+  };
+}
+type Row2 = { name: string; amount: number; due_day: number };
+
+function formErrors(f: FormState): Record<string, string> {
+  const e: Record<string, string> = {};
+  const range = (key: string, v: string, lo: number, hi: number, what: string) => {
+    const n = Number(v);
+    if (v === "" || n < lo || n > hi) e[key] = `${what} từ ${lo.toLocaleString("vi-VN")} đến ${hi.toLocaleString("vi-VN")}`;
+  };
+  range("income", f.income, 1, MAX_MONEY, "Nhập số");
+  range("payday", f.payday, 1, 31, "Ngày");
+  range("balance", f.balance, 0, MAX_MONEY, "Nhập số");
+  range("bnpl_due", f.bnpl_due, 0, MAX_MONEY, "Nhập số");
+  range("target", f.target, 1, MAX_MONEY, "Nhập số");
+  range("saved", f.saved, 0, MAX_MONEY, "Nhập số");
+  range("monthly", f.monthly, 1, MAX_MONEY, "Nhập số");
+  range("wants_spent", f.wants_spent, 0, MAX_MONEY, "Nhập số");
+  f.bills.forEach((b, i) => {
+    range(`bill${i}amount`, b.amount, 0, MAX_MONEY, "Nhập số");
+    range(`bill${i}day`, b.due_day, 1, 31, "Ngày");
+    if (!b.name.trim()) e[`bill${i}name`] = "Nhập tên hóa đơn";
+  });
+  if (!f.goalName.trim()) e.goalName = "Nhập tên mục tiêu";
+  for (const [k, v] of Object.entries(f.limits)) range(`limit${k}`, v, 0, MAX_MONEY, "Nhập số");
+  return e;
+}
+
+function walletFrom(f: FormState, strategy: StrategyId): WalletForm {
+  const n = Number;
+  return {
+    name: "Ví của tôi", income: n(f.income), payday: n(f.payday), balance: n(f.balance),
+    bills: f.bills.map((b) => ({ name: b.name.trim(), amount: n(b.amount), due_day: n(b.due_day) })),
+    bnpl_due: n(f.bnpl_due),
+    goal: { name: f.goalName.trim(), target: n(f.target), saved: n(f.saved), monthly: n(f.monthly) },
+    wants_spent: n(f.wants_spent),
+    // always the limits the form shows; the user has no "spent" per envelope, so it is 0; the rule stays the one selected in the app
+    ...(Object.keys(f.limits).length ? { envelopes: Object.fromEntries(Object.entries(f.limits).map(([k, v]) => [k, { limit: n(v), spent: 0 }])) } : {}),
+    default_strategy: strategy,
+  };
+}
+
+function CustomWalletModal({
+  personas,
+  persona,
+  wallet,
+  strategy,
+  onSaved,
+  onDeleted,
+  onClose,
+}: {
+  personas: Record<string, Persona>;
+  persona: string;
+  wallet: WalletForm | null;
+  strategy: StrategyId;
+  onSaved: (w: WalletForm, view: Persona) => void;
+  onDeleted: () => void;
+  onClose: () => void;
+}) {
+  const templates = Object.entries(personas).filter(([k]) => k !== "custom");
+  const [f, setF] = useState<FormState>(() => {
+    if (wallet) return formFrom({ ...wallet, envelopes: wallet.envelopes ?? personas.custom?.envelopes });
+    const t = personas[persona === "custom" ? "" : persona] ?? templates[0]?.[1];
+    return formFrom(t ?? { income: 0, payday: 1, balance: 0, goal: { name: "", target: 0, saved: 0, monthly: 0 } });
+  });
+  const [template, setTemplate] = useState(wallet || !personas[persona] ? "" : persona);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false); // two clicks: a slip of the finger must not wipe the wallet
+  const errors = formErrors(f);
+  const bad = Object.keys(errors).length > 0;
+  const set = (patch: Partial<FormState>) => { setF((p) => ({ ...p, ...patch })); setMsg(""); };
+
+  async function save() {
+    if (bad || saving) return;
+    setSaving(true);
+    const w = walletFrom(f, strategy);
+    const { status, persona: view } = await previewWallet(w);
+    setSaving(false);
+    if (view) onSaved(w, view);
+    else setMsg(status === 422 ? "Số liệu chưa hợp lệ, bạn kiểm lại các ô đỏ." : WALLET_UNSUPPORTED); // 404/network: the form stays as typed
+  }
+
+  const field = (key: string, label: string, value: string, onChange: (v: string) => void, opts: { money?: boolean; maxLength?: number; text?: boolean } = {}) => (
+    <div className="min-w-0">
+      <label className="block text-xs font-medium text-ink-2">
+        {label}
+        <input
+          type="text"
+          inputMode={opts.text ? "text" : "numeric"}
+          value={value}
+          maxLength={opts.maxLength}
+          aria-invalid={!!errors[key]}
+          onChange={(e) => onChange(opts.text ? e.target.value : digits(e.target.value))}
+          className={`mt-1 w-full rounded-[var(--radius-input)] border bg-surface px-2.5 py-1.5 text-sm text-ink ${errors[key] ? "border-bad" : "border-rule"}`}
+        />
+      </label>
+      {opts.money && !errors[key] && <p className="tnum mt-0.5 text-[11px] text-ink-3">{vnd(Number(value || 0))}</p>}
+      {errors[key] && <p role="alert" className="mt-0.5 text-[11px] text-bad">{errors[key]}</p>}
+    </div>
+  );
+
+  return (
+    <Modal labelledBy="custom-wallet-title" onClose={onClose} className="max-h-[92dvh] max-w-xl">
+      <div className="flex max-h-[92dvh] flex-col">
+        <header className="border-b border-rule px-5 py-3.5">
+          <h2 id="custom-wallet-title" className="text-base font-semibold text-ink">Ví của tôi</h2>
+          <p className="mt-0.5 text-xs text-ink-3">
+            Số liệu chỉ nằm trên trình duyệt này. Mỗi câu hỏi gửi kèm để tính và để Claude viết lời; máy chủ không lưu. Riêng món bạn lưu vào “chờ nguội”: máy chủ giữ món, ngày lương và lý do (có thể có số của ví) tới khi bạn xoá món.
+          </p>
+        </header>
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <label className="block text-xs font-medium text-ink-2">
+            Bắt đầu từ mẫu
+            <select
+              value={template}
+              onChange={(e) => {
+                setTemplate(e.target.value);
+                const t = personas[e.target.value];
+                if (t) { setF(formFrom(t)); setMsg(""); }
+              }}
+              className="mt-1 w-full rounded-[var(--radius-input)] border border-rule bg-surface px-2.5 py-1.5 text-sm text-ink"
+            >
+              {wallet && <option value="">Giữ số đang lưu</option>}
+              {templates.map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+            </select>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {field("income", "Thu nhập mỗi tháng", f.income, (v) => set({ income: v }), { money: true })}
+            {field("payday", "Ngày nhận lương", f.payday, (v) => set({ payday: v }))}
+            {field("balance", "Số dư hiện có", f.balance, (v) => set({ balance: v }), { money: true })}
+            {field("bnpl_due", "Trả sau đến hạn trước kỳ lương", f.bnpl_due, (v) => set({ bnpl_due: v }), { money: true })}
+          </div>
+
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-ink-2">Hóa đơn cố định (tối đa 6)</legend>
+            {f.bills.map((b, i) => {
+              const upd = (patch: Partial<Row>) => set({ bills: f.bills.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+              return (
+                <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.5rem_auto] items-start gap-2">
+                  {field(`bill${i}name`, `Tên hóa đơn ${i + 1}`, b.name, (v) => upd({ name: v }), { text: true, maxLength: 40 })}
+                  {field(`bill${i}amount`, `Số tiền hóa đơn ${i + 1}`, b.amount, (v) => upd({ amount: v }), { money: true })}
+                  {field(`bill${i}day`, `Ngày đến hạn ${i + 1}`, b.due_day, (v) => upd({ due_day: v }))}
+                  <button
+                    type="button"
+                    aria-label={`Xóa hóa đơn ${i + 1}`}
+                    onClick={() => set({ bills: f.bills.filter((_, j) => j !== i) })}
+                    className="mt-5 rounded px-1.5 py-1 text-sm text-ink-3 hover:text-bad"
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+            {f.bills.length < 6 && (
+              <button
+                type="button"
+                onClick={() => set({ bills: [...f.bills, { name: "", amount: "0", due_day: "1" }] })}
+                className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-1.5 text-xs text-ink-2 hover:bg-paper-2"
+              >
+                + Thêm hóa đơn
+              </button>
+            )}
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-ink-2">Mục tiêu</legend>
+            {field("goalName", "Mục tiêu tiết kiệm", f.goalName, (v) => set({ goalName: v }), { text: true, maxLength: 40 })}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {field("target", "Cần bao nhiêu", f.target, (v) => set({ target: v }), { money: true })}
+              {field("saved", "Đã có", f.saved, (v) => set({ saved: v }), { money: true })}
+              {field("monthly", "Góp mỗi tháng", f.monthly, (v) => set({ monthly: v }), { money: true })}
+            </div>
+          </fieldset>
+
+          <details className="rounded-[var(--radius-input)] border border-rule px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-ink-2">Nâng cao</summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {field("wants_spent", "Đã chi cho sở thích tháng này", f.wants_spent, (v) => set({ wants_spent: v }), { money: true })}
+              {Object.keys(f.limits).map((k) =>
+                field(`limit${k}`, `Hạn mức ${ENVELOPE_LABELS[k] ?? k}`, f.limits[k], (v) => set({ limits: { ...f.limits, [k]: v } }), { money: true }),
+              )}
+            </div>
+          </details>
+        </div>
+        <footer className="border-t border-rule px-5 py-3">
+          {msg && <p role="alert" className="mb-2 text-xs text-bad">{msg}</p>}
+          {confirmDelete && (
+            <p role="alert" className="mb-2 text-xs text-ink-2">
+              Xoá số liệu ví khỏi trình duyệt này. Món đã lưu chờ nguội vẫn còn tới khi bạn bỏ từng món.
+            </p>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            {wallet && (
+              <button
+                type="button"
+                onClick={() => (confirmDelete ? onDeleted() : setConfirmDelete(true))}
+                className={`mr-auto rounded-[var(--radius-input)] px-3 py-1.5 text-sm ${confirmDelete ? "bg-bad font-medium text-paper" : "text-bad hover:bg-bad-soft"}`}
+              >
+                {confirmDelete ? "Bấm lần nữa để xoá" : "Xoá ví"}
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="rounded-[var(--radius-input)] border border-rule px-4 py-1.5 text-sm text-ink-2 hover:bg-paper-2">
+              Huỷ
+            </button>
+            <button
+              type="button"
+              disabled={bad || saving}
+              onClick={save}
+              className="rounded-[var(--radius-input)] bg-ink px-4 py-1.5 text-sm font-medium text-paper disabled:opacity-40"
+            >
+              Lưu
+            </button>
+          </div>
+        </footer>
+      </div>
+    </Modal>
+  );
+}
+
 function WalletModal({
   personas,
   persona,
@@ -1011,6 +1369,8 @@ function WalletModal({
   isCustomRule,
   onSelectPersona,
   onSelectRule,
+  hasWallet,
+  onEditWallet,
   onClose,
   watchlist,
 }: {
@@ -1020,6 +1380,8 @@ function WalletModal({
   isCustomRule: boolean;
   onSelectPersona: (k: string) => void;
   onSelectRule: (s: StrategyId) => void;
+  hasWallet: boolean;
+  onEditWallet: () => void;
   onClose: () => void;
   watchlist?: ReactNode;
 }) {
@@ -1087,6 +1449,14 @@ function WalletModal({
                 );
               })}
             </div>
+            <button
+              type="button"
+              onClick={onEditWallet}
+              className="mt-2 flex w-full items-center justify-between gap-2 rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2 text-left text-xs font-medium text-ink hover:bg-paper-2"
+            >
+              <span>Ví của tôi · {hasWallet ? "Sửa" : "Tự nhập"}</span>
+              <span className="text-[11px] font-normal text-ink-3">Số liệu nằm trên trình duyệt này; món lưu “chờ nguội” thì máy chủ giữ</span>
+            </button>
           </section>
 
           {watchlist}
@@ -1511,7 +1881,7 @@ function DecisionCard({ c }: { c: Card }) {
 // same names as engine evidence.SOURCE_VI ("retail" = the retailers' own product pages, retail/pages.py, 01/12)
 const SOURCE_VI: Record<string, string> = {
   tiki: "Tiki", nguyenkim: "Nguyễn Kim", websosanh: "websosanh", shopee: "Shopee", lazada: "Lazada",
-  retail: "trang chuỗi bán lẻ", cellphones: "CellphoneS", fptshop: "FPT Shop", dienmayxanh: "Điện Máy Xanh",
+  retail: "trang các chuỗi bán lẻ", cellphones: "CellphoneS", fptshop: "FPT Shop", dienmayxanh: "Điện Máy Xanh",
   thegioididong: "Thế Giới Di Động", viettelstore: "Viettel Store", hoanghamobile: "Hoàng Hà Mobile", phongvu: "Phong Vũ",
   mediamart: "MediaMart",
 };

@@ -59,7 +59,7 @@ import httpx
 
 from . import reputation
 from .models import InputKind, ParsedInput, ScamReport, ScamSignal
-from .url_parse import explicit_port, is_ip_host, parse
+from .url_parse import explicit_port, is_ip_host
 
 # ---------- signal codes ----------
 R1_LOOKALIKE_DOMAIN = "R1_LOOKALIKE_DOMAIN"

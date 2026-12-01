@@ -63,6 +63,9 @@ ESSENTIAL_BUFFER_SHARE = 0.15  # share of monthly income kept for food/transport
 WANTS_CAP_50_30_20 = 0.30
 WORK_DAYS_PER_MONTH = 22
 WORK_HOURS_PER_DAY = 8
+# Saving at the persona's own monthly rate, an item that takes longer than this is out of reach: @taichinh says so and
+# points to cheaper models instead of "hẹn mua vào ngày lương" (an RTX 5090 at 437tr was told to wait 9 days for payday).
+OUT_OF_REACH_MONTHS = 12
 
 # Shopping, shared by the recommendation card and the alternatives search, so both judge offers the same way.
 LOW_PRICE_ANY = 0.5         # < 50% of median: refill/accessory/mis-match, even from an official store

@@ -67,7 +67,9 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
         check = lambda m: _money_ok(m, facts_json)  # noqa: E731
     else:
         failed = any(not c.get("passed") for c in facts.get("checks", []))
-        check = lambda m: _finance_text_ok(m, facts_json, failed)  # noqa: E731
+        before = next((c["value"] for c in facts.get("checks", []) if c["name"] == CHECK_VI["safe_to_spend"]), None)
+        spent = before if facts.get("pays_now") else None
+        check = lambda m: _finance_text_ok(m, facts_json, failed, spent)  # noqa: E731
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
                    session_memory=_session_memory_view(ctx.session), check=check)
 
@@ -205,14 +207,25 @@ def _money_ok(msg: dict, facts_json: str) -> bool:
 FIN_NO_HARM = re.compile(r"khong (lam )?anh huong|khong sao ca|an toan cho vi|hoan toan du tien")
 
 
-def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool) -> bool:
+# "không ảnh hưởng (gì đến) tiền rảnh" is never true when money leaves the wallet today (real run 01/12: a 486.000đ
+# Rubik out of 546.000đ free cash was called "không ảnh hưởng tiền rảnh")
+FIN_NO_CASH_HARM = re.compile(r"khong (lam )?anh huong (gi )?(den |toi )?tien ranh")
+
+
+def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None) -> bool:
     """@taichinh's text: every money amount copied from the facts (real retest 01/12: "vượt tiền rảnh khoảng 14,9 triệu"
     was a sum Claude made up; an earlier one said "bạn sẽ đủ tiền mà không ảnh hưởng quỹ khẩn cấp" while the goal-delay
     check had failed), and no "won't affect" promise when any wallet check failed."""
     if not _money_ok(msg, facts_json):
         return False
     text = shop.fold(" ".join([msg.get("headline", ""), *msg.get("points", [])]))
-    return not (any_check_failed and FIN_NO_HARM.search(text))
+    if any_check_failed and FIN_NO_HARM.search(text):
+        return False
+    # spent_from: free cash BEFORE a purchase paid today ("546.000đ"); stating it as what is still left is false
+    if spent_from and (FIN_NO_CASH_HARM.search(text)
+                       or re.search(rf"van con (khoang |chung |tam )?{re.escape(shop.fold(spent_from))}", text)):
+        return False
+    return True
 
 
 def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool) -> bool:
@@ -348,8 +361,13 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
         "verdict": fin_dict["verdict_vi"],
         "strategy": fin_dict["strategy_vi"],
         "is_essential": fin.is_essential,
-        "work_hours": fin.work_hours,
+        "work_hours": None if fin.out_of_reach else fin.work_hours,  # 6882 giờ công means nothing; months do
+        "months_of_income": round(price / max(1, ctx.persona.income), 1) if fin.out_of_reach else None,
+        "out_of_reach": fin.out_of_reach,
         "cooling_days": fin.cooling_days,
+        # what is left until payday AFTER paying today; safe_to_spend in checks is BEFORE this purchase
+        "free_cash_after_purchase": _vnd(fin.safe_to_spend - fin.pay_now) if 0 < fin.pay_now <= fin.safe_to_spend else None,
+        "pays_now": fin.pay_now > 0,
         "max_budget": _vnd(fin.max_budget) if fin.max_budget is not None else None,
         "envelope": fin.envelope_info,
         "needs_alternatives": needs_alternatives,
@@ -499,7 +517,8 @@ class ChatContext:
     """Normalized request context shared between Layer 1 intent handlers and Layer 2 room orchestration."""
 
     message: str
-    persona_key: str  # key into finance.PERSONAS; also scopes the watchlist
+    persona_key: str  # key into finance.PERSONAS; with user_id it scopes the watchlist
+    user_id: str      # the browser's id (api.UserId); "" for clients that send none
     store: memory.MemoryStore
     session: dict
     persona: finance.Profile
@@ -744,7 +763,7 @@ def _handle_product_flow(ctx: ChatContext) -> Iterator[dict]:
 
 def _handle_watchlist_list(ctx: ChatContext) -> Iterator[dict]:
     """List saved cooling-off watchlist items and compare each price with current safe_to_spend."""
-    items = ctx.store.list_watchlist(ctx.persona_key)
+    items = ctx.store.list_watchlist(ctx.persona_key, ctx.user_id)
     if not items:
         yield _note(
             "finance",
@@ -784,6 +803,7 @@ def _handle_watchlist_save(ctx: ChatContext) -> Iterator[dict]:
     fin = _check(ctx, card.best["price"], crawl_data.get("category"))
     reason = fin.actions[0] if fin.actions else FIN_VI.get(fin.verdict, fin.verdict)
     ctx.store.upsert_watchlist({
+        "user_id": ctx.user_id,
         "persona": ctx.persona_key,
         "query": ctx.session["query"],
         "name": card.best["name"],

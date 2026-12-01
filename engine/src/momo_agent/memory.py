@@ -59,7 +59,8 @@ class MemoryStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS watchlist (
+                CREATE TABLE IF NOT EXISTS watchlist_user (
+                    user_id TEXT NOT NULL DEFAULT '',
                     persona TEXT NOT NULL,
                     query TEXT NOT NULL,
                     name TEXT NOT NULL,
@@ -70,7 +71,7 @@ class MemoryStore:
                     cooling_days INTEGER NOT NULL DEFAULT 0,
                     payday INTEGER NOT NULL DEFAULT 10,
                     created_at TEXT NOT NULL,
-                    PRIMARY KEY (persona, query)
+                    PRIMARY KEY (user_id, persona, query)
                 )
                 """
             )
@@ -134,12 +135,14 @@ class MemoryStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
 
-    def list_watchlist(self, persona: str) -> list[dict]:
-        """Return saved cooling-off / deferred items for the selected persona, newest first."""
+    # One list per browser (user_id) and persona. Until 01/12 the table was keyed by persona only, so everyone on the
+    # demo who picked "nhanvien" shared one list; that old `watchlist` table is left in existing DBs and no longer read.
+    def list_watchlist(self, persona: str, user_id: str = "") -> list[dict]:
+        """Return this user's saved cooling-off / deferred items for the selected persona, newest first."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM watchlist WHERE persona = ? ORDER BY created_at DESC",
-                (persona,),
+                "SELECT * FROM watchlist_user WHERE user_id = ? AND persona = ? ORDER BY created_at DESC",
+                (user_id, persona),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -147,6 +150,7 @@ class MemoryStore:
         """Save or update a cooling-off / wait-for-payday product entry."""
         now = _now_iso()
         entry = {
+            "user_id": item.get("user_id") or "",
             "persona": item["persona"],
             "query": item["query"],
             "name": item["name"],
@@ -161,10 +165,10 @@ class MemoryStore:
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO watchlist (
-                    persona, query, name, price, seller, url, reason, cooling_days, payday, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(persona, query) DO UPDATE SET
+                INSERT INTO watchlist_user (
+                    user_id, persona, query, name, price, seller, url, reason, cooling_days, payday, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, persona, query) DO UPDATE SET
                     name = excluded.name,
                     price = excluded.price,
                     seller = excluded.seller,
@@ -175,6 +179,7 @@ class MemoryStore:
                     created_at = excluded.created_at
                 """,
                 (
+                    entry["user_id"],
                     entry["persona"],
                     entry["query"],
                     entry["name"],
@@ -189,12 +194,12 @@ class MemoryStore:
             )
         return entry
 
-    def remove_watchlist(self, persona: str, query: str) -> bool:
-        """Remove an item from the persona watchlist; return True if a row was deleted."""
+    def remove_watchlist(self, persona: str, query: str, user_id: str = "") -> bool:
+        """Remove an item from this user's persona watchlist; return True if a row was deleted."""
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "DELETE FROM watchlist WHERE persona = ? AND query = ?",
-                (persona, query),
+                "DELETE FROM watchlist_user WHERE user_id = ? AND persona = ? AND query = ?",
+                (user_id, persona, query),
             )
             return cur.rowcount > 0
 
@@ -225,7 +230,9 @@ def record_product(
 
 def record_turn(session_state: dict, user_message: str, query: str | None, emitted: list[dict]) -> None:
     """Append a compact Q&A turn summary to session working memory."""
-    summaries = [m.get("structured_summary") or m.get("headline") or m.get("text", "")[:90] for m in emitted]
+    # private (wallet) notes carry the user's figures: the server keeps no text of them, only that they happened
+    summaries = [m.get("structured_summary") or ("@taichinh trả lời riêng về ví" if m.get("private") else m.get("headline") or m.get("text", "")[:90])
+                 for m in emitted]
     turns = list(session_state.get("recent_turns", []))
     turns.append(
         {

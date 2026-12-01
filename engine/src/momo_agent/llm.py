@@ -309,7 +309,7 @@ def say(
             msg = None
     if msg is not None and check is not None and not check(msg):
         USAGE["guarded"] += 1
-        print(f"[llm] wording check failed, using the rule text: {msg.get('headline', '')[:120]}")
+        print("[llm] wording check failed, using the rule text")
         msg = None
     msg = msg or _split(fallback)
     return {"text": " ".join([msg["headline"], *msg["points"]]), **msg}

@@ -1,0 +1,174 @@
+"""Browser checks for behaviour flow.py does not cover: modals (focus trap, Esc, focus restore, backdrop click),
+watchlist reachable on desktop and phone, one watchlist per browser, and a stream line that is broken or a progress
+line. Written 01/12 from the checks run by hand while fixing those parts.
+
+Run against an engine without a working Claude key (rule texts only, no cost) and its own memory DB, e.g.
+  ANTHROPIC_API_KEY=invalid MOMO_MEMORY_DB=/tmp/e2e.db uv run uvicorn momo_agent.api:app --port 8211   (in engine/)
+  ENGINE_URL=http://127.0.0.1:8211 npx next dev -p 3211                                               (in web/)
+Usage: APP_URL=http://127.0.0.1:3211 [CHROME_PATH=...] uv run --no-project --with playwright==1.65.2 python web/e2e/ui_checks.py <out_dir>
+"""
+import json
+import os
+import sys
+
+from playwright.sync_api import sync_playwright
+
+out, url = sys.argv[1], os.environ.get("APP_URL", "http://127.0.0.1:3211")
+DESKTOP, PHONE = {"width": 1280, "height": 900}, {"width": 390, "height": 844}
+FOCUS_INSIDE = "(() => { const d = document.querySelector('dialog[open]'); return !!d && d.contains(document.activeElement); })()"
+
+
+def open_page(ctx):
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(url + "/")
+    pg.wait_for_function("document.querySelectorAll('main li button').length > 0")  # examples loaded
+    return pg, errors
+
+
+def chat(pg, text):
+    pg.get_by_label("Tin nhắn").fill(text)
+    pg.get_by_role("button", name="Gửi").click()
+    pg.wait_for_function("!document.querySelector('input[aria-label=\"Tin nhắn\"]').disabled", timeout=60000)
+
+
+def modal_and_watchlist(b, name, vp):
+    """Wallet modal: focus moves in and stays, Esc / Xong / backdrop close it and focus returns; then the watchlist
+    shows in the rail (desktop) or inside the wallet modal (phone, where the rail is folded)."""
+    pg, errors = open_page(b.new_context(viewport=vp))
+    opener = pg.get_by_role("button", name="Mở ví mô phỏng" if name == "mobile" else "Đổi hồ sơ").first
+    opener.click()
+    pg.wait_for_selector("dialog[open]")
+    assert pg.evaluate(FOCUS_INSIDE), "focus not moved into the dialog"
+    for _ in range(25):
+        pg.keyboard.press("Tab")
+    assert pg.evaluate(FOCUS_INSIDE), "Tab left the dialog"
+    pg.keyboard.press("Escape")
+    pg.wait_for_selector("dialog", state="detached")
+    assert opener.evaluate("el => el === document.activeElement"), "focus not restored after Esc"
+    opener.click()
+    pg.get_by_role("button", name="Xong").click()
+    pg.wait_for_selector("dialog", state="detached")
+    assert opener.evaluate("el => el === document.activeElement"), "focus not restored after Xong"
+    opener.click()
+    pg.mouse.click(5, 5)  # the backdrop
+    pg.wait_for_selector("dialog", state="detached")
+
+    for text in ("tai nghe sony wh-1000xm5", "lưu chờ nguội"):
+        chat(pg, text)
+    if name == "mobile":
+        opener.click()
+        panel = pg.locator("dialog").get_by_role("button", name="Đang chờ nguội (1)")
+        assert panel.is_visible(), "watchlist not in the phone wallet modal"
+        panel.click()
+        pg.screenshot(path=f"{out}/{name}-wallet-watchlist.png")
+        pg.locator("dialog").get_by_role("button", name="sony wh-1000xm5").first.click()  # picks it, closes the modal
+        pg.wait_for_selector("dialog", state="detached")
+    else:
+        assert pg.get_by_role("button", name="Đang chờ nguội (1)").is_visible(), "watchlist not in the desktop rail"
+    assert not errors, errors
+    print(name, "modal + watchlist ok")
+
+
+def about_modal(b):
+    """Minh bạch uses the same <dialog>: Esc closes it and focus goes back to its button."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    button = pg.get_by_role("button", name="Minh bạch")
+    button.click()
+    pg.wait_for_selector("dialog[open]")
+    assert pg.evaluate(FOCUS_INSIDE), "focus not in Minh bạch"
+    pg.keyboard.press("Escape")
+    pg.wait_for_selector("dialog", state="detached")
+    assert button.evaluate("el => el === document.activeElement"), "focus not restored after Minh bạch"
+    assert not errors, errors
+    print("Minh bạch modal ok")
+
+
+def watchlist_per_browser(b):
+    """Two browsers (separate localStorage) on the same persona never see each other's saved items."""
+    alice, _ = open_page(b.new_context(viewport=DESKTOP))
+    chat(alice, "tai nghe sony wh-1000xm5")
+    chat(alice, "lưu chờ nguội")
+    alice.get_by_role("button", name="Đang chờ nguội (1)").wait_for(timeout=10000)
+    bob, _ = open_page(b.new_context(viewport=DESKTOP))
+    bob.wait_for_timeout(1500)  # let its watchlist request land
+    ids = [p.evaluate("localStorage.getItem('momo_agent_user_v1')") for p in (alice, bob)]
+    assert all(ids) and ids[0] != ids[1], ids
+    assert bob.get_by_role("button", name="Đang chờ nguội").count() == 0, "bob sees alice's watchlist"
+    chat(bob, "danh sách chờ nguội")
+    assert "chưa lưu" in bob.locator("main").inner_text(), "bob's chat list is not empty"
+    alice.reload()
+    alice.get_by_role("button", name="Đang chờ nguội (1)").wait_for(timeout=10000)  # survives a reload
+    print("watchlist per browser ok")
+
+
+def stream_lines(b):
+    """A progress line updates the busy label only; a broken line is skipped without losing the turn."""
+    body = "\n".join([
+        json.dumps({"progress": "Đang đọc giá Shopee"}, ensure_ascii=False),
+        json.dumps({"agent": "advisor", "headline": "Tin thứ nhất", "points": [], "text": "Tin thứ nhất"}, ensure_ascii=False),
+        '{"agent": "advisor", "head',  # broken
+        json.dumps({"agent": "finance", "private": True, "headline": "Tin thứ hai", "points": [], "text": "Tin thứ hai"},
+                   ensure_ascii=False),
+    ]) + "\n"
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    pg.route("**/api/chat/stream", lambda r: r.fulfill(status=200, content_type="application/x-ndjson", body=body))
+    chat(pg, "test")
+    text = pg.locator("main").inner_text()
+    assert "Tin thứ nhất" in text and "Tin thứ hai" in text, text[-300:]
+    assert "chưa kết nối" not in text and "Đang đọc giá Shopee" not in text.split("Tin thứ nhất")[-1]
+    assert not errors, errors
+    print("stream lines ok")
+
+
+def custom_wallet(b):
+    """Ví của tôi: type your own numbers in the modal; the rail, a reload and the finance panel use them. An invalid
+    wallet in localStorage must not leave the chat input stuck."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    pg.get_by_role("button", name="Đổi hồ sơ").first.click()
+    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    pg.get_by_label("Bắt đầu từ mẫu").select_option(label="Nhân viên mới đi làm (TP.HCM)")
+    pg.get_by_label("Số dư hiện có").fill("20000000")
+    pg.get_by_role("button", name="Lưu", exact=True).click()
+    pg.wait_for_selector("dialog", state="detached")
+    pg.locator("aside").get_by_text("20.000.000đ").filter(visible=True).first.wait_for(timeout=10000)
+    pg.reload()
+    pg.locator("aside").get_by_text("20.000.000đ").filter(visible=True).first.wait_for(timeout=10000)
+    chat(pg, "tai nghe sony wh-1000xm5")
+    assert "Số dư 20.000.000đ" in pg.locator("main").inner_text(), "finance panel ignores the typed balance"
+    assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"), "wallet not in localStorage"
+    for pat in ("**/api/chat/stream", "**/api/chat"):  # the engine rejects the stored wallet
+        pg.route(pat, lambda r: r.fulfill(status=422, content_type="application/json", body='{"detail": "wallet"}'))
+    chat(pg, "tai nghe sony wh-1000xm5")  # chat() waits for the input to be enabled again
+    assert "chưa kết nối" in pg.locator("main").inner_text(), "no error line after a 422"
+    assert not pg.locator("input[aria-label='Tin nhắn']").is_disabled(), "input stuck after an invalid wallet"
+
+    # Xoá ví: two clicks remove it from localStorage and switch back to a sample profile
+    pg.unroute("**/api/chat/stream")
+    pg.unroute("**/api/chat")
+    pg.get_by_role("button", name="Đổi hồ sơ").first.click()
+    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    pg.get_by_role("button", name="Xoá ví").click()
+    assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"), "deleted on the first click"
+    pg.get_by_role("button", name="Bấm lần nữa để xoá").click()
+    pg.wait_for_selector("dialog", state="detached")
+    assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')") is None, "wallet still stored"
+    pg.locator("aside").get_by_text("6.500.000đ").filter(visible=True).first.wait_for(timeout=10000)  # nhanvien balance
+    pg.reload()
+    pg.locator("aside").get_by_text("6.500.000đ").filter(visible=True).first.wait_for(timeout=10000)
+    pg.get_by_role("button", name="Đổi hồ sơ").first.click()
+    assert pg.get_by_role("radio", name="Ví của tôi").count() == 0, "custom card still offered after delete"
+    assert not errors, errors
+    print("custom wallet ok")
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
+    for vp_name, viewport in (("desktop", DESKTOP), ("mobile", PHONE)):
+        modal_and_watchlist(browser, vp_name, viewport)
+    about_modal(browser)
+    watchlist_per_browser(browser)
+    stream_lines(browser)
+    custom_wallet(browser)
+    browser.close()

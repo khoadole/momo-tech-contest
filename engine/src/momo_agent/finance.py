@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from .constants import (
+    OUT_OF_REACH_MONTHS,
     BNPL_FEE,
     ESSENTIAL_BUFFER_SHARE,
     CATEGORY_TO_ENVELOPE,
@@ -77,6 +78,22 @@ PERSONAS = {
     ),
 }
 
+
+def profile_from_wallet(w: dict) -> Profile:
+    """Profile from the user's own wallet numbers; unset envelopes scale from the nearest persona."""
+    ref = min(PERSONAS.values(), key=lambda p: abs(p.income - w["income"]))
+    envelopes = w.get("envelopes")
+    if envelopes is None:
+        envelopes = {env: {"limit": int(round(v["limit"] * w["income"] / ref.income, -3)), "spent": 0}
+                     for env, v in ref.envelopes.items()}
+    return Profile(
+        w["name"], w["income"], w["payday"], w["balance"],
+        [(b["name"], b["amount"], b["due_day"]) for b in w["bills"]],
+        w["bnpl_due"], 0.10, w.get("wants_spent", 0), dict(w["goal"]),
+        default_strategy=w.get("default_strategy", "80_20"),
+        envelopes=envelopes, note="Số liệu bạn tự nhập",
+    )
+
 @dataclass
 class Check:
     key: str
@@ -91,6 +108,8 @@ class FinanceVerdict:
     actions: list[str] = field(default_factory=list)
     summary_public: str = ""
     safe_to_spend: int = 0
+    pay_now: int = 0          # what leaves the wallet today (price, 0 for trả sau, one installment for trả góp)
+    out_of_reach: bool = False  # saving at the goal rate would take > OUT_OF_REACH_MONTHS
     strategy: str = "80_20"
     max_budget: int | None = None
     envelope_info: dict | None = None
@@ -101,6 +120,15 @@ class FinanceVerdict:
 
 def _vnd(x: int) -> str:
     return f"{int(round(x)):,}đ".replace(",", ".")
+
+
+def _span(days: float) -> str:
+    """A duration people can read: "12 ngày", "~5 tháng", "~24 năm" (not "8748 ngày")."""
+    if days < 60:
+        return f"{days:.0f} ngày"
+    if days < 730:
+        return f"~{days / 30.4:.0f} tháng"
+    return f"~{days / 365:.0f} năm"
 
 
 def _days_until(today: date, dom: int) -> int:
@@ -264,7 +292,10 @@ def _evaluate_cooling_off(
         reasons.append("mua lúc khuya (23h-5h)")
         cooling_days = max(cooling_days, 1)
 
-    if income_ratio > 0.35:
+    if income_ratio >= 1:
+        reasons.append(f"bằng ~{income_ratio:.0f} tháng thu nhập")
+        cooling_days = max(cooling_days, 7)
+    elif income_ratio > 0.35:
         reasons.append(f">{35}% thu nhập tháng ({income_ratio:.0%})")
         cooling_days = max(cooling_days, 7)
     elif income_ratio > 0.20:
@@ -276,13 +307,15 @@ def _evaluate_cooling_off(
 
     if cooling_days > 0:
         wait_label = "24 giờ" if cooling_days == 1 else f"{cooling_days} ngày"
-        if cooling_days >= 7 and days_to_payday > 0:
+        if cooling_days >= 7 and days_to_payday > 0 and income_ratio < 1:  # payday does not cover months of income
             wait_label = f"{cooling_days} ngày (hoặc chờ đến ngày lương còn {days_to_payday} ngày)"
         detail = (
-            f"Quy đổi ~{work_hours:.1f} giờ công ({', '.join(reasons)}). "
+            f"Quy đổi {f'~{income_ratio:.0f} tháng lương' if income_ratio >= 1 else f'~{work_hours:.1f} giờ công'} "
+            f"({', '.join(reasons)}). "
             f"Đề xuất đặt trạng thái chờ nguội {wait_label} trước khi chốt."
         )
-        return Check("impulse", False, f"Chờ {cooling_days} ngày (~{work_hours:.0f}h công)", detail), work_hours, cooling_days
+        size = f"~{income_ratio:.0f} tháng lương" if income_ratio >= 1 else f"~{work_hours:.0f}h công"
+        return Check("impulse", False, f"Chờ {cooling_days} ngày ({size})", detail), work_hours, cooling_days
 
     return (
         Check(
@@ -380,9 +413,9 @@ def check(
     goal_detail = (
         f"Không làm chậm mục tiêu '{p.goal['name']}' vì tiền rảnh sau khi đã trích quỹ vẫn đủ."
         if cash_shortfall == 0
-        else f"Thiếu {_vnd(cash_shortfall)} tiền rảnh: mục tiêu '{p.goal['name']}' bị lùi khoảng {delay:.0f} ngày nếu rút bù từ quỹ."
+        else f"Thiếu {_vnd(cash_shortfall)} tiền rảnh: mục tiêu '{p.goal['name']}' bị lùi khoảng {_span(delay)} nếu rút bù từ quỹ."
     )
-    checks.append(Check("goal_delay", True if is_essential else delay <= 14, f"{delay:.0f} ngày", goal_detail))
+    checks.append(Check("goal_delay", True if is_essential else delay <= 14, _span(delay), goal_detail))
 
     # [05]: Mandatory MoMo Ví Trả Sau / BNPL real-cost & cash-opportunity optimization check
     unnecessary_bnpl = False
@@ -422,11 +455,17 @@ def check(
     if effective_max_budget is not None and safe >= 0:
         effective_max_budget = min(effective_max_budget, max(0, safe))
 
+    months_needed = -(-price // max(1, p.goal["monthly"]))
+    out_of_reach = not is_essential and not ok_map["safe_to_spend"] and months_needed > OUT_OF_REACH_MONTHS
     actions: list[str] = []
-    if not ok_map["safe_to_spend"]:
+    if out_of_reach:  # waiting for payday or a cooling-off cannot fix this; say so once
+        actions.append(
+            f"Món này bằng khoảng {price / max(1, p.income):.0f} tháng lương; để dành {_vnd(p.goal['monthly'])}/tháng "
+            f"cũng mất {_span(months_needed * 30.4)}. Nên chọn mẫu rẻ hơn thay vì hẹn ngày lương."
+        )
+    elif not ok_map["safe_to_spend"]:
         actions.append(f"Hẹn mua vào ngày lương ({p.payday}) — còn {days} ngày.")
         if price > p.income * 0.5:
-            months_needed = -(-price // p.goal["monthly"])
             actions.append(f"Hoặc lập kế hoạch để dành {_vnd(p.goal['monthly'])}/tháng × {months_needed} tháng.")
     if not ok_map["wants_budget"]:
         if active_strategy == "envelopes" and envelope_info:
@@ -440,7 +479,7 @@ def check(
         actions.append(f"Chuyển sang trả ngay để tiết kiệm {_vnd(fee)} phí Ví Trả Sau.")
     elif payment != "tra_ngay" and not ok_map["bnpl_cost"]:
         actions.append("Trả ngay rẻ hơn trả sau cho món giá trị nhỏ.")
-    if not ok_map["impulse"]:
+    if not ok_map["impulse"] and not out_of_reach:
         wait_txt = "24 giờ" if cooling_days == 1 else f"{cooling_days} ngày"
         actions.append(f"Đặt trạng thái đề xuất chờ nguội {wait_txt} trước khi xác nhận mua.")
 
@@ -457,6 +496,8 @@ def check(
         summary_public=public,
         strategy=active_strategy,
         safe_to_spend=safe,
+        pay_now=round(pay_now),
+        out_of_reach=out_of_reach,
         max_budget=effective_max_budget,
         envelope_info=envelope_info,
         work_hours=work_hours,
