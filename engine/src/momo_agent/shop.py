@@ -428,7 +428,41 @@ def trust_reasons(o: dict) -> list[str]:
     return out or ["bot chưa đọc được dấu hiệu nào về nơi bán này"]
 
 
-PROMO = re.compile(r"tra cong|tuyen (ctv|cong tac)|nhom zalo|inbox|ket ban|\b0\d{9}\b|kiem tien|link (o|trong) bio")
+PROMO = re.compile(r"tra cong|tuyen (ctv|cong tac)|nhom zalo|inbox|ket ban|\b0\d{9}\b|kiem tien|link (o|trong) bio"
+                   # ads posted as reviews, added 01/12 (Khuy asked to filter junk reviews): all 8 hits in
+                   # dataset/reviews.jsonl are ads (Vietlott jackpot x4, "phụ tùng ... sỉ lẻ", "mình bán giấy ...",
+                   # shop hashtags, a link)
+                   r"|\bsi le\b|\bban si\b|\bgia si\b|jackpot|vietlott|kich hoat tai khoan|^\W*minh ban\b|\bzalo\b"
+                   r"|fanpage|https?://|www\.|(#\w+\W+){3}")
+# A buyer saying the goods were fake, used or came without warranty. Matched on the accented text: folded, "hàng giả"
+# (fake) and "hàng giao" (delivery) are both "hang gia", "hàng cũ" starts "hàng cũng". Only reviews of 3★ or less count
+# (a 5★ "không phải hàng giả đâu" is praise). Added 01/12 at Khuy's request: shown at the chosen seller, not a gate.
+SELLER_RED_FLAG = re.compile(
+    r"(?<!chống )hàng (giả|nhái|fake|dựng)\b|\bfake\b|\bhang (nhai|fake)\b|không (phải )?(hàng )?chính hãng"
+    r"|\bkhong (phai )?(hang )?chinh hang\b|(không|ko|k)\s+(nhận|cho|được)\s+bảo hành|từ chối bảo hành"
+    r"|bảo hành (kém|tệ|lâu|chậm|khó)|không (có )?(hóa đơn|hoá đơn|phiếu bảo hành|tem chính hãng)\b|bóc seal"
+    r"|seal (bị )?(rách|bóc)|hàng (đã )?qua sử dụng|hàng cũ\b|máy cũ\b|hàng tân trang|hàng (làm|dựng) lại", re.I)
+# Warranty the seller writes in the listing title ("Bảo hành chính hãng 24 tháng", "[BH 6 th]", "1 đổi 1 trong 30
+# ngày"): the seller's claim, not checked. The retailer pages (retail.py) give the page's own text instead.
+WARRANTY = re.compile(r"\b(?:bao hanh|bh)\s*(?:chinh hang\s*)?(?:dien tu\s*)?:?\s*(\d{1,2})\s*(thang|th|t|nam)\b")
+EXCHANGE = re.compile(r"\b(?:1|mot) doi (?:1|mot)\s*(?:trong\s*)?(\d{1,3})\s*ngay\b")
+
+
+def warranty_in_title(name: str | None) -> str | None:
+    """"bảo hành 12 tháng", "1 đổi 1 trong 30 ngày" or both, read from a listing title; None if the title says nothing."""
+    f = fold(name or "")
+    parts = []
+    if m := WARRANTY.search(f):
+        parts.append(f"bảo hành {m.group(1)} {'năm' if m.group(2) == 'nam' else 'tháng'}")
+    if m := EXCHANGE.search(f):
+        parts.append(f"1 đổi 1 trong {m.group(1)} ngày")
+    return ", ".join(parts) or None
+
+
+def seller_red_flags(reviews: list[dict]) -> list[dict]:
+    """Reviews (3★ or less, not ads) saying the goods were fake, used or had no warranty, newest wording kept."""
+    return [r for r in reviews if (r.get("rating") or 5) <= 3 and SELLER_RED_FLAG.search((r.get("content") or "").lower())
+            and review_label(r) != "SUSPICIOUS"]
 LOGISTICS = set("""giao hang nhanh dong goi ship shipper tiki shop can than ok oke tot dep rat san pham hai long chat luong tuyet voi cam on
 nhe lam qua va duoc da nhan mua lan nay nua se ung ho tiep chinh hao em minh ban cho co khong k ko roi thi la cua nhu gia re hop ly
 hoan tien tra doi cskh don ngay han su dung date het tre cham het tai sao vay ma nhung con van moi den lien he xu ly giai quyet the
@@ -618,6 +652,7 @@ def _caveats(data: dict, best: dict, junk: list[dict]) -> list[str]:
 
 
 GROUP_VI = {2: "nơi bán chính hãng", 1: "nơi bán uy tín", 0: "nơi bán chưa xác minh"}
+REVIEW_SOURCES = ("tiki", "shopee", "lazada")  # the only sources whose reviews the bot reads
 
 
 def shopee_shop(url: str | None) -> str | None:
@@ -715,13 +750,25 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     card.offers = list(cheapest_per_seller.values())[:8]
     card.steps.append(evidence.price_step(best, same, other, group, lower, GROUP_VI[tier(lower)] if lower else None))
 
-    # [04]: Seller
-    card.steps.append(evidence.seller_step(best, best["reasons"], tier(best)))
+    # [04]: Seller, with what buyers said about this seller (any of its listings in the data: a fake or no-warranty
+    # complaint is about the shop, whatever it sold) and the warranty the bot could read
+    if not best.get("warranty") and (w := warranty_in_title(best["name"])):
+        best["warranty"] = {"text": w, "from": "người bán ghi trong tiêu đề tin bán, bot chưa kiểm"}
+    shop_key = (lambda o: shopee_shop(o.get("url"))) if best["seller"].startswith("shop chưa rõ tên") else \
+        (lambda o: o.get("seller"))
+    seller_ids = {str(o.get("id")) for o in data["offers"] if o.get("id") is not None and shop_key(o) == shop_key(best)
+                  and shop_key(best)}
+    flags = seller_red_flags([r for r in data["reviews"] if str(r.get("product_id")) in seller_ids])
+    card.steps.append(evidence.seller_step(best, best["reasons"], tier(best), [_quote(r) for r in flags]))
 
     # [05]: Reviews of the matched listings only (accessory, variant and junk listings say nothing about this product)
     src_by_id = {r["id"]: r["source"] for r in same if r.get("id") is not None}
     reviews = [{**r, "source": r.get("source") or src_by_id[r["product_id"]]} for r in data["reviews"]
                if r.get("product_id") in src_by_id]
+    # where the reviews came from: the bot reads reviews on Tiki, Shopee and Lazada only (never on websosanh, Nguyễn
+    # Kim or the retailers' pages), so "no review" means "none on the listings it can read" (real retest 01/12)
+    readable = Counter(r["source"] for r in same if r["source"] in REVIEW_SOURCES)
+    read_from = {s: {"reviews": sum(1 for r in reviews if r["source"] == s), "listings": n} for s, n in readable.items()}
     rv = card.reviews = review_summary(reviews)
     # the platform's own rating of the matched listings, over all their reviews: a second, independent source
     rated = [r for r in same if r.get("rating") and r.get("review_count")]
@@ -730,8 +777,8 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     sample_off = bool(rv.get("n") and platform and platform[1] >= REVIEW_SAMPLE_MIN_RATIO * rv["n"]
                       and abs(rv["raw_avg"] - platform[0]) >= REVIEW_SAMPLE_GAP)
     rv["sample_disagrees_with_platform"] = sample_off  # room.py: no rating or quotes for Claude when True
-    card.steps.append(evidence.reviews_step(rv, sum(1 for r in same if r.get("id") in src_by_id),
-                                            len(data["reviews"]) - len(reviews), platform, sample_off))
+    card.steps.append(evidence.reviews_step(rv, sum(n for n in readable.values()), len(data["reviews"]) - len(reviews),
+                                            platform, sample_off, read_from))
 
     # [06]: Verdict from the gates
     price_ok = not best.get("price_is_reference")
@@ -801,6 +848,13 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
         card.next_checks.append("Đọc các đánh giá chê trong thẻ để xem lỗi đó có quan trọng với bạn không")
     if enough_reviews:
         basis.append(f"{rv['trusted_n']} đánh giá có nội dung, {evidence.star(rv['weighted_avg'])} sau khi lọc")
+    # shown, not gates (Khuy 01/12: warranty "chỉ hiển thị, không chặn"; complaints "đưa lên phần nơi bán")
+    if flags:
+        card.next_checks.append(f"Đọc {len(flags)} đánh giá chê hàng giả hoặc bảo hành ở {best['seller']} (trích ở bước "
+                                "Độ tin nơi bán) trước khi trả tiền")
+    if not best.get("warranty"):
+        card.next_checks.append("Hỏi rõ bảo hành trước khi trả tiền: bao lâu, bảo hành ở hãng hay ở shop, có cần giữ "
+                                "hóa đơn không")
 
     if enough_reviews and rv["weighted_avg"] < REVIEW_BAD_AVG:
         card.verdict = "KHONG_MUA"
@@ -840,6 +894,9 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
         card.reasons.append(f"Đánh giá: {rv['n']} cái ({rv['trusted_n']} có nội dung, giảm trọng số {low} cái), "
                             f"còn {evidence.star(rv['weighted_avg'])} sau khi lọc.")
     card.caveats = _caveats(data, best, junk)
+    if flags:
+        card.caveats.insert(0, f"Có {len(flags)} đánh giá từ 3★ trở xuống nói hàng giả, hàng cũ hoặc thiếu bảo hành ở "
+                               f"{best['seller']}.")
 
     # [07]: Confidence follows the evidence: confirmed prices from 2+ places and 5+ content reviews for "cao"
     n_conf = len({r["seller"] for r in same if not r.get("price_is_reference")})

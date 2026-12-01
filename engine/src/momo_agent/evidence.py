@@ -264,39 +264,55 @@ def price_step(best: dict, same: list[dict], other: dict | None, group: str | No
     return step("price", "pass", f"{vnd(best['price'])} tại {best['seller']}, {where}{card_note}.", items, rule)
 
 
-def seller_step(best: dict, reasons: list[str], tier: int) -> dict:
-    """Why the chosen seller can (or cannot yet) be trusted."""
+def seller_step(best: dict, reasons: list[str], tier: int, red_flags: list[dict] | None = None) -> dict:
+    """Why the chosen seller can (or cannot yet) be trusted, its warranty when the bot could read one, and buyers'
+    complaints about fake, used or no-warranty goods at this seller (`red_flags`, quotes)."""
     label = {2: "nơi bán chính hãng", 1: "nơi bán uy tín", 0: "nơi bán chưa xác minh"}[tier]
     items = [ev("Nơi bán", best["seller"], best.get("source"), best.get("url")),
              ev("Mức tin cậy", f"{label} (điểm {best['trust']}/100)")]
     items += [ev("Căn cứ", r) for r in reasons]
+    w = best.get("warranty")
+    items.append(ev("Bảo hành", f"{w['text']} ({w['from']})", w.get("source"), w.get("url")) if w else
+                 ev("Bảo hành", "bot chưa đọc được thông tin bảo hành của tin này"))
+    for c in (red_flags or [])[:2]:
+        items.append(ev(f"Người mua chê {c['rating']}★ (hàng giả, cũ hoặc bảo hành)", c["quote"], c.get("source")))
     rule = (f"Chính hãng: chuỗi hoặc gian hàng chính hãng có trong danh sách của bot, hoặc sàn gắn huy hiệu chính hãng. "
             f"Uy tín: từ {TRUSTED_SELLER}/100 điểm (nền 30, sàn ghi hàng chính hãng +15, từ 4,5 sao trên ít nhất 20 "
             "đánh giá +10, giá chỉ thấy qua trang so sánh -10). Đây là các dấu hiệu bot đọc được, không phải lời bảo "
-            "đảm về shop.")
+            "đảm về shop. Bảo hành và lời chê hàng giả, bảo hành của người mua được ghi ra để bạn xem, không đổi kết luận.")
+    note = (f" Lưu ý: {len(red_flags)} đánh giá từ 3★ trở xuống nói hàng giả, hàng cũ hoặc thiếu bảo hành ở nơi bán này."
+            if red_flags else "")
     if tier == 0:
-        return step("seller", "warn", f"{best['seller']} là {label}.", items, rule)
-    return step("seller", "pass", f"{best['seller']} là {label}.", items, rule)
+        return step("seller", "warn", f"{best['seller']} là {label}.{note}", items, rule)
+    return step("seller", "pass", f"{best['seller']} là {label}.{note}", items, rule)
 
 
 def reviews_step(rv: dict, n_listings: int, n_dropped: int, platform: tuple[float, int] | None = None,
-                 sample_off: bool = False) -> dict:
+                 sample_off: bool = False, read_from: dict | None = None) -> dict:
     """Quality evidence: only reviews of the matched listings count; too few reviews with content, or a sample that
-    disagrees with the platform-wide rating -> no quality claim."""
-    items = [ev("Đánh giá của các tin bán đúng sản phẩm", f"{rv.get('n', 0)} đánh giá trên {n_listings} tin bán")]
+    disagrees with the platform-wide rating -> no quality claim.
+
+    n_listings: matched listings on the sites whose reviews the bot reads (Tiki, Shopee, Lazada); read_from: per site,
+    reviews read and matched listings, so "no review" is never read as "nobody reviewed it"."""
+    items = [ev("Đánh giá của các tin bán đúng sản phẩm", f"{rv.get('n', 0)} đánh giá trên {n_listings} tin bán ở "
+                "Tiki, Shopee, Lazada")]
+    if read_from is not None:
+        where = "; ".join(f"{source_vi(s)}: {v['reviews']} đánh giá, {v['listings']} tin khớp" for s, v in read_from.items())
+        items.append(ev("Nguồn đánh giá bot đọc", (where or "không tin khớp nào ở Tiki, Shopee, Lazada") +
+                        ". Bot không đọc đánh giá ở websosanh, Nguyễn Kim và trang của các chuỗi bán lẻ."))
     if platform:
         items.append(ev("Điểm chung trên sàn của các tin này", f"{star(platform[0])} trên {platform[1]} đánh giá"))
     if n_dropped:
         items.append(ev("Bỏ qua", f"{n_dropped} đánh giá của tin bán khác biến thể, phụ kiện hoặc giá bất thường"))
     rule = (f"Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá ít nội dung (chỉ nói giao hàng, đóng gói, đổi "
-            f"trả) bị giảm trọng số, đánh giá khả nghi (tuyển cộng tác viên, lặp nguyên văn) bị bỏ. Cần ít nhất "
+            f"trả) bị giảm trọng số, đánh giá khả nghi (tuyển cộng tác viên, quảng cáo, lặp nguyên văn) bị bỏ. Cần ít nhất "
             f"{REVIEW_MIN_TRUSTED} đánh giá có nội dung mới kết luận chất lượng: từ {star(REVIEW_GOOD_AVG)} là tốt, "
             f"dưới {star(REVIEW_BAD_AVG)} là không nên mua. Bot đọc các trang đánh giá đầu theo thứ tự của sàn, không "
             f"phải mẫu ngẫu nhiên: lệch từ {str(REVIEW_SAMPLE_GAP).replace('.', ',')} sao so với điểm chung của sàn thì "
             "không kết luận.")
     if not rv.get("n"):
-        return step("reviews", "warn", "Chưa có đánh giá của tin bán đúng sản phẩm, nên bot chưa nói gì về chất lượng.",
-                    items, rule)
+        return step("reviews", "warn", "Bot chưa đọc được đánh giá nào của tin bán đúng sản phẩm (bot chỉ đọc đánh giá ở "
+                    "Tiki, Shopee, Lazada), nên chưa nói gì về chất lượng.", items, rule)
     labels = rv.get("labels", {})
     items.append(ev("Có nội dung / ít nội dung / khả nghi",
                     f"{labels.get('TRUSTED_INFORMATIVE', 0)} / {labels.get('LOW_INFO', 0)} / {labels.get('SUSPICIOUS', 0)}"))

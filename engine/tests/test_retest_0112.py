@@ -180,6 +180,52 @@ def test_a_slow_live_read_keeps_the_stream_talking(monkeypatch, tmp_path):
     assert len(beats) >= 2 and any("card" in x for x in lines)
 
 
+def test_ads_posted_as_reviews_count_for_nothing():
+    """Reviews copied from dataset/reviews.jsonl (01/12 scan: all 8 hits of the new ad patterns are ads)."""
+    for text in ("(TB) Kích hoạt tài khoản ngay, Jackpot 35 tỷ về tay! Chỉ cần kích hoạt tài khoản Vietlott SMS",
+                 "- Phụ tùng zin raider satria sỉ lẻ chính hãng \n- Bảo dưỡng máy, trị bất kì loại bệnh nào về máy",
+                 "Mình bán giấy vuông 330x330 gói 100 tờ 2 lớp chất liệu giấy 100% nguyên sinh"):
+        assert shop.review_label({"content": text, "rating": 5}) == "SUSPICIOUS", text
+    assert shop.review_label({"content": "Pin dùng được 2 ngày, âm thanh bass hơi yếu, đeo lâu bị nóng tai nhưng kết "
+                                         "nối ổn định", "rating": 4}) == "TRUSTED_INFORMATIVE"
+
+
+def test_fake_and_warranty_complaints_are_read_on_the_accented_text():
+    flag = lambda text, rating=1: bool(shop.seller_red_flags([{"content": text, "rating": rating}]))
+    assert flag("Sao mua ngày 24/1 mà kích hoạt bảo hành 6/1. Chứng tỏ bị bóc seal trước hay sao")
+    assert flag("hàng giả, không phải của logictech, app logic không nhận chuột là hàng giả,")
+    assert flag("Nhận sản phẩm giá trị cao nhưng không có phiếu bảo hành")
+    assert not flag("Hàng giao rất chậm thì không nói, đến chất lượng tệ như thế này")  # "hàng giao" is not "hàng giả"
+    assert not flag("Sản phẩm có tem chống hàng giả, chỉ có điều có mùi thơm như nước xả vải")
+    assert not flag("Không phải hàng giả đâu, check mã đầy đủ", rating=5)  # praise, not a complaint
+
+
+def test_warranty_written_in_a_title_is_shown_as_the_sellers_claim():
+    assert shop.warranty_in_title("[BH 6 th] Tai nghe Bluetooth 5.4 chính hãng Xiaomi Redmi Buds 6 Play") == \
+        "bảo hành 6 tháng"
+    assert shop.warranty_in_title("Máy giặt LG Inverter 9kg FV1409S4M1 - Bảo hành chính hãng 24 tháng") == \
+        "bảo hành 24 tháng"
+    assert shop.warranty_in_title("Nồi chiên Philips HD9252 - 1 đổi 1 trong 30 ngày") == "1 đổi 1 trong 30 ngày"
+    assert shop.warranty_in_title("Tai nghe Sony WH-1000XM5") is None
+    offers = [row(1, 8_200_000, name="Máy giặt LG Inverter 9kg FV1409S4M1 - Bảo hành chính hãng 24 tháng"),
+              row(2, 8_300_000)]
+    card = shop.recommend(washer(offers))
+    seller = next(s for s in card.steps if s["key"] == "seller")
+    assert any(e["label"] == "Bảo hành" and "bảo hành 24 tháng (người bán ghi trong tiêu đề" in e["value"]
+               for e in seller["evidence"])
+    assert not any(n.startswith("Hỏi rõ bảo hành") for n in card.next_checks)
+    card = shop.recommend(washer([row(2, 8_300_000)]))
+    assert any(n.startswith("Hỏi rõ bảo hành") for n in card.next_checks)  # unknown: the user is told to ask
+
+
+def test_reviews_step_says_where_reviews_were_read():
+    card = shop.recommend(washer([row(1, 8_200_000), row(2, 8_300_000)]))
+    rv = next(s for s in card.steps if s["key"] == "reviews")
+    assert "bot chỉ đọc đánh giá ở Tiki, Shopee, Lazada" in rv["summary"]
+    where = next(e["value"] for e in rv["evidence"] if e["label"] == "Nguồn đánh giá bot đọc")
+    assert where.startswith("Shopee: 0 đánh giá, 2 tin khớp")
+
+
 def test_source_gap_words():
     assert evidence.source_gap_vi("lazada", {"status": "paused", "n": 0}) == "Lazada đang tạm dừng, chưa so được giá ở đó"
     assert evidence.source_gap_vi("shopee", {"status": "ok", "n": 0, "unpriced": 1}) == \
