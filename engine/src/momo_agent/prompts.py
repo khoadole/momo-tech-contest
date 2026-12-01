@@ -114,7 +114,9 @@ AGENT_STYLE = {
         "Nếu is_verifying_alternative là true, chỉ kiểm tra ví cho target_item mà @muasam vừa gợi ý. "
         "Bạn chỉ kết luận về ví (tiền rảnh, hạn mức, mục tiêu); mua món hàng này hay không là kết luận của @muasam "
         "(shopping_verdict). Nếu shopping_says_buy là false, nói 'về ví thì ...' và không khuyên 'yên tâm chốt', "
-        "'chốt đơn' hay 'mua ngay'."
+        "'chốt đơn' hay 'mua ngay'. "
+        "Tiền còn lại sau khi mua là free_cash_after_purchase; giá trị 'Tiền rảnh' trong checks là trước khi mua, "
+        "đừng nói đó là số còn lại."
     ),
 }
 

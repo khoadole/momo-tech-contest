@@ -410,6 +410,19 @@ def test_finance_check_lets_cautious_words_through():
         assert room._finance_text_ok({"headline": text, "points": []}, "{}", False, None, shop_says_buy=False), text
     for text in ("Bạn cứ chốt nhé.", "Chốt thôi!", "Ví đủ, xuống tiền được."):
         assert not room._finance_text_ok({"headline": text, "points": []}, "{}", False, None, shop_says_buy=False), text
+    # real Claude text on 8201: handing the decision to @muasam is no go-ahead
+    defer = {"headline": "Về ví thì mình thấy ổn.", "points": ["Phần mua có nên chốt hay không là @muasam kết luận nhé."]}
+    assert room._finance_text_ok(defer, "{}", False, None, shop_says_buy=False)
+
+
+def test_finance_check_stops_the_free_cash_before_the_purchase_told_as_what_is_left():
+    """Real Claude text on 8201: "Sau khi mua, tiền rảnh đến ngày lương còn khoảng 9.800.000đ": 9.800.000đ is the free
+    cash before paying 1.490.000đ. "vẫn còn ..." was caught; "còn khoảng ..." was not."""
+    facts = '{"x": "1.490.000đ 9.800.000đ"}'
+    msg = {"headline": "Về ví thì ổn.", "points": ["Sau khi mua, tiền rảnh đến ngày lương còn khoảng 9.800.000đ."]}
+    assert not room._finance_text_ok(msg, facts, False, "9.800.000đ", shop_says_buy=False)
+    before = {"headline": "Về ví thì ổn.", "points": ["Trước khi mua bạn còn 9.800.000đ tiền rảnh."]}
+    assert room._finance_text_ok(before, facts, False, "9.800.000đ", shop_says_buy=False)
 
 
 def test_the_listing_note_keeps_its_advice_with_many_listings(monkeypatch, tmp_path):

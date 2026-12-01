@@ -250,9 +250,10 @@ FIN_NO_CASH_HARM = re.compile(r"khong (lam )?anh huong (gi )?(den |toi )?tien ra
 # listing is @muasam's verdict (01/12 evening: "bạn có thể yên tâm chốt" under @muasam's "Cần kiểm thêm")
 # Cautious wording passes: "chưa nên mua ngay", "không nên chốt vội" (review of 01/12 evening).
 _NOT = r"(?<!chua )(?<!khong )(?<!dung )(?<!chua nen )(?<!khong nen )(?<!truoc khi )"
+# "có nên chốt hay không là @muasam kết luận" hands the decision over (real Claude text on 8201, 01/12 evening)
 FIN_GO_AHEAD = re.compile(rf"yen tam (chot|mua|xuong tien)|{_NOT}\bchot (don|luon|ngay|mua|thoi|nhe|di)\b"
-                          rf"|\bcu (the )?(mua|chot)\b|{_NOT}\bmua ngay\b|\bco the chot\b|{_NOT}\bnen chot\b"
-                          rf"|^chot thoi\b|xuong tien (duoc|thoi|luon|di)")
+                          rf"|\bcu (the )?(mua|chot)\b|{_NOT}\bmua ngay\b|\bco the chot\b"
+                          rf"|{_NOT}(?<!co )\bnen chot\b(?! hay khong)|^chot thoi\b|xuong tien (duoc|thoi|luon|di)")
 
 
 def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
@@ -269,7 +270,10 @@ def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_f
         return False
     # spent_from: free cash BEFORE a purchase paid today ("546.000đ"); stating it as what is still left is false
     if spent_from and (FIN_NO_CASH_HARM.search(text)
-                       or re.search(rf"van con (khoang |chung |tam )?{re.escape(shop.fold(spent_from))}", text)):
+                       # "còn khoảng 9.800.000đ" after paying, with or without "vẫn" (real Claude text on 8201,
+                       # 01/12 evening); "trước khi mua bạn còn ..." is true
+                       or (re.search(rf"\bcon (khoang |chung |tam )?{re.escape(shop.fold(spent_from))}", text)
+                           and not re.search(r"truoc khi (mua|tra)", text))):
         return False
     return True
 
