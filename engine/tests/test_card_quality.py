@@ -115,3 +115,13 @@ def test_alternatives_carry_brand():
     alts = shop.find_alternatives(category="audio", max_budget=6_000_000, current_product="sony wh-1000xm5",
                                   reference_name="Tai nghe Sony WH-1000XM5", min_budget_ratio=0.1)
     assert alts and all("brand" in a for a in alts)
+
+
+def test_brand_of_names_a_brand_or_nothing():
+    # the first-word rule gave "op" / "say" / "huyet" here, and the web chip read "Bỏ qua Op, xem mẫu khác"
+    assert shop.brand_of("Ốp lưng silicon trong suốt chống sốc") == ""
+    assert shop.brand_of("Máy đo huyết áp bắp tay tự động") == ""
+    assert shop.brand_of("Tai nghe bluetooth GOOJODOQ J237 TWS") in ("Goojodoq", "GOOJODOQ")
+    assert shop.brand_of("Sữa rửa mặt CeraVe 236ml").lower() == "cerave"
+    assert shop.brand_of("Tai nghe chụp tai", brand="Sony") == "Sony"
+    assert shop.brand_of("Tai nghe chụp tai", brand="OEM") == ""

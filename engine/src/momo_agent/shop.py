@@ -1347,15 +1347,43 @@ ANC = re.compile(r"chong on|\banc\b|khu (tieng )?on|giam (tieng )?on|noise cance
 CONNECTIVITY = {"bluetooth", "wireless", "wifi"}  # "tai nghe bluetooth" needs "tai nghe", not the word bluetooth
 
 
-FEATURE_WORDS = {"chong", "on", "anc", "enc", "khu", "tieng", "giam", "nhanh", "sieu", "cao", "cap", "chinh", "hang"}
+GENERIC_BRANDS = {"oem", "no brand", "nobrand", "khong thuong hieu", "khac", "other", "none"}
 
 
-def brand_of(text: str, type_words: set[str] | frozenset = frozenset()) -> str:
-    """A listing's brand as the first word that is not a type, feature or filler word: "Tai Nghe Chống Ồn ANC HUAWEI
-    FreeBuds" -> "huawei". The web's "Bỏ qua <brand>" chip took the first word of the name: "Tai" (01/12 evening)."""
-    words = tokens(re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", fold(text)))
-    return next((w for w in words if w not in type_words and w not in STOP and w not in FEATURE_WORDS
-                 and w not in CONNECTIVITY and not any(c.isdigit() for c in w) and len(w) > 1), "")
+@cache
+def _known_brands() -> list[tuple[str, str]]:
+    """Brands written on dataset listings, as (folded, as written), longest first so "la roche-posay" beats "la"."""
+    seen: dict[str, str] = {}
+    for o in _offers():
+        b = (o.get("brand") or "").strip()
+        if len(fold(b)) >= 3 and fold(b) not in GENERIC_BRANDS:
+            seen.setdefault(fold(b), b)
+    return sorted(seen.items(), key=lambda kv: -len(kv[0]))
+
+
+def brand_of(text: str, type_words: set[str] | frozenset = frozenset(), brand: str | None = None) -> str:
+    """The brand for the web's "Bỏ qua <brand>" chip, or "" when unsure (no chip beats "Bỏ qua Op").
+
+    Order: the listing's brand field; a brand known from dataset listings found in the title; else a title word that
+    looks like a name, all caps or capitals inside ("GOOJODOQ" -> "Goojodoq", "CeraVe"). Plain words are not guessed:
+    in titles they are mostly product types ("Ốp", "Máy Sấy", "Serum"). On 169 dataset listings with a brand, the
+    first-non-type-word rule got 38 right, this one 107 with 20 left blank (01/12 evening)."""
+    if (b := (brand or "").strip()) and fold(b) not in GENERIC_BRANDS:
+        return b
+    title = re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", text)
+    folded = fold(title)
+    for fb, shown in _known_brands():
+        if re.search(rf"(?<![a-z0-9]){re.escape(fb)}(?![a-z0-9])", folded):
+            return shown
+    for w in (w.strip(".,-–/+|") for w in title.split()):
+        f = fold(w)
+        if len(f) < 3 or any(c.isdigit() for c in f) or f in STOP or f in NON_TYPE or f in type_words:
+            continue
+        if w.isupper():
+            return w.title()
+        if any(c.isupper() for c in w[1:]):
+            return w
+    return ""
 
 
 SIZE_MIN_SHARE = 0.6  # a "cheaper" bottle holds at least 60% of the current one (picked by Claude 01/12, not checked)
@@ -1427,7 +1455,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
         if key in seen:
             continue
         seen.add(key)
-        out.append({"query": display_name(o["name"]) or o["name"], "name": o["name"], "brand": brand_of(o["name"], need),
+        out.append({"query": display_name(o["name"]) or o["name"], "name": o["name"], "brand": brand_of(o["name"], need, o.get("brand")),
                     "seller": o.get("seller") or str(o.get("source", "")).capitalize(), "price": o["price"],
                     "url": o.get("url"), "official": is_official(o), "price_is_reference": False,
                     "sold": o.get("sold")})
@@ -1558,7 +1586,7 @@ def find_alternatives(
         rank_price = price if prefer_cheapest else (budget_gap)
         candidates.append({
             "query": candidate_query,
-            "brand": brand_of(candidate_query),
+            "brand": brand_of(best_offer["name"], brand=best_offer.get("brand")),
             "name": best_offer["name"],
             "seller": best_offer["seller"],
             "price": price,
