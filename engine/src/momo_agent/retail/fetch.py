@@ -26,9 +26,10 @@ Every URL, whatever its origin (a pasted link, robots.txt, a redirect `Location`
    `new_chat()`), and DAILY_CAP_PER_SITE per site per day in this process.
 8. Spacing: request starts to one site are at least `min_interval_s` apart (the site's value in retailers.json, or
    its robots Crawl-delay for our group if larger), shared by every chat of the process. A request that would wait
-   longer than that interval plus QUEUE_EXTRA_WAIT_S is skipped ("busy"). Since review round 4 (R5): a site whose
-   interval is above MAX_INTERVAL_S gets no request at all ("busy"; a Crawl-delay of 3600 made a chat sleep an
-   hour), and one chat waits at most CHAT_WAIT_BUDGET_S in total for one site (a cold chat on Thế Giới Di Động,
+   longer than that interval plus QUEUE_EXTRA_WAIT_S is skipped ("busy"). Since review round 4 (R5) a chat never
+   sleeps for an interval above MAX_INTERVAL_S (a Crawl-delay of 3600 made a chat sleep an hour); since 01/12 such a
+   site still gets a page when its last page is at least that interval ago, else "busy" (Pharmacity, Crawl-delay
+   20, was never read before), and one chat waits at most CHAT_WAIT_BUDGET_S in total for one site (a cold chat on Thế Giới Di Động,
    Crawl-delay 5, slept 20 s); a request past that budget is skipped ("busy").
 Then one GET with an honest User-Agent, no cookies (the client's cookie jar never stores one, so a Set-Cookie is
 never sent back: review round 4, R4), no redirect following by the HTTP client: up to MAX_REDIRECTS
@@ -324,6 +325,7 @@ class SharedState:
         self.pages: OrderedDict[str, tuple[float, FetchResult]] = OrderedDict()
         self.page_bytes = 0
         self.next_slot: dict[str, float] = {}
+        self.long_slot: dict[str, float] = {}  # sites with a Crawl-delay above MAX_INTERVAL_S: when the next page may go
         self.locked_until: dict[str, datetime] = {}
         self.daily: dict[tuple[str, date], int] = {}
         self.log: deque[RequestRecord] = deque(maxlen=_LOG_MAX)
@@ -578,10 +580,20 @@ class PoliteFetcher:
 
     # -- one request
 
-    def _slot(self, site: Site) -> bool:
+    def _slot(self, site: Site, kind: str = "page") -> bool:
         interval = self.interval_for(site)
         if interval > MAX_INTERVAL_S:
-            return False
+            # A long Crawl-delay (Pharmacity: 20 s, 01/12): a chat never sleeps for it, but a page may go when the
+            # site's last page is at least that long ago; the robots.txt read is not a page and does not use the turn.
+            # Before 01/12 such a site got no request at all and was never read (Khuy: "cứ đọc và trả lại kết quả").
+            if kind == "robots":
+                return True
+            with self.state.lock:
+                now = self._clock()
+                if self.state.long_slot.get(site.id, now) > now:
+                    return False
+                self.state.long_slot[site.id] = now + interval
+            return True
         with self.state.lock:
             now = self._clock()
             next_at = self.state.next_slot.get(site.id, now)
@@ -602,7 +614,7 @@ class PoliteFetcher:
                 raise _Stop("daily_cap")
         if not self.budget.take(site.id):
             raise _Stop("budget")
-        if not self._slot(site):
+        if not self._slot(site, kind):
             raise _Stop("busy")
         with self.state.lock:
             self.state.daily[key] = self.state.daily.get(key, 0) + 1

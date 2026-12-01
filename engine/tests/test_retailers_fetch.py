@@ -301,3 +301,18 @@ def test_llm_may_read_follows_anthropic_groups(monkeypatch):
 
 def test_config_is_the_real_file_by_default():
     assert load_config().site("fptshop").min_interval_s == 2.0
+
+
+def test_a_long_crawl_delay_is_kept_without_waiting(monkeypatch):
+    """Pharmacity asks Crawl-delay: 20 (01/12) and was never read ("busy"): now one page per 20 s, never a sleep in a
+    chat, and the robots.txt read does not use up that turn (Khuy 01/12: "cứ đọc và trả lại kết quả")."""
+    switch_on(monkeypatch, "fptshop")
+    t = FakeTransport({**_routes(**{FPT_PAGE: PAGE, FPT_PAGE + "-2": PAGE, FPT_PAGE + "-3": PAGE}),
+                       FPT + "/robots.txt": "User-agent: *\nCrawl-delay: 20\n"})
+    clock = FakeClock()
+    f = make_fetcher(t, clock=clock, per_site=10)
+    assert f.fetch(FPT_PAGE).ok                          # robots.txt, then the page at once
+    assert f.fetch(FPT_PAGE + "-2").status == "busy"     # 20 s have not passed: skipped, not slept
+    clock.t += 21
+    assert f.fetch(FPT_PAGE + "-3").ok
+    assert sum(clock.sleeps) <= 2.0
