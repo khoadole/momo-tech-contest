@@ -25,7 +25,7 @@
 ## Review Focus
 
 1. A combo listing ("Combo Nước tẩy trang bí đao cocoon 500ml + Son dưỡng môi") must not count as the product (Task 4 test).
-2. Same brand, other product line or size ("Hoa Hồng" vs "bí đao", 140ml vs 500ml) must not count as the product (Task 4 test).
+2. Same brand, other product line or size ("Hoa Hồng" vs "bí đao", 140ml vs 500ml) must not count as the product, while the right page must still count when the user typed description words the title lacks ("tẩy sạch makeup") (Task 4 test).
 3. After the off-list flow with a category, `ctx.session["data"].get("category")` is still `None` (Task 5 test).
 4. Search returns only marketplace or unknown hosts: zero rows, status says so, unknown non-marketplace hosts are queued, nothing raises (Task 3 test).
 5. Missing review folder, a malformed file, or a `do_not_use` seller: loader skips it and the chat goes on (Task 1 test).
@@ -73,6 +73,16 @@ def test_missing_dir_and_malformed_file_are_skipped(tmp_path, monkeypatch):
 def test_fetch_config_switches_reviewed_sellers_on_and_never_do_not_use(tmp_path, monkeypatch):
     cfg = sellers.fetch_config()
     assert "hasaki" in cfg.enabled_ids() and "fakeshop" not in cfg.sites
+
+def test_the_real_review_files_load(monkeypatch):
+    # the subagent's files in dataset/seller_review/; skipped only while the folder does not exist yet
+    real = sellers.REVIEW_DIR
+    if not real.exists():
+        pytest.skip("no review files yet")
+    files = sorted(p.stem for p in real.glob("*.json"))
+    got = sellers.sellers_by_category(real)
+    assert files and all(cat in sellers.CATEGORIES for cat in files)
+    assert sum(len(v) for v in got.values()) > 0      # a schema drift that skips everything must fail here
 ```
 
 - [ ] **Step 2: Run to verify they fail**
@@ -227,20 +237,24 @@ git commit -m "feat(engine): open web search kept only on reviewed sellers of th
 - Test: `engine/tests/test_core.py`
 
 **Interfaces:**
-- Produces: `page_is_named_product(anchor: str, name: str) -> bool`: True only when `match(anchor, name) == "SAME"`, every token of `fold(anchor)` is a token of `fold(name)`, and the name is not a bundle (folded name contains `"combo"` or `" + "`).
+- Produces: `page_is_named_product(anchor: str, name: str) -> bool`: True only when `match(anchor, name) == "SAME"` and the name is not a bundle (folded name contains `"combo"` or `" + "`). Not "every typed word in the page name": the spike of 01/12 showed real page titles ("Làm Sạch & Giảm Dầu", "làm sạch sâu và giảm mụn") never repeat the user's description words ("tẩy sạch makeup").
 
 - [ ] **Step 1: Write the failing test**
 
 ```python
-@pytest.mark.parametrize("name, ok", [
-    ("Nước tẩy trang bí đao Cocoon 500ml", True),
-    ("Nước tẩy trang Hoa Hồng Cocoon 500ml", False),
-    ("Nước tẩy trang bí đao Cocoon 140ml", False),
-    ("Combo Nước tẩy trang bí đao cocoon 500ml + Son dưỡng môi dầu dừa", False),
-    ("Son Romand Juicy Lasting Tint", False),
+KHUY = "Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 500ml"   # Khuy's real message, 01/12
+
+@pytest.mark.parametrize("anchor, name, ok", [
+    ("nuoc tay trang bi dao cocoon 500ml", "Nước tẩy trang bí đao Cocoon 500ml", True),
+    (KHUY, "Nước Tẩy Trang Bí Đao Cocoon Làm Sạch & Giảm Dầu 500ml", True),                 # hasaki.vn title, 01/12
+    (KHUY, "Nước tẩy trang Bí đao Cocoon làm sạch sâu và giảm mụn (Chai 500ml)", True),     # pharmacity.vn title, 01/12
+    (KHUY, "Nước tẩy trang Hoa Hồng Cocoon 500ml", False),
+    (KHUY, "Nước tẩy trang bí đao Cocoon 140ml", False),
+    (KHUY, "Combo Nước tẩy trang bí đao cocoon 500ml + Son dưỡng môi dầu dừa", False),
+    (KHUY, "Son Romand Juicy Lasting Tint", False),
 ])
-def test_page_is_named_product(name, ok):
-    assert shop.page_is_named_product("nuoc tay trang bi dao cocoon 500ml", name) is ok
+def test_page_is_named_product(anchor, name, ok):
+    assert shop.page_is_named_product(shop.product_words(anchor), name) is ok
 ```
 
 - [ ] **Step 2: Run to verify it fails**
@@ -280,6 +294,7 @@ git commit -m "feat(engine): strict same-product rule for names without a model 
   - `room._retail_rows(query: str, category: str | None = None)`: passes `category` to `catalog.rows_for`, with `same = shop.page_is_named_product` when `category in NON_TECH`, else `shop.page_is_product`.
   - `room._retail_lookup_ok(query: str | None, category: str | None = None) -> bool`: also True when `category in NON_TECH` (no model number needed). **Pending Khuy (see handoff question).**
   - In `_handle_product`, for `category in NON_TECH` the "ask which model" step (`_ask_model`) is skipped. **Pending Khuy.**
+  - In-list non-tech products (Khuy's Cocoon message resolves to the generic dataset query `nuoc tay trang cocoon`, checked 01/12): when the dataset category is in `NON_TECH` and the typed words (`shop.product_words(product_text)`) contain words the dataset query lacks, the anchor for the open path is the typed words; dataset offers are kept only when `page_is_named_product(typed, offer["name"])`; the session `query` and `data["category"]` stay the dataset ones.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -294,6 +309,13 @@ def test_offlist_beauty_product_reads_reviewed_sellers_and_keeps_category_none(m
 def test_offlist_phone_without_model_number_still_asks_which_model(monkeypatch):
     # intent category "phone", product_text "điện thoại samsung"
     assert "mẫu" in first_reply(ctx, "điện thoại samsung")["text"]
+
+def test_inlist_cocoon_message_uses_typed_words_and_drops_other_lines(monkeypatch):
+    run_chat(ctx, "Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 500ml")
+    assert seen_args[0] == shop.product_words("Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 500ml")
+    names = [o["name"] for o in ctx.session["data"]["offers"]]
+    assert not any("hoa hồng" in n.lower() or "140ml" in n.lower() for n in names)
+    assert ctx.session["query"] == "nuoc tay trang cocoon"
 
 def test_rule_fallback_intent_has_category_other():
     assert llm._intent("product")["category"] == "other"
@@ -320,18 +342,18 @@ git commit -m "feat(engine): intent carries the product category; off-list non-t
 
 ---
 
-### Task 6: Rating read on the page
+### Task 6: Rating and warranty policy on the offer
 
-`jsonld.py` already parses ratings (`RatingData`, `reviewCount` rules), but `pages.read_page` drops them and `pages.offer_row` writes `"rating": None, "review_count": None`.
+`jsonld.py` already parses ratings (`RatingData`, `reviewCount` rules), but `pages.read_page` drops them and `pages.offer_row` writes `"rating": None, "review_count": None`. Spike 01/12: hasaki.vn 5.0 on 57, pharmacity.vn 4.4 on 136.723 (a store-wide count, not this product's reviews). The seller's warranty policy (URL and quote) from the review file is attached to its offer rows so the card can show it. Reading review texts is out of scope for this plan.
 
 **Files:**
 - Modify: `engine/src/momo_agent/retail/pages.py` (`read_page` line ~91, `offer_row` line ~142)
 - Test: `engine/tests/test_retail_pages.py`
 
 **Interfaces:**
-- Produces: `read_page(...)` result gains `"rating": float | None`, `"review_count": int | None` from the main product's aggregate rating (jsonld's rules kept); `offer_row` copies both when `live=True`.
+- Produces: `read_page(...)` result gains `"rating": float | None`, `"review_count": int | None` from the main product's aggregate rating (jsonld's rules kept; a count above `MAX_PRODUCT_REVIEW_COUNT = 20_000` is dropped as store-wide, Claude's threshold); `offer_row` copies both when `live=True`, and adds `"warranty_policy": {"url", "quote"}` from `sellers` when the seller's review has one.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing tests**
 
 ```python
 def test_rating_on_the_page_reaches_the_offer_row(monkeypatch):
@@ -339,6 +361,14 @@ def test_rating_on_the_page_reaches_the_offer_row(monkeypatch):
     page = pages.read_page(URL, QUERY, lambda q, n: True, fetcher=fake_fetcher(HTML))
     row = pages.offer_row(SITE, QUERY, None, page, live=True)
     assert (page["rating"], page["review_count"]) == (4.8, 120) and (row["rating"], row["review_count"]) == (4.8, 120)
+
+def test_store_wide_review_count_is_dropped(monkeypatch):
+    page = pages.read_page(URL, QUERY, lambda q, n: True, fetcher=fake_fetcher(HTML_COUNT_136723))
+    assert page["review_count"] is None
+
+def test_seller_warranty_policy_is_on_the_row(monkeypatch):
+    row = pages.offer_row(HASAKI_SITE, QUERY, "beauty", OK_PAGE, live=True)
+    assert row["warranty_policy"]["url"].startswith("https://")
 ```
 
 - [ ] **Step 2: Run to verify it fails**
@@ -357,7 +387,7 @@ Expected: 0 failed
 
 ```bash
 git add engine/src/momo_agent/retail/pages.py engine/tests/test_retail_pages.py
-git commit -m "feat(engine): rating and review count read on retailer and seller pages"
+git commit -m "feat(engine): rating, review count and seller warranty policy on page offers"
 ```
 
 ---

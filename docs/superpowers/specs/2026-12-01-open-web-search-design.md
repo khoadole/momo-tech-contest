@@ -45,7 +45,13 @@ Bot mua sắm hiện chỉ có giá cho 150 món đã cào ngày 29/11, cộng S
 - Bộ đọc trang cho nơi bán mới: ưu tiên JSON-LD Product/Offer; nơi bán không có JSON-LD thì chưa đọc giá.
 - Giữ cache 24 giờ và trần số lần gọi mỗi giờ như `websearch.py` hiện có.
 
+## Đo thử 01/12 ~17:30 (máy 84, Haiku 5.5, 6 câu thật, mỗi câu 1 lần tìm)
+
+- **Tìm web mở:** 4,4-6,5 giây một câu, tổng 0,073 USD cho 6 câu (khoảng 0,012 USD một câu, phần lớn là phí lần tìm). Mỹ phẩm, tạp hoá, mẹ và bé, dầu gội ra đúng trang của các chuỗi lớn (Long Châu, Pharmacity, Hasaki, Guardian, Watsons, Con Cưng, AVAKids, Co.op Online). Điện thoại ra Di Động Việt, FPT Shop, CellphoneS. Giày Nike ra lẫn blog và Wikipedia: thời trang yếu.
+- **Đọc giá trên trang** (bộ đọc JSON-LD hiện có, 3 trang Cocoon bí đao 500ml): Pharmacity đọc được 240.000đ còn hàng, điểm 4,4; Hasaki có Product và điểm 5,0 trên 57 đánh giá nhưng giá không hiện trong chữ của trang nên không lấy; Long Châu không có JSON-LD Product. Tức 1/3 trang ra giá bằng bộ đọc chung.
+- **Câu Cocoon của Khuy** vẫn khớp vào món chung "nuoc tay trang cocoon" trong 150 món, nên kế hoạch phải xử lý cả món trong danh sách (Task 5).
+
 ## Còn phải kiểm
 
-- Tìm web mở bằng Haiku 5.5 có trả trang của nơi bán Việt Nam cho món không phải đồ công nghệ không: chưa đo. Bản đo 01/12 (~4 giây, ~0,012 USD một câu) là khi có `allowed_domains` các chuỗi điện máy.
+- Tỉ lệ trang nơi bán đọc được giá trên nhiều món hơn (đo ở Task 8).
 - Bật trên web 3200 cần `ENABLE_WEB_SEARCH=1` và khởi động lại engine trong thư mục của Khoa: hỏi Khuy lúc đó.
