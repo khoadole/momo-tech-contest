@@ -229,6 +229,37 @@ def page_is_product(anchor: str, name: str) -> bool:
     return not (kind and other and kind != other) and exact_variant(anchor, name)
 
 
+NAMED_OVERLAP = 0.6  # share of words each name must find in the other (match() uses 0.6 one way; Claude đề xuất)
+BUNDLE = re.compile(r"\bcombo\b|\s\+\s")
+
+
+def page_is_named_product(anchor: str, name: str) -> bool:
+    """The page's product is `anchor` for a name WITHOUT a model number (cosmetics, groceries, baby care, fashion; the
+    open web search of 01/12), where page_is_product always says no. Holds when: the name is not a bundle ("Combo ...
+    + Son dưỡng"); every size of the anchor is on the page (500ml is not 140ml); numbered words are on the page
+    (skin1004, 68 miếng); and each name finds at least NAMED_OVERLAP of its own words in the other, both ways, so
+    another product line of the same brand fails ("Tone-Up Sunscreen" for "Air-Fit Suncream", "Hoa Hồng" for "bí
+    đao") while a title that words the same product differently passes (Khuy's "tẩy sạch makeup & giảm dầu" against
+    Pharmacity's "làm sạch sâu và giảm mụn", 01/12). match() is not used: it reads "dầu 500ml" as a model code."""
+    if not anchor or not name or BUNDLE.search(fold(name)):
+        return False
+    a, b = attrs(anchor), attrs(name)
+    if a.accessory != b.accessory or a.tier != b.tier or a.used != b.used or a.grey != b.grey:
+        return False
+    if not a.sizes <= b.sizes:
+        return False
+    page_words = set(tokens(re.sub(r"\(.*?\)|\[.*?\]", " ", fold(name)))) | set(tokens(fold(name))) | codes(fold(name))
+    numbered = a.digits - set(_word_size_codes(anchor))
+    if not numbered <= page_words:
+        return False
+    anchor_words = set(tokens(fold(anchor)))
+    mine, theirs = a.model - numbered, b.model
+    if not mine or not theirs:
+        return False
+    return (len(mine & page_words) / len(mine) >= NAMED_OVERLAP
+            and len(theirs & anchor_words) / len(theirs) >= NAMED_OVERLAP)
+
+
 # ---------- data (the "crawled web") ----------
 
 @cache
