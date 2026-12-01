@@ -75,7 +75,8 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng da
                        r"|tui deo|tui xach|tui chong soc"
                        # fryer parts ("Giỏ chiên nướng, khay hứng dầu cho nồi chiên ... Lock and Lock 5.2L", 152.000đ,
                        # was offered as a cheaper fryer in the real test of 01/12)
-                       r"|gio chien|khay hung dau|khay nuong|giay lot)\b")
+                       r"|gio chien|khay hung dau|khay nuong|giay lot"
+                       r"|bo dan|mieng dan|skin dan)\b")  # "Bộ dán Macbook Air M2/M3 ..." (ĐMX map run 01/12)
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 # Edition words that name a different product only right after the model number: "Redmi Buds 6 Play" (330.000đ) and
 # "Redmi Buds 6 Active" (575.000đ) are not "Redmi Buds 6" (1.460.000đ), but "WH-1000XM5 Active Noise Cancelling" is.
