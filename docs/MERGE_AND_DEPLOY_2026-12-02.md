@@ -1,5 +1,17 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
+## Tìm trên Google (nhánh `huy/google-search`, CHƯA gộp, CHƯA bật trên 3200)
+
+- Khuy chọn 01/12 (phương án B): tự đọc trang kết quả Google bằng Chrome riêng (profile `~/.momo-google/profile`,
+  không đăng nhập, DevTools 127.0.0.1:9224), dù robots.txt của Google cấm `/search`. Code ở nhánh `huy/google-search`
+  (f8f9009, 394 test với bản giả lập trình duyệt).
+- **Lần tìm thật đầu tiên từ máy 84, khoảng 15:34 01/12, bị Google chặn:** lịch sử của profile ghi trang bị chuyển
+  sang `google.com/sorry/index` (trang "lưu lượng bất thường"). Không giải captcha, không đổi IP. Đừng tìm thử lại
+  từ máy 84 trước 21:34 01/12 (6 giờ, đúng luật dừng của code).
+- Chrome này còn chạy trong tmux `huy-google-chrome` (không tải gì). Tắt: `tmux kill-session -t huy-google-chrome`.
+- Trước khi bật: lưu trạng thái tạm dừng, bộ nhớ kết quả và số lần tìm ra đĩa (hiện chỉ trong bộ nhớ, mỗi lần khởi
+  động lại engine sẽ tìm lại); thêm lùi lại khi lỗi hoặc quá thời gian; lưu URL cuối và ảnh màn hình khi bị chặn.
+
 ## Cập nhật 01/12, 14:40: tìm thêm trên trang các chuỗi bán lẻ cho món ngoài danh sách
 
 - Máy 84, bản 3200/8200 của Khoa chạy `main` 3001d4a: món ngoài 150 món giờ được tìm cả trên trang 6 chuỗi bán lẻ (danh
