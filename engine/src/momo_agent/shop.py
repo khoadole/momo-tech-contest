@@ -62,7 +62,8 @@ def tokens(s: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", fold(s))
 
 
-ACCESSORY = re.compile(r"\b(op|case|bao da|bao(?! (?:chet|hanh)\b)|kinh cuong luc|cuong luc|mieng dan|dan man|day deo|hop dung|khoa an toan|silicon"
+# "bao" (a case, "vỏ bảo vệ") is not "tế bào chết", "bảo hành", "bảo vệ da" or "bảo vệ sức khỏe" (01/12 evening)
+ACCESSORY = re.compile(r"\b(op|case|bao da|bao(?! (?:chet|hanh|ve da|ve suc)\b)|kinh cuong luc|cuong luc|mieng dan|dan man|day deo|hop dung|khoa an toan|silicon"
                        r"|nut tai|dem tai|bo dung cu|ve sinh|gia do|tui dung|applecare|cap sac|day sac|cu sac|loi loc"
                        r"|vo boc|tam phu|ao trum"  # covers ("vỏ bọc máy giặt"): added 01/12
                        # spare parts, added 01/12 after the real price service matched "Gioăng ron cửa máy giặt LG
@@ -78,21 +79,37 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao(?! (?:chet|hanh)\b)|kinh cuong lu
                        # fryer parts ("Giỏ chiên nướng, khay hứng dầu cho nồi chiên ... Lock and Lock 5.2L", 152.000đ,
                        # was offered as a cheaper fryer in the real test of 01/12)
                        r"|gio chien|khay hung dau|khay nuong|giay lot"
-                       # one earbud or the charging case alone ("TAI TRÁI PHẢI SOUNDCORE LIBERTY 4 NC" 340.000đ, "HỘP
-                       # SẠC LẺ, TAI NGHE LẺ ..."), real rows of Khuy's retest 01/12 evening
-                       r"|tai (le|trai|phai)|tai nghe le|hop sac"
-                       # parts sold under the product's name in dataset/, found the same evening: Apple Pencil tips,
-                       # Oral-B brush heads ("Bộ 2 đầu bàn chải"), a Razer headset stand, Nike / Adidas shoelaces
-                       r"|dau but|ngoi but|dau ban chai|bo \d dau|gia treo|day giay"
-                       r"|vi mag ?safe"  # "Ví MAG SAFE Dành Cho iPhone 15/ 14/ 13" (99.000đ, Tiki, dataset/)
                        r"|bo dan|mieng dan|skin dan)\b")  # "Bộ dán Macbook Air M2/M3 ..." (ĐMX map run 01/12)
+# Parts that name themselves in a title's first words only: a product's own title may mention them later ("Liberty 4
+# NC, hộp sạc không dây", "Smart Tivi LG ... tặng giá treo, cho phòng khách"; review of 01/12 evening).
+ACCESSORY_HEAD = re.compile(
+    # one earbud or the charging case alone ("TAI TRÁI PHẢI SOUNDCORE LIBERTY 4 NC" 340.000đ, "HỘP SẠC LẺ, TAI NGHE LẺ
+    # ..."), real rows of Khuy's retest 01/12 evening
+    r"\b(tai (le|trai|phai)|tai nghe le|hop sac"
+    # parts sold under the product's name in dataset/, found the same evening: Apple Pencil tips, Oral-B brush heads
+    # ("Bộ 2 đầu bàn chải"), a Razer headset stand, Nike / Adidas shoelaces, "Ví MAG SAFE Dành Cho iPhone 15/ 14/ 13"
+    r"|dau but|ngoi but|dau ban chai|bo \d dau|gia treo|day giay|vi mag ?safe"
+    # "Adapter Sạc 1 Cổng USB Type-C 20W Apple" is the same kind of item as "Củ sạc Apple 20W"; a controller sold
+    # "... Adapter for Windows" is not an adapter
+    r"|adapter)\b"
+    # "Tương thích với dây giày Nike Air Force 1 ...": a listing that opens with "fits" sells something for the product
+    r"|^tuong thich\b")
+
+
+def _accessory(f: str, core: str) -> bool:
+    """A part or accessory, judged on a folded title `f` (and `core`, the title without bracketed parts): its first words
+    name one (also after a "[Sales 11-11] [Hàng Auth]" prefix), or it says "dành cho" / "for" and names one anywhere."""
+    heads = [" ".join(tokens(s)[:4]) for s in (f, core)]
+    return bool(any(ACCESSORY.search(h) or ACCESSORY_HEAD.search(h) for h in heads)
+                or re.search(r"\b(danh )?cho\b|\bfor\b", f) and ACCESSORY.search(f))
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 # Edition words that name a different product only right after the model number: "Redmi Buds 6 Play" (330.000đ) and
 # "Redmi Buds 6 Active" (575.000đ) are not "Redmi Buds 6" (1.460.000đ), but "WH-1000XM5 Active Noise Cancelling" is.
 SUFFIX = {"play", "active"}
 # "htb" (hàng trưng bày) and "demo" mark display units (real retest 01/12: "[HTB] Điện thoại iPhone 16 128GB" at
 # Nguyễn Kim was the confirmed fallback price); "likenew" is a used phone
-USED = re.compile(r"\bcu\b|like ?new|\b9\d%|da qua su dung|trung bay|\bhtb\b|\bdemo\b|refurb|tan trang|\bcpo\b"
+# "\bcu\b(?! sac)": "củ sạc" (a charger) folds to "cu sac" like "cũ" (used); found 01/12 evening
+USED = re.compile(r"\bcu\b(?! sac)|like ?new|\b9\d%|da qua su dung|trung bay|\bhtb\b|\bdemo\b|refurb|tan trang|\bcpo\b"
                   r"|\bkich hoat\b|\bkich t\d|ban cu"  # "(Kích t12-giao ngay)": activated in December
                   r"|(?<!gen )\b2nd\b(?! ?(gen|the he))")  # "Switch Oled 2nd" is second-hand; "2nd Gen" is not
 # Apple region codes of imported units: ll/a US, j/a Japan, za/a Singapore, vc/a Canada (vc/a added 01/12). Not zp/a:
@@ -140,6 +157,7 @@ def attrs(name: str, url: str | None = None) -> Attrs:
     """Attributes of a listing title; `url` adds the link's own words to the used / display-unit check."""
     # RAM/storage written "12/256G" or "8+128G" (MediaMart, 01/12): the G after the slash is GB, not grams
     f = re.sub(r"([/+]\s?)(32|64|128|256|512)g\b", r"\1\2gb", re.sub(r"([/+]\s?)([12])t\b", r"\1\2tb", fold(name)))
+    f = re.sub(r"\bpromax\b", "pro max", f)  # "iPhone 16 Promax" is the Pro Max (review of 01/12 evening)
     sizes = {f"{float(n.replace(',', '.')):g}{u}" for n, u in SIZE.findall(f)} - NETWORK
     core = re.sub(r"\(.*?\)|\[.*?\]", " ", f)  # codes / promos in brackets are not the model name
     t = [x for x in tokens(core) if not SIZE.fullmatch(x)]
@@ -152,10 +170,7 @@ def attrs(name: str, url: str | None = None) -> Attrs:
                  | {w + n for w, n in CODE.findall(core) if w not in STOP and not SIZE.fullmatch(w + n)},
                  tier={x for x in t if x in TIERS} | edition, sizes=sizes,
                  used=bool(USED.search(f) or (url and USED_IN_LINK.search(_slug(url)))), grey=bool(GREY.search(f)),
-                 # the first words name what is sold, also after a "[Sales 11-11] [Hàng Auth]" prefix; "tương thích
-                 # với" (fits) is a "dành cho" too
-                 accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4])) or ACCESSORY.search(" ".join(tokens(core)[:4]))
-                                or re.search(r"\b(danh )?cho\b|\bfor\b|\btuong thich\b", f) and ACCESSORY.search(f)))
+                 accessory=_accessory(f, core))
 
 
 def _word_size_codes(name: str) -> dict[str, tuple[str, str]]:
@@ -199,6 +214,15 @@ def _glued(words: list[str], other: set[str]) -> set[str]:
     return {w for joined, piece in _joins(words).items() if joined in other for w in piece}
 
 
+def _suffixes(toks: list[str]) -> set[str]:
+    """Short letter words right after a model number ("nc" of "liberty 4 nc"): part of the model, so they must be in
+    the other title. The 60% word overlap let "Liberty 4 mã A3953" pass for "liberty 4 nc" (review of 01/12 evening).
+    Not after a size ("60ml spf"), not tier or edition words (checked on their own)."""
+    return {w for prev, w in zip(toks, toks[1:]) if any(c.isdigit() for c in prev) and not SIZE.fullmatch(prev)
+            and prev not in NETWORK and w.isalpha() and 2 <= len(w) <= 3 and w not in STOP and w not in TIERS
+            and w not in SUFFIX}
+
+
 def match(anchor: str, other: str, url: str | None = None) -> str:
     """SAME / VARIANT / DIFFERENT for 'is `other` the same purchasable product as `anchor`'. `url`: the listing's link,
     whose words also count for used / display units (Nguyễn Kim's demo iPhone says "-demo-" only in its link)."""
@@ -214,8 +238,22 @@ def match(anchor: str, other: str, url: str | None = None) -> str:
     # A word-plus-size code ("lg 9kg") is met when the other title has the word and the size anywhere: "Máy giặt LG
     # Inverter 9kg" was DIFFERENT from "máy giặt lg 9kg" before 01/12. "So Chef 24cm" still needs "chef".
     ws = _word_size_codes(anchor)
-    missing = {d for d in a.digits - bt if not (d in ws and ws[d][0] in bt and ws[d][1] in b.sizes)}
-    if missing or overlap < 0.6 or a.tier - a_glued != b.tier - b_glued:
+    words = set(core(anchor)) | a.tier
+    own = set(tokens(fold(other))) | codes(fold(other))  # the title's own words, not words joined by _joins
+
+    def glued_on(d: str, w: str) -> bool:
+        """"note14" of "redmi note 14 pro" in "Note 14Pro": the code glued to a word the anchor also has; or a region
+        code of 3-4 letters ("55UR7550PSC" for "55ur7550"), never a tier ("16e"), one letter ("13C") or a size unit
+        ("10000mAh" is no "powercore 10000")."""
+        rest = w[len(d):]
+        return w.startswith(d) and (rest in words or (3 <= len(rest) <= 4 and rest.isalpha() and rest not in TIERS
+                                                      and not SIZE.fullmatch(w)))
+
+    missing = {d for d in a.digits - bt if not (d in ws and ws[d][0] in bt and ws[d][1] in b.sizes)
+               and not any(glued_on(d, w) for w in own)}
+    # colour / region codes after a slash ("WF-1000XM5/BCE") are no part of the model
+    if missing or overlap < 0.6 or a.tier - a_glued != b.tier - b_glued \
+            or _suffixes(core(re.sub(r"/[a-zA-Z]{1,4}\b", " ", anchor))) - bt:
         return "DIFFERENT"
     if (a.sizes and b.sizes and not (a.sizes <= b.sizes or b.sizes <= a.sizes)) or b.used != a.used or b.grey != a.grey:
         return "VARIANT"
@@ -428,15 +466,17 @@ def glue_units(folded: str) -> str:
 
 # "vậy thì tìm cho tôi ...", "xem giùm mình ...": the request before the product name. Claude strips it when it reads
 # the message; the rule fallback did not (01/12 evening: "vay thi tim cho toi tai nghe soundcore 4nc" matched nothing).
-REQUEST_LEAD = re.compile(r"^(?:(?:vay|the) thi |vay |roi |ok |oke )?(?:ban |bot )?(?:hay )?"
-                          r"(?:tim|xem|kiem tra|check|mua|so gia)(?: giup| gium| ho| lai)?(?: cho)?"
-                          r"(?: toi| minh| em| tui| tao)?\s+")
+# Read with the accents: folded, "váy tím" is "vậy tìm", "túi" is "tui", "táo" "tao", "tỏi" "tôi", "hồ" "hộ" (review).
+REQUEST_LEAD = re.compile(r"^(?:(?:vậy|thế) thì |vậy |rồi |ok |oke )?(?:bạn |bot )?(?:hãy )?"
+                          r"(?:tìm|xem|kiểm tra|check|mua|so giá)(?: giúp| giùm| hộ| lại)?(?: cho)?"
+                          r"(?: tôi| mình| em| tui| tao)?\s+")
 
 
 def product_words(text: str) -> str:
     """The product part of a chat message (accent-folded): the request words before it, payment, timing and budget
     phrases removed, sizes glued."""
-    return glue_units(re.sub(r"\s+", " ", NOT_PRODUCT.sub(" ", REQUEST_LEAD.sub("", fold(text).strip()))).strip())
+    asked = REQUEST_LEAD.sub("", unicodedata.normalize("NFC", (text or "").lower()).strip())
+    return glue_units(re.sub(r"\s+", " ", NOT_PRODUCT.sub(" ", fold(asked))).strip())
 
 
 def resolve(text: str) -> str | None:
@@ -562,6 +602,10 @@ OFFICIAL = {"Tiki Trading", "Nguyễn Kim", "nguyenkim.com", "thegioididong.com"
 
 # "Anker Official Store", "Xiaomi Flagship Store": the shop name says it is the brand's own store
 BRAND_STORE = re.compile(r"^(?P<brand>[a-z0-9][a-z0-9 &+.-]{0,30}?)\s+(official|flagship)\b(\s+(store|shop|mall))?\s*$")
+# kinds of goods in a shop name: "<kind> Official Store" names no brand (review of 01/12 evening)
+SHOP_KIND = re.compile(r"\b(dong ho|tai nghe|dien thoai|phu kien|my pham|thoi trang|giay|dep|tui xach|gia dung|do choi"
+                       r"|nuoc hoa|chong on|loa|may tinh|laptop|camera|thuc pham|sua|cong nghe|dien may|hang hieu"
+                       r"|quan ao|balo|kinh mat|gaming)\b")
 
 
 def brand_store(o: dict) -> bool:
@@ -574,6 +618,8 @@ def brand_store(o: dict) -> bool:
     if not m:
         return False
     brand = [w for w in tokens(m.group("brand")) if w not in STOP]
+    if SHOP_KIND.search(m.group("brand")):  # "Đồng Hồ Official Store", "Tai Nghe Chống Ồn Official": a kind, no brand
+        return False
     return bool(brand) and set(brand) <= set(tokens(o.get("name") or ""))
 
 
@@ -970,7 +1016,8 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
         # Lazada, so the user could not tell that CellphoneS said out of stock and MediaMart's page was gone)
         # what the listings were and what the user can do (01/12 evening: "iphone 12 mini 128gb" found 104 cases and
         # no chain selling it new; with nothing here Claude advised typing the colour, which changes nothing)
-        parts = sum(1 for r in rows if attrs(r["name"], r.get("url")).accessory)
+        # (a charger or a case asked for is itself an accessory: then such listings are no sign of anything)
+        parts = 0 if attrs(q).accessory else sum(1 for r in rows if attrs(r["name"], r.get("url")).accessory)
         if parts and parts >= 0.8 * len(rows):
             reason += f" {parts}/{len(rows)} tin trên sàn là phụ kiện (ốp lưng, kính, dây...), không phải sản phẩm."
         if seen := evidence.retail_checked_vi(data.get("sources", {}).get("retail")):
@@ -1251,13 +1298,15 @@ def sold_count(text: str | None) -> int:
     return int(float(m.group(1).replace(",", ".")) * {"k": 1_000, "tr": 1_000_000, "m": 1_000_000}.get(m.group(2), 1))
 
 
-def display_name(name: str, width: int = 60) -> str:
+def display_name(name: str, width: int = 80) -> str:
     """A listing title as a short readable name: "Tai Nghe Bluetooth Anker soundcore R60i NC, Chống Ồn 52dB" from
     "[BH 18th] Tai Nghe ... | Hires Audio | ANC 52dB". The "rẻ hơn" list showed the folded search words instead,
     lowercase and cut mid-word ("tai nghe choi game lenovo le208 tai nghe bluetooth do tre th", 01/12 evening)."""
-    s = re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", name or "")
-    s = re.split(r"\s[-|–]\s|\s\|", s)[0]
-    s = re.sub(r"\s+", " ", re.sub(r"^[^\wÀ-ỹ]+", "", s)).strip()
+    cleaned = re.sub(r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", name or "")).strip()
+    # the first piece that names a product: "[Chính Hãng] - Tai nghe ...", "Anker | Tai nghe ...", "Galaxy AI - Điện
+    # thoại ..." put a label or a brand first (review of 01/12 evening: "" and "Anker" came out)
+    pieces = [re.sub(r"^[^\wÀ-ỹ]+", "", p).strip() for p in re.split(r"\s?[-|–]\s|\s\|", cleaned)]
+    s = next((p for p in pieces if len(p.split()) >= 3), max(pieces, key=len, default="")) or cleaned
     if len(s) > width:
         s = s[:width].rsplit(" ", 1)[0]
     s = s.rstrip(" ,;:-|–.")
@@ -1274,6 +1323,17 @@ AUDIO_FORMS = [
 ]
 ANC = re.compile(r"chong on|\banc\b|khu (tieng )?on|giam (tieng )?on|noise cancel")
 CONNECTIVITY = {"bluetooth", "wireless", "wifi"}  # "tai nghe bluetooth" needs "tai nghe", not the word bluetooth
+
+
+FEATURE_WORDS = {"chong", "on", "anc", "enc", "khu", "tieng", "giam", "nhanh", "sieu", "cao", "cap", "chinh", "hang"}
+
+
+def brand_of(text: str, type_words: set[str] | frozenset = frozenset()) -> str:
+    """A listing's brand as the first word that is not a type, feature or filler word: "Tai Nghe Chống Ồn ANC HUAWEI
+    FreeBuds" -> "huawei". The web's "Bỏ qua <brand>" chip took the first word of the name: "Tai" (01/12 evening)."""
+    words = tokens(re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", fold(text)))
+    return next((w for w in words if w not in type_words and w not in STOP and w not in FEATURE_WORDS
+                 and w not in CONNECTIVITY and not any(c.isdigit() for c in w) and len(w) > 1), "")
 
 
 def audio_form(text: str) -> str | None:
@@ -1297,13 +1357,14 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
     here = f"{current_name} {current_query}"
     kind, form = _product_subtype(current_name) or _product_subtype(current_query), audio_form(here)
     anc = bool(ANC.search(fold(here)))
+    part = attrs(current_query).accessory  # "rẻ hơn" for a charger lists chargers (review of 01/12 evening)
     pool = []
     for o in rows:
         name, p = fold(o.get("name") or ""), o.get("price") or 0
         words, a = set(tokens(name)), attrs(o.get("name") or "", o.get("url"))
         other_kind, other_form = _product_subtype(name), audio_form(name)
         if (not need or not need <= words or not floor <= p <= cap or NOT_ONE_UNIT.search(name)
-                or a.accessory or a.used or any(r and r <= words for r in rejected)
+                or a.accessory != part or a.used or any(r and r <= words for r in rejected)
                 # "tai nghe" alone reads as a headphone: among earphones the form decides, not that word
                 or (kind and other_kind and kind != other_kind and {kind, other_kind} - {"earbuds", "headphone"})
                 or (form and other_form and form != other_form) or (anc and not ANC.search(name))
@@ -1320,7 +1381,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
         if key in seen:
             continue
         seen.add(key)
-        out.append({"query": display_name(o["name"]), "name": o["name"],
+        out.append({"query": display_name(o["name"]) or o["name"], "name": o["name"], "brand": brand_of(o["name"], need),
                     "seller": o.get("seller") or str(o.get("source", "")).capitalize(), "price": o["price"],
                     "url": o.get("url"), "official": is_official(o), "price_is_reference": False,
                     "sold": o.get("sold")})
@@ -1451,6 +1512,7 @@ def find_alternatives(
         rank_price = price if prefer_cheapest else (budget_gap)
         candidates.append({
             "query": candidate_query,
+            "brand": brand_of(candidate_query),
             "name": best_offer["name"],
             "seller": best_offer["seller"],
             "price": price,

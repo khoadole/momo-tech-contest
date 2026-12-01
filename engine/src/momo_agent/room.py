@@ -3,6 +3,7 @@
 import json
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -247,8 +248,11 @@ FIN_NO_CASH_HARM = re.compile(r"khong (lam )?anh huong (gi )?(den |toi )?tien ra
 
 # "yên tâm chốt", "chốt đơn", "cứ mua": a go-ahead on the item itself. @taichinh checks the wallet; whether to buy this
 # listing is @muasam's verdict (01/12 evening: "bạn có thể yên tâm chốt" under @muasam's "Cần kiểm thêm")
-FIN_GO_AHEAD = re.compile(r"yen tam (chot|mua|xuong tien)|\bchot (don|luon|ngay|mua)\b|\bcu (the )?mua\b|\bmua ngay\b"
-                          r"|\bco the chot\b|\bnen chot\b")
+# Cautious wording passes: "chưa nên mua ngay", "không nên chốt vội" (review of 01/12 evening).
+_NOT = r"(?<!chua )(?<!khong )(?<!dung )(?<!chua nen )(?<!khong nen )(?<!truoc khi )"
+FIN_GO_AHEAD = re.compile(rf"yen tam (chot|mua|xuong tien)|{_NOT}\bchot (don|luon|ngay|mua|thoi|nhe|di)\b"
+                          rf"|\bcu (the )?(mua|chot)\b|{_NOT}\bmua ngay\b|\bco the chot\b|{_NOT}\bnen chot\b"
+                          rf"|^chot thoi\b|xuong tien (duoc|thoi|luon|di)")
 
 
 def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
@@ -394,8 +398,11 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
     verifying_item = _alt_label(item) if verifying else None
     flagged = [x.detail for x in fin.checks if not x.ok]
     prefix = f"Kiểm tra mẫu thay thế {verifying_item}: " if verifying else f"[{fin_dict['strategy_vi']}] "
+    # without @muasam's "Mua ngay" the rule text says it is about the wallet only (it replaces Claude's text whenever
+    # that text fails a check, so it must not read as a go-ahead either; review of 01/12 evening)
+    said = FIN_VI[fin.verdict] if shop_verdict == "MUA_NGAY" else f"Về ví: {FIN_VI[fin.verdict].lower()}"
     fallback = (
-        f"{prefix}{FIN_VI[fin.verdict]} với giá {_vnd(price)}. "
+        f"{prefix}{said} với giá {_vnd(price)}. "
         + (" ".join(flagged[:2]) if flagged else "Cả 5 phép kiểm đều qua.")
         + (" Nên làm: " + " ".join(fin.actions) if fin.actions else "")
     )
@@ -984,7 +991,25 @@ def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
     )
 
 
-LISTING_WORDS = ("shop", "tin ", "noi ban", "nguoi ban", "cua hang", "gian hang", "link", "thay co", "thay ")
+# a listing or its shop, read with the accents ("tin" a listing, "tín" in "uy tín"; "shop" not inside "shopee")
+LISTING_WORDS = re.compile(r"(?<![\wÀ-ỹ])(shop|tin|nơi bán|người bán|cửa hàng|gian hàng|noi ban|nguoi ban|cua hang"
+                           r"|gian hang)(?![\wÀ-ỹ])")
+# "so sánh các món vừa xem" and the like: what the compare-too-few note answers (not "so với lương", "shopee với lazada")
+COMPARE_VIEWED = re.compile(r"vua xem|da xem|cac mon|nhung mon|may mon|\b(2|hai|ba|3) (mon|cai)\b|cai nao|mon nao")
+
+
+# the words of a question about a listing, none of which names a product
+LISTING_TALK = set("""cai tin la nao tren de thay co sao toi minh ban shop nay do kia o dau gi vay the hieu them thong ve tim
+noi nguoi cua hang gian link gia con duoc khong biet xem hoi nhe a oi may bao nhieu shopee lazada tiki sendo ai ten
+ra lai loai vi nghe""".split())
+
+
+def _product_words_left(message: str) -> set[str]:
+    """Words of `message` that could name a product: not a price, not a site, not the talk of a listing question."""
+    folded = shop.fold(message)
+    if m := shop._PRICE.search(folded):  # the price itself ("1.490.000", "1tr65")
+        folded = folded.replace(m.group(0), " ")
+    return {w for w in shop.tokens(folded) if w not in LISTING_TALK and w not in shop.STOP and not w.isdigit()}
 
 
 def _listings_at(ctx: ChatContext, price: int) -> list[dict]:
@@ -995,17 +1020,22 @@ def _listings_at(ctx: ChatContext, price: int) -> list[dict]:
     if not rows:
         return []
     card = _recommend(ctx, data)
-    dropped = {x.get("url") or x["name"]: x["why"] for x in card.excluded}
+    key = lambda o: o.get("url") or o["name"]  # noqa: E731
+    dropped = {key(x): x["why"] for x in card.excluded}
+    table = {key(x) for x in card.offers}  # the cheapest listing per shop, 8 shops at most
     out = []
     for o in sorted(rows, key=lambda o: o["source"]):
         verdict = "DIFFERENT" if str(o.get("match_hint") or "").startswith("phu kien") else \
             shop.match(q, o["name"], o.get("url"))
-        why = dropped.get(o.get("url") or o["name"]) if verdict == "SAME" else \
-            shop.why_excluded(q, o["name"], o.get("url"), verdict)
-        out.append({"name": o["name"], "label": shop.display_name(o["name"]), "price": o["price"],
+        why = dropped.get(key(o)) if verdict == "SAME" else shop.why_excluded(q, o["name"], o.get("url"), verdict)
+        kept, in_table = verdict == "SAME" and not why, key(o) in table
+        if kept:  # the right product; say whether the price table shows it (review of 01/12 evening)
+            why = ("đúng sản phẩm, có trong bảng so giá" if in_table else "đúng sản phẩm, nhưng không có trong bảng so "
+                   "giá (bảng chỉ giữ giá rẻ nhất của mỗi shop, tối đa 8 shop)")
+        out.append({"name": o["name"], "label": shop.display_name(o["name"]) or o["name"], "price": o["price"],
                     "source": o["source"], "url": o.get("url"),
                     "seller": o.get("seller") or f"shop chưa rõ tên trên {evidence.source_vi(o.get('source'))}",
-                    "kept": verdict == "SAME" and not why, "why": why or "đúng sản phẩm, có trong bảng so giá",
+                    "kept": kept, "in_table": in_table, "why": why,
                     # "chưa mở trang sản phẩm" is said once for all of them in the note
                     "signals": [s for s in shop.trust_reasons(o) if not s.startswith("tin trên trang tìm kiếm")][:3]})
     return out
@@ -1014,12 +1044,17 @@ def _listings_at(ctx: ChatContext, price: int) -> list[dict]:
 def _asks_about_listing(ctx: ChatContext) -> list[dict]:
     """A follow-up naming a price the session's listings carry ("sao tôi thấy có shop để là 1.690.000 trên shopee"):
     the listings at that price; [] for anything else (a budget question goes to @taichinh as before)."""
-    price = shop.parse_vnd(ctx.message)
-    folded = shop.fold(ctx.message)
-    if not price or ctx.intent["intent"] == "finance_question" or "@taichinh" in folded or \
-            not (ctx.intent["intent"] == "follow_up" or any(w in f"{folded} " for w in LISTING_WORDS)):
+    # only a plain follow-up about a listing: "rẻ hơn 1.490.000", "tôi còn 1tr65 mua được không", a new product or link
+    # with a price keep their own routes (review of 01/12 evening). The rule fallback reads "cái tin 1.490.000 trên
+    # lazada là shop nào" as a product; it is one only if a word is left that could name a product.
+    i = ctx.intent
+    follow = i["intent"] == "follow_up" or (i["intent"] == "product" and not _product_words_left(ctx.message))
+    if (not follow or i["action"] != "none" or i.get("target_agent") == "finance" or i.get("rejected")
+            or re.search(r"https?://|@taichinh", ctx.message)
+            or not LISTING_WORDS.search(unicodedata.normalize("NFC", ctx.message.lower()))):
         return []
-    return _listings_at(ctx, price)
+    price = shop.parse_vnd(ctx.message)
+    return _listings_at(ctx, price) if price else []
 
 
 def _handle_listing_question(ctx: ChatContext) -> Iterator[dict]:
@@ -1032,10 +1067,10 @@ def _handle_listing_question(ctx: ChatContext) -> Iterator[dict]:
     head = (f"Ở giá {price} mình thấy {len(rows)} tin trên {sites}:" if len(rows) > 1 else
             f"Tin {price} trên {sites} là “{rows[0]['label']}”:")
     points = [f"“{r['label']}” ({r['seller']}): {r['why']}" + (f"; {'; '.join(r['signals'][:2])}" if r["signals"] else "")
-              + "." for r in rows]
+              + "." for r in rows[:3]]  # every listing is in the box under the message; the advice always shows
     points.append("Bot chưa đọc trang của shop: bấm Xem để tự kiểm đánh giá shop, tỉ lệ phản hồi và thời gian tham gia "
                   "trước khi mua.")
-    yield {**_note("advisor", head, points[:4]), "listings": rows}
+    yield {**_note("advisor", head, points), "listings": rows}
 
 
 def _handle_follow_up(ctx: ChatContext) -> Iterator[dict]:
@@ -1196,8 +1231,11 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
             return _handle_listing_question
         if action == "compare" and len(ctx.session.get("recent_products", [])) >= 2:
             return _handle_compare_followup
-        if action == "compare" and not (kind == "product" and ctx.intent.get("product_text")):
-            return _handle_compare_too_few  # "so sánh với <a product not seen yet>" still looks it up below
+        # "so sánh với <a product not seen yet>" still looks it up below; "@taichinh ... so với lương" and "so sánh giá
+        # shopee với lazada" keep their old routes (review of 01/12 evening)
+        if (action == "compare" and not (kind == "product" and ctx.intent.get("product_text"))
+                and ctx.intent.get("target_agent") != "finance" and COMPARE_VIEWED.search(shop.fold(ctx.message))):
+            return _handle_compare_too_few
         if rejected or action == "cheaper":
             return _handle_cheaper_followup
     return INTENT_HANDLERS.get(kind, _handle_product)

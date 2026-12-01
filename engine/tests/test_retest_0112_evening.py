@@ -133,7 +133,8 @@ def test_cheaper_than_anc_earbuds_are_anc_earbuds_from_half_the_price():
 def test_cheaper_names_are_readable_and_shops_named_when_known():
     for a in _cheaper():
         assert a["query"] == shop.display_name(a["name"]) and a["query"][:1].isupper(), a["query"]
-        assert len(a["query"]) <= 60 and not a["query"].endswith(("-", "|", ","))
+        # 80 characters: at 60 a long title could lose its model number ("... dành cho iPhone" without "13 Pro")
+        assert len(a["query"]) <= 80 and not a["query"].endswith(("-", "|", ","))
         assert a["seller"]
 
 
@@ -298,3 +299,116 @@ def test_khuy_chat_card_then_cheaper(monkeypatch, tmp_path):
     alts = next(m["alternatives"] for m in chat("Tìm mẫu rẻ hơn") if m.get("alternatives"))
     assert alts and all(745_000 <= a["price"] < 1_490_000 for a in alts), alts
     assert all(a["label"] == shop.display_name(a["name"]) for a in alts)
+
+
+# ---------- findings of the independent review of the first fix (3 read-only reviewers, 01/12 evening) ----------
+
+def test_a_letter_suffix_after_the_model_number_must_be_there():
+    """"liberty 4 nc" typed split: the Liberty 4 A3953 (no "NC") passed the 60% word overlap, and the new caveat then
+    sent the user to it as a cheaper price."""
+    assert shop.match("tai nghe soundcore liberty 4 nc",
+                      "Tai nghe nhét tai không dây bluetooth Soundcore Anker Liberty 4 mã A3953 khử tiếng ồn") == "DIFFERENT"
+    assert shop.match("tai nghe soundcore liberty 4 nc", LIBERTY) == "SAME"
+    assert shop.match("iphone16 256gb", "Điện thoại iPhone 16 Promax 256GB") == "DIFFERENT"  # "promax" is a tier
+    assert shop.match("redmi note 14 pro", "Điện thoại Xiaomi Redmi Note 14Pro 8GB/256GB") == "SAME"
+    assert shop.match("galaxy buds 3 pro", "Tai nghe Samsung Galaxy Buds 3Pro chính hãng") == "SAME"
+
+
+def test_parts_rules_follow_the_asked_product_and_only_read_the_head_of_a_title():
+    # asking for a charger: chargers are the product, not parts
+    rows = [{"name": f"Củ sạc nhanh Baseus 20W USB-C mẫu {i}", "price": 300_000 + i, "sold": "5k sold",
+             "source": "shopee"} for i in range(3)]
+    assert shop.cheaper_same_type(rows, "củ sạc", "cu sac apple 20w usb-c", 398_999, current_price=399_000)
+    # words of a part inside a product's own title, after a "cho": the product stays the product
+    for query, title in (("robot hut bui xiaomi x20+", "Robot hút bụi Xiaomi X20+ cảm biến LDS, tương thích Google Home"),
+                         ("tai nghe soundcore liberty 4 nc", "Tai nghe Soundcore Liberty 4 NC, hộp sạc không dây, "
+                                                             "tương thích iOS Android"),
+                         ("kem chong nang anessa", "Kem chống nắng Anessa bảo vệ da cho da dầu 60ml")):
+        assert shop.match(query, title) == "SAME", title
+
+
+def test_a_charger_is_not_a_used_unit():
+    """"Củ sạc" folds to "cu sac" and `\\bcu\\b` read it as "cũ" (used): every charger listing was a used unit, so an
+    "Adapter sạc Apple 20W" (no "củ") was a VARIANT of "củ sạc apple 20w" (found during the review of 01/12 evening)."""
+    assert not shop.attrs("Củ sạc nhanh Apple 20W USB-C MHJE3ZA/A chính hãng").used
+    assert shop.attrs("Củ sạc Apple 20W US (USB-C) chính hãng (Qua SD) - máy cũ").used
+    assert shop.attrs("iPhone 15 128GB cũ đẹp 99%").used
+    assert shop.match("cu sac apple 20w usb-c", "Adapter sạc Apple 20W USB-C Power Adapter MHJE3ZA/A") == "SAME"
+
+
+def test_request_words_are_read_with_their_accents():
+    """"váy tím" folds to "vay tim" ("vậy tìm"), "túi" to "tui", "táo" to "tao", "tỏi" to "toi", "hồ" to "ho"."""
+    assert shop.product_words("váy tím dự tiệc") == "vay tim du tiec"
+    assert shop.product_words("mua túi đeo chéo nam") == "tui deo cheo nam"
+    assert shop.product_words("mua táo envy") == "tao envy"
+    assert shop.product_words("mua tỏi lý sơn") == "toi ly son"
+    assert shop.product_words("tìm hồ cá mini") == "ho ca mini"
+    assert shop.product_words("vậy thì tìm cho tôi tai nghe soundcore 4NC") == "tai nghe soundcore 4nc"
+
+
+def test_display_names_never_come_out_empty_or_brand_only():
+    assert shop.display_name("[Chính Hãng] - Tai nghe Bluetooth Xiaomi Redmi Buds 6 Pro") == \
+        "Tai nghe Bluetooth Xiaomi Redmi Buds 6 Pro"
+    assert shop.display_name("Anker | Tai nghe Bluetooth Anker soundcore R60i NC") == \
+        "Tai nghe Bluetooth Anker soundcore R60i NC"
+    assert shop.display_name("Galaxy AI - Điện thoại Samsung Galaxy A56 5G 8GB/256GB").startswith("Điện thoại Samsung")
+
+
+def test_a_category_word_shop_name_is_no_brand_store():
+    assert not shop.is_official({"seller": "Đồng Hồ Official Store", "name": "Đồng hồ Casio MTP-1374L"})
+    assert not shop.is_official({"seller": "Tai Nghe Chống Ồn Official", "name": LIBERTY})
+    assert not shop.is_official({"seller": "Giày Official Store", "name": "Giày Nike Air Force 1 trắng"})
+    assert shop.is_official({"seller": "Razer Flagship Store", "name": "Tai nghe Razer BlackShark V2 X"})
+
+
+def test_price_follow_ups_that_are_not_about_a_listing_keep_their_old_route(monkeypatch, tmp_path):
+    chat = _session(monkeypatch, tmp_path)
+    chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
+    for msg in ("có mẫu nào rẻ hơn 1.490.000 không", "tôi còn 1tr65 mua được không",
+                "tìm tai nghe jbl wave beam uy tín tầm 1tr65"):
+        assert not any(m.get("listings") for m in chat(msg)), msg
+    assert any(m.get("listings") for m in chat("cái tin 1.490.000 trên lazada là shop nào"))
+
+
+def test_compare_note_only_for_compare_the_viewed_items(monkeypatch, tmp_path):
+    chat = _session(monkeypatch, tmp_path)
+    chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
+    for msg in ("@taichinh 1.490.000 so với lương tôi thì sao", "so sánh giá shopee với lazada"):
+        assert not any("có giá để so" in (m.get("headline") or "") for m in chat(msg)), msg
+
+
+def test_a_right_listing_outside_the_table_says_so(monkeypatch, tmp_path):
+    """The price table keeps the cheapest listing per shop, 8 at most: 2.399.200đ (the reseller of the retest) is the
+    right product but not in it."""
+    chat = _session(monkeypatch, tmp_path)
+    chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
+    note = next(m for m in chat("shop để 2.399.200 trên shopee là shop nào") if m.get("listings"))
+    x = note["listings"][0]
+    assert x["kept"] and not x["in_table"] and "không có trong bảng" in x["why"]
+
+
+def test_finance_check_lets_cautious_words_through():
+    for text in ("Về ví thì ổn nhưng chưa nên mua ngay khi @muasam còn nghi.", "Bạn không nên chốt vội.",
+                 "Không nên mua ngay hôm nay."):
+        assert room._finance_text_ok({"headline": text, "points": []}, "{}", False, None, shop_says_buy=False), text
+    for text in ("Bạn cứ chốt nhé.", "Chốt thôi!", "Ví đủ, xuống tiền được."):
+        assert not room._finance_text_ok({"headline": text, "points": []}, "{}", False, None, shop_says_buy=False), text
+
+
+def test_the_listing_note_keeps_its_advice_with_many_listings(monkeypatch, tmp_path):
+    chat = _session(monkeypatch, tmp_path)
+    chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
+    note = next(m for m in chat("shop 1.490.000 trên shopee là shop nào") if m.get("listings"))
+    assert note["points"][-1].startswith("Bot chưa đọc trang của shop")
+
+
+def test_alternatives_carry_the_brand_for_the_skip_chip(monkeypatch, tmp_path):
+    """The "Bỏ qua <brand>" chip took the first word of the query: "Tai" for every live alternative."""
+    for a in _cheaper():
+        assert a["brand"] and a["brand"] not in ("tai", "nghe", "on", "chong"), a
+    chat = _session(monkeypatch, tmp_path)
+    chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
+    first = next(m["alternatives"] for m in chat("Tìm mẫu rẻ hơn") if m.get("alternatives"))
+    brand = first[0]["brand"]
+    again = next((m.get("alternatives") or [] for m in chat(f"Bỏ qua {brand}, xem mẫu khác") if "alternatives" in m), [])
+    assert all(a["brand"] != brand for a in again), (brand, again)

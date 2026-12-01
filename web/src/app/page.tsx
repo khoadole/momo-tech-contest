@@ -65,7 +65,7 @@ type WalletForm = {
 };
 type Listing = { name: string; label: string; price: number; seller: string; url?: string | null; kept: boolean; why: string };
 // label: the listing's name made short by the engine (shop.display_name); query: what a click asks the bot for
-type Alternative = { query: string; name: string; label?: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
+type Alternative = { query: string; name: string; label?: string; brand?: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
 type About = {
   product: string; why_use: string[];
   data: { summary: string; per_source: Record<string, number>; notes: string[] };
@@ -367,15 +367,18 @@ export default function Home() {
   const quickChips = useMemo(() => {
     const products = new Set<string>();
     let lastAlts: Alternative[] = [];
+    const priced = new Set<string>();  // products with a price: the only ones "So sánh" can compare
     for (const m of msgs) {
       if (m.card?.query) products.add(m.card.query);
+      if (m.card?.query && m.card.best) priced.add(m.card.query);
       if (m.alternatives && m.alternatives.length > 0) lastAlts = m.alternatives;
     }
     if (products.size === 0) return [];
     const chips = ["Trả sau 3 tháng", "Tìm mẫu rẻ hơn"];
-    if (products.size >= 2) chips.push("So sánh các món vừa xem");
+    if (priced.size >= 2) chips.push("So sánh các món vừa xem");
     if (lastAlts.length > 0) {
-      const firstBrand = lastAlts[0].query.split(" ")[0];
+      // the engine's brand guess; the first word of a listing name was "Tai" for every live alternative (01/12)
+      const firstBrand = lastAlts[0].brand || lastAlts[0].query.split(" ")[0];
       // "bỏ qua" is a rejection cue the engine's rule fallback knows; a bare "bỏ" is not (it would match "bổ sung")
       if (firstBrand) chips.push(`Bỏ qua ${firstBrand}, xem mẫu khác`);
     }
@@ -1701,7 +1704,7 @@ function ListingsBox({ listings }: { listings: Listing[] }) {
         {listings.map((x, i) => (
           <li key={i} className="flex items-start justify-between gap-2 text-ink-2">
             <span className="min-w-0">
-              <span className="block truncate font-medium text-ink" title={x.name}>{x.label}</span>
+              <span className="block truncate font-medium text-ink" title={x.name}>{x.label || x.name}</span>
               <span className="block text-ink-3">
                 <span className="tnum">{vnd(x.price)}</span> · {x.seller} ·{" "}
                 <span className={x.kept ? "text-good" : "text-bad"}>{x.why}</span>
