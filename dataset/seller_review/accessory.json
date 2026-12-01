@@ -1,0 +1,29 @@
+{
+  "category": "accessory",
+  "reviewed_on": "2026-12-01",
+  "reviewer": "Claude subagent, offline; Claude đề xuất, chưa duyệt",
+  "products_source": "dataset/products.txt, 15 dòng accessory (sạc Apple, Anker, cáp Baseus, sạc dự phòng, chuột, bàn phím Logitech, SSD, thẻ nhớ, Apple Watch, Xiaomi Band, Garmin)",
+  "refs_note": "Không mở thêm trang nào cho nhóm này trong lượt 01/12. Chỉ ghi id trong engine/src/momo_agent/retail/retailers.json và bằng chứng có bán nhóm này; bậc, verdict, robots, điều khoản xem ở retailers.json. Số offer lấy từ dataset/offers.jsonl (websosanh, crawl 29/11): 'tổng/khớp truy vấn'. Trang nơi bán của Anker, Baseus, Logitech, Garmin chưa kiểm.",
+  "retailers_json_refs": [
+    {"id": "fptshop", "covers_evidence": "offers.jsonl: 10/10 offer nhóm accessory"},
+    {"id": "thegioididong", "covers_evidence": "offers.jsonl: 7/7"},
+    {"id": "cellphones", "covers_evidence": "offers.jsonl: 4/4"},
+    {"id": "nguyenkim", "covers_evidence": "offers.jsonl: 4/4"},
+    {"id": "mediamart", "covers_evidence": "offers.jsonl: 3/3"},
+    {"id": "dienmayxanh", "covers_evidence": "offers.jsonl: 1/1"},
+    {"id": "hoanghamobile", "covers_evidence": "offers.jsonl: 1/1"},
+    {"id": "apple", "covers_evidence": "cửa hàng của hãng (sạc Apple, Apple Watch)"},
+    {"id": "xiaomi", "covers_evidence": "cửa hàng của hãng (sạc dự phòng, Smart Band)"}
+  ],
+  "sites": [],
+  "excluded": [
+    {"domain": "shopee.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "lazada.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "tiki.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "sendo.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "websosanh.vn", "reason": "Trang so sánh giá, Khuy đã loại", "evidence_url": null}
+  ],
+  "not_reviewed": [
+    {"domain": "tnc.com.vn, fstudiobyfpt.com.vn, hacom.vn", "why": "Có offer nhóm accessory trong offers.jsonl; F.Studio cùng pháp nhân FPT (note 29/11); chưa xét"}
+  ]
+}

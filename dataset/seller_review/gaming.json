@@ -1,0 +1,31 @@
+{
+  "category": "gaming",
+  "reviewed_on": "2026-12-01",
+  "reviewer": "Claude subagent, offline; Claude đề xuất, chưa duyệt",
+  "products_source": "dataset/products.txt, 15 dòng gaming (Nintendo Switch, PS5, tay cầm, Apple Pencil, router TP-Link, TV box, loa Google, màn hình LG, bàn phím Akko, tai nghe Razer, webcam Logitech, ghế E-Dra)",
+  "refs_note": "Không mở thêm trang nào cho nhóm này trong lượt 01/12. Chỉ ghi id trong engine/src/momo_agent/retail/retailers.json, bằng chứng có bán nhóm này và nhãn PlayStation (PS = có trong 'Retailers list' của PlayStation, note 29/11); bậc, verdict, robots, điều khoản xem ở retailers.json. Số offer lấy từ dataset/offers.jsonl (websosanh, crawl 29/11): 'tổng/khớp truy vấn'.",
+  "retailers_json_refs": [
+    {"id": "cellphones", "covers_evidence": "offers.jsonl: 5/4 offer nhóm gaming", "brand_labels": "PlayStation PS"},
+    {"id": "thegioididong", "covers_evidence": "offers.jsonl: 5/5", "brand_labels": "PlayStation PS"},
+    {"id": "dienmayxanh", "covers_evidence": "offers.jsonl: 2/2", "brand_labels": "PlayStation PS"},
+    {"id": "fptshop", "covers_evidence": "offers.jsonl: 2/2", "brand_labels": "PlayStation PS"},
+    {"id": "hoanghamobile", "covers_evidence": "offers.jsonl: 2/2", "brand_labels": "PlayStation PS"},
+    {"id": "phongvu", "covers_evidence": "nhãn hãng trong retailers.json", "brand_labels": "PlayStation PS"},
+    {"id": "nguyenkim", "covers_evidence": "nhãn hãng trong retailers.json", "brand_labels": "PlayStation PS"},
+    {"id": "gearvn", "covers_evidence": "chuỗi gaming gear (retailers.json)", "attention": "retailers.json ghi pending_ai_signal."},
+    {"id": "apple", "covers_evidence": "cửa hàng của hãng (Apple Pencil)"}
+  ],
+  "sites": [],
+  "excluded": [
+    {"domain": "shopee.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "lazada.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "tiki.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "sendo.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "websosanh.vn", "reason": "Trang so sánh giá, Khuy đã loại", "evidence_url": null},
+    {"domain": "banggood.com", "reason": "Cửa hàng nước ngoài, không phải nhà bán Việt Nam (có trong offers.jsonl)", "evidence_url": null}
+  ],
+  "not_reviewed": [
+    {"domain": "bachtungps.com.vn, nshop.com.vn, mimigame.vn, haloshop.vn", "why": "Có trên trang PlayStation (note 29/11 mục 2.7) hoặc có offer gaming trong offers.jsonl (bachtungps 11, nshop 3, mimigame 3); chưa xét: đây là nhóm nên xét tiếp cho máy chơi game"},
+    {"domain": "store.sony.com.vn", "why": "Cửa hàng của Sony (note 29/11 bảng 2.2); chưa có trong retailers.json"}
+  ]
+}

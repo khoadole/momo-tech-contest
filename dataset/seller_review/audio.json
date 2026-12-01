@@ -1,0 +1,33 @@
+{
+  "category": "audio",
+  "reviewed_on": "2026-12-01",
+  "reviewer": "Claude subagent, offline; Claude đề xuất, chưa duyệt",
+  "products_source": "dataset/products.txt, 14 dòng audio (AirPods, Sony, JBL, Galaxy Buds, Soundcore, Marshall, Redmi Buds)",
+  "refs_note": "Không mở thêm trang nào cho nhóm này trong lượt 01/12. Chỉ ghi id trong engine/src/momo_agent/retail/retailers.json và bằng chứng có bán nhóm này; bậc, verdict, robots, điều khoản xem ở retailers.json. Số offer lấy từ dataset/offers.jsonl (websosanh, crawl 29/11): 'tổng/khớp truy vấn'. Trang nơi bán của Sony, JBL, Marshall chưa kiểm nên chưa có nhãn A theo hãng cho tai nghe, loa.",
+  "retailers_json_refs": [
+    {"id": "fptshop", "covers_evidence": "offers.jsonl: 25/25 offer nhóm audio"},
+    {"id": "cellphones", "covers_evidence": "offers.jsonl: 22/21"},
+    {"id": "hoanghamobile", "covers_evidence": "offers.jsonl: 9/8; retailers.json có mẫu Sony WH-1000XM5"},
+    {"id": "nguyenkim", "covers_evidence": "offers.jsonl: 7/7"},
+    {"id": "thegioididong", "covers_evidence": "offers.jsonl: 6/6"},
+    {"id": "dienmayxanh", "covers_evidence": "offers.jsonl: 5/5"},
+    {"id": "mediamart", "covers_evidence": "offers.jsonl: 2/2"},
+    {"id": "didongviet", "covers_evidence": "offers.jsonl: 2/2", "attention": "retailers.json ghi do_not_use."},
+    {"id": "gearvn", "covers_evidence": "retailers.json có mẫu Sony WH-1000XM4", "attention": "retailers.json ghi pending_ai_signal."},
+    {"id": "apple", "covers_evidence": "cửa hàng của hãng (AirPods)"},
+    {"id": "samsung", "covers_evidence": "cửa hàng của hãng (Galaxy Buds)"},
+    {"id": "xiaomi", "covers_evidence": "cửa hàng của hãng (Redmi Buds)"}
+  ],
+  "sites": [],
+  "excluded": [
+    {"domain": "shopee.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "lazada.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "tiki.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "sendo.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "websosanh.vn", "reason": "Trang so sánh giá, Khuy đã loại", "evidence_url": null}
+  ],
+  "not_reviewed": [
+    {"domain": "store.sony.com.vn", "why": "Cửa hàng của Sony (note 29/11 bảng 2.2) nhưng chưa có trong retailers.json; chưa xét"},
+    {"domain": "shopdunk.com, hacom.vn, philong.com.vn, hnammobile.com, tainghechinhhang.vn", "why": "Có offer nhóm audio trong offers.jsonl; chưa xét"}
+  ]
+}

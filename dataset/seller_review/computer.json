@@ -1,0 +1,37 @@
+{
+  "category": "computer",
+  "reviewed_on": "2026-12-01",
+  "reviewer": "Claude subagent, offline; Claude đề xuất, chưa duyệt",
+  "products_source": "dataset/products.txt, 15 dòng computer (MacBook, iPad, Galaxy Tab, Xiaomi Pad, laptop ASUS, Lenovo, Dell, HP, Kindle, chuột MX Master, màn hình Dell)",
+  "refs_note": "Không mở thêm trang nào cho nhóm này trong lượt 01/12. Chỉ ghi id trong engine/src/momo_agent/retail/retailers.json, bằng chứng có bán nhóm này và nhãn hãng liên quan; bậc, verdict, robots, điều khoản xem ở retailers.json. Số offer lấy từ dataset/offers.jsonl (websosanh, crawl 29/11): 'tổng/khớp truy vấn'. Nhãn: AS n = n dòng trên trang đại lý ủy quyền của ASUS, LN = có trong bảng đại lý Lenovo, AU = đại lý ủy quyền Apple (note 29/11).",
+  "retailers_json_refs": [
+    {"id": "cellphones", "covers_evidence": "offers.jsonl: 27/15 offer nhóm computer", "brand_labels": "Apple AU, Lenovo LN, ASUS AS 129"},
+    {"id": "fptshop", "covers_evidence": "offers.jsonl: 12/6", "brand_labels": "Apple AU, Lenovo LN, ASUS AS 603"},
+    {"id": "thegioididong", "covers_evidence": "offers.jsonl: 12/9", "brand_labels": "Apple AU, Lenovo LN, ASUS AS 135"},
+    {"id": "hoanghamobile", "covers_evidence": "offers.jsonl: 3/2", "brand_labels": "Lenovo LN, ASUS AS 23"},
+    {"id": "dienmayxanh", "covers_evidence": "offers.jsonl: 2/0", "brand_labels": "Apple AU, Lenovo LN, ASUS AS 78"},
+    {"id": "nguyenkim", "covers_evidence": "offers.jsonl: 1/1", "brand_labels": "Lenovo LN, ASUS AS 31"},
+    {"id": "mediamart", "covers_evidence": "offers.jsonl: 1/1", "brand_labels": "Lenovo LN, ASUS AS 56"},
+    {"id": "phongvu", "covers_evidence": "chuỗi máy tính; nhãn hãng trong retailers.json (offers.jsonl không có offer phongvu)", "brand_labels": "Apple AU, Lenovo LN, ASUS AS 32 + 1 Exclusive"},
+    {"id": "gearvn", "covers_evidence": "chuỗi máy tính, gaming; nhãn hãng trong retailers.json", "brand_labels": "Lenovo LN, ASUS AS 2", "attention": "retailers.json ghi pending_ai_signal (robots chặn ClaudeBot)."},
+    {"id": "topzone", "covers_evidence": "chỉ bán đồ Apple (MacBook, iPad)", "brand_labels": "Apple AU"},
+    {"id": "apple", "covers_evidence": "cửa hàng của hãng", "brand_labels": "cửa hàng của hãng"},
+    {"id": "samsung", "covers_evidence": "cửa hàng của hãng (Galaxy Tab)", "brand_labels": "cửa hàng của hãng"},
+    {"id": "xiaomi", "covers_evidence": "cửa hàng của hãng (Xiaomi Pad)", "brand_labels": "cửa hàng của hãng"}
+  ],
+  "sites": [],
+  "see_also": [
+    {"id": "tymo", "file": "phone.json", "why": "TYMO (tymo.vn) tự giới thiệu là 'Thiết bị laptop công nghệ'; bản ghi đầy đủ nằm ở phone.json vì xuất hiện trong tìm kiếm nhóm phone"}
+  ],
+  "excluded": [
+    {"domain": "shopee.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "lazada.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "tiki.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "sendo.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "websosanh.vn", "reason": "Trang so sánh giá, Khuy đã loại", "evidence_url": null}
+  ],
+  "not_reviewed": [
+    {"domain": "hacom.vn, anphatpc.com.vn, phucanh.vn, thinkpro.vn, laptop88.vn", "why": "Có trong note 29/11 (bảng 2.3, 2.4, 2.7) nhưng chưa có trong retailers.json; chưa xét trong lượt này"},
+    {"domain": "hungphuc.vn, bvtmobile.com, macvn.com.vn", "why": "Có offer nhóm computer trong offers.jsonl (6, 15, 4); chưa xét"}
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "category": "home",
+  "reviewed_on": "2026-12-01",
+  "reviewer": "Claude subagent, offline; Claude đề xuất, chưa duyệt",
+  "products_source": "dataset/products.txt, 15 dòng home (nồi chiên, máy lọc không khí, robot hút bụi, máy sấy tóc, nồi cơm, ấm siêu tốc, bàn ủi, máy lọc nước, camera, chảo, quạt)",
+  "refs_note": "Chưa mở trang mới nào cho nhóm này trong lượt 01/12 (không có trong danh sách tìm kiếm thật điều phối viên gửi; hết thời gian). Chỉ ghi id trong engine/src/momo_agent/retail/retailers.json và bằng chứng có bán nhóm này; bậc, verdict, robots, điều khoản xem ở retailers.json. Số offer lấy từ dataset/offers.jsonl (websosanh, crawl 29/11): 'tổng/khớp truy vấn'. Nhãn hãng trong retailers.json là của hãng điện thoại, máy tính, không phải hãng gia dụng (Philips, Sunhouse, Lock&Lock, Kangaroo chưa kiểm).",
+  "retailers_json_refs": [
+    {"id": "mediamart", "covers_evidence": "offers.jsonl: 6/6 offer nhóm home"},
+    {"id": "fptshop", "covers_evidence": "offers.jsonl: 3/3"},
+    {"id": "thegioididong", "covers_evidence": "offers.jsonl: 3/3"},
+    {"id": "nguyenkim", "covers_evidence": "offers.jsonl: 3/3"},
+    {"id": "hoanghamobile", "covers_evidence": "offers.jsonl: 1/1"},
+    {"id": "dienmayxanh", "covers_evidence": "note 29/11 bảng 2.3 ghi Điện Máy Xanh 'Chủ yếu là điện máy'; offers.jsonl không có offer dienmayxanh nhóm home"},
+    {"id": "xiaomi", "covers_evidence": "cửa hàng của hãng (máy lọc không khí, robot hút bụi, camera Xiaomi)"}
+  ],
+  "sites": [],
+  "excluded": [
+    {"domain": "shopee.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "lazada.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "tiki.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "sendo.vn", "reason": "Sàn TMĐT, xử lý ở phần khác của app (không xét ở đây)", "evidence_url": null},
+    {"domain": "websosanh.vn", "reason": "Trang so sánh giá, Khuy đã loại", "evidence_url": null}
+  ],
+  "not_reviewed": [
+    {"domain": "dienmaycholon.com, hc.com.vn, pico.vn", "why": "Có trong note 29/11 bảng 2.4 (bậc B, có pháp nhân) nhưng chưa có trong retailers.json; chưa đọc robots và điều khoản"},
+    {"domain": "(cửa hàng của hãng) sunhouse.com.vn, kangaroo.vn, philips (shop Việt Nam), locknlock, tefal, cuckoo", "why": "Hết thời gian"},
+    {"domain": "giadunggiatot.vn, giadungtongkho.com, giadungtaikho.com, dienmaydtc.vn", "why": "Nhiều offer nhóm home trong offers.jsonl (15, 11, 11, 9) nhưng là nhà bán nhỏ; chưa xét"}
+  ]
+}
