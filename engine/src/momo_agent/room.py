@@ -458,6 +458,12 @@ def _retail_checked_vi(info: dict | None) -> str | None:
     (hết hàng), FPT Shop (không có trang bán mẫu này)"); None when that source did not run."""
     said = evidence.retail_checked_vi(info)
     w = evidence.websearch_vi((info or {}).get("web_search"))
+    if (info or {}).get("mode") == "open":  # the open web search on sellers reviewed for this category (01/12)
+        if info.get("status") == "no_sellers":
+            return "Nhóm hàng này mình chưa có nơi bán nào được kiểm trước, nên chưa tìm thêm trên web."
+        if said:
+            return f"Mình cũng đã xem trang của các nơi bán đã kiểm trước: {said}" + (f" ({w})" if w else "") + "."
+        return f"Mình cũng đã {w}." if w else None
     return (f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {said}" + (f" ({w})" if w else "") + ".") if said else None
 
 

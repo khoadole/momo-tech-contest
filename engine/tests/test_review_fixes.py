@@ -131,3 +131,16 @@ def test_chain_rows_keep_no_rating_open_rows_carry_it(reviewed, monkeypatch):
     monkeypatch.setattr(pages, "read_page", lambda u, q, same, fetcher=None: {**page, "url": u})
     rows, _ = catalog.rows_for("x 500ml", "beauty", lambda q, n: True)
     assert (rows[0]["rating"], rows[0]["review_count"]) == (4.8, 120)
+
+
+# Real run 01/12 after the fix pass: Skin1004 searched the web, kept no reviewed seller, yet the reply said
+# "(bản thử mới quét 150 món)" as if nothing had been asked
+def test_not_found_reply_says_what_the_open_search_did(reviewed):
+    from momo_agent import room
+    open_none = {"status": "ok", "n": 0, "sites": {}, "mode": "open",
+                 "web_search": {"status": "ok", "results": 10, "kept": 0, "unknown": 9}}
+    said = room._retail_checked_vi(open_none)
+    assert said and "10 kết quả, chưa có trang nào của nơi bán đã kiểm" in said
+    open_read = {**open_none, "sites": {"cocolux": "no_product"}, "web_search": {**open_none["web_search"], "kept": 1}}
+    assert "Cocolux" in room._retail_checked_vi(open_read)
+    assert "chưa có nơi bán nào được kiểm" in room._retail_checked_vi({"status": "no_sellers", "n": 0, "mode": "open"})
