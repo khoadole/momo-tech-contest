@@ -164,3 +164,40 @@ unknown, "Hỏi rõ bảo hành" is added to what the user can check.
   does not search by price. This applies to the default question and to the one Claude writes.
 - Also from 01/12, not a decision: @taichinh's Claude text gets the same code check as @muasam's. Every money amount
   must be in the facts, and there is no "không ảnh hưởng" promise when a wallet check failed.
+
+## Trusted retailers for products outside the list (01/12, 14:00-14:40)
+
+**Why:** Khuy asked "iphone 12 mini" three ways and got "Chưa đủ dữ liệu" every time. Shopee and Lazada gave 104
+listings, all cases and spare parts, and no other seller was looked at. Khuy: searching only Shopee and Lazada is not
+enough, the bot must also look at the trusted retail sites.
+
+**What changed (`engine/src/momo_agent/retail/catalog.py`):**
+- `dataset/build_retail_catalog.py` saves every product link of each switched-on site's product sitemap to
+  `dataset/retail_catalog/<site>.txt.gz`. The run of 01/12 14:00 read 121.647 links from 6 sites in 191 requests.
+  ĐMX (and so TGDĐ) is not in it yet, see "Still open" below.
+- For a product outside the 150 items, the chat finds the matching links in those lists with no request (same rules as
+  `build_retail_map.py`). It then opens at most 2 pages per site, in parallel with Shopee and Lazada, through the same
+  PoliteFetcher and the same page gates (exact variant, price written on the page, in stock).
+- Links whose folder or first words name a repair, a spare part or a case are never opened, unless the user typed that
+  word. On 01/12, "/thay/man-hinh-...-iphone-12-mini" and "/op-lung/galaxy-s24-fe-mint" were the first links found.
+- The card's source step and the not-found reply name every chain and what its page said ("CellphoneS: hết hàng",
+  "MediaMart: trang không còn", "FPT Shop: không có trang bán mẫu này"). When nothing matches, the reason names them
+  too, so Claude's text says it.
+
+**Real run on machine 84 (01/12 14:09-14:40):**
+- "iphone 12 mini": still "Chưa đủ dữ liệu", now with evidence: CellphoneS out of stock, MediaMart page gone, Hoàng Hà
+  page without a product, no page at FPT Shop, Viettel Store, Phong Vũ.
+- "samsung galaxy s24 fe" (not in the list): FPT Shop page 12.490.000đ; "Cần kiểm thêm" because the listings name two
+  configurations.
+- "tai nghe airpods 4" unchanged ("Mua ngay", Hoàng Hà 2.990.000đ). 386 tests; chat scorer without a key 0,814.
+
+**Picked by Claude, not reviewed:** 2 pages per site per chat; the repair/part/case word list.
+
+**Still open:**
+- ĐMX link list: its sitemap is about 391 files, and the map run of 01/12 already read those files plus up to 150 ĐMX
+  pages. It is left for a later day (feasibility note: at most 500 requests per site per day). Command, from `engine/`:
+  `ENABLE_RETAIL_PAGES=1 uv run python ../dataset/build_retail_catalog.py dienmayxanh`.
+- Refreshing the lists: rerun the same command without a site name (about 3 minutes for the 6 sites). A link only says a
+  page existed then; prices are always read at chat time.
+- Used units: the bot keeps them apart from new ones (rule "tình trạng mới/cũ"). Whether to show "chỉ còn máy cũ" for a
+  product no chain sells new is Khuy's call.

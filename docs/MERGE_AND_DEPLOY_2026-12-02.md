@@ -1,6 +1,17 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
-## Trạng thái mới nhất (01/12, 13:40): chỉ còn một bản, web 3200 của Khoa
+## Cập nhật 01/12, 14:40: tìm thêm trên trang các chuỗi bán lẻ cho món ngoài danh sách
+
+- Máy 84, bản 3200/8200 của Khoa chạy `main` 6e20c9e: món ngoài 150 món giờ được tìm cả trên trang 6 chuỗi bán lẻ (danh
+  sách link lưu sẵn ở `dataset/retail_catalog/`), không chỉ Shopee và Lazada. Chi tiết: `docs/EVIDENCE_GATES.md`, mục
+  cuối.
+- Chỉ khởi động lại engine 8200 (tmux `momo-engine`); web không đổi nên không build lại. 386 test qua trên máy 84.
+- Thử qua 3200 từ laptop: "iphone 12 mini" vẫn "Chưa đủ dữ liệu" nhưng thẻ nêu từng chuỗi (CellphoneS hết hàng,
+  MediaMart không còn trang...); "samsung galaxy s24 fe" ra giá trang FPT Shop 12.490.000đ; "tai nghe airpods 4" không đổi;
+  e2e desktop và mobile đạt.
+- Bản thử 8201 dùng để kiểm trước đã tắt lại.
+
+## Trạng thái (01/12, 13:40): chỉ còn một bản, web 3200 của Khoa
 
 Khuy chốt 01/12: gộp hết vào bản của Khoa và chỉ chạy một bản. Trước đó tài liệu này ghi "không đụng bản 8200 của
 Khoa"; quy tắc đó không còn áp dụng.
