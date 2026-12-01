@@ -64,13 +64,15 @@ def washer(offers):
 
 def test_a_shop_with_an_abnormally_cheap_listing_is_not_trusted_for_its_copy():
     """Real answer 01/12: one shop listed FV1409S4M1 at 4.980.000đ (excluded) and at 6.497.857đ (chosen as best)."""
-    rest = [row(i, p, price_from="search_card") for i, p in enumerate((8_200_000, 8_300_000, 8_450_000, 8_590_000,
+    shop.FLAGGED_SHOPS.clear()
+    rest =[row(i, p, price_from="search_card") for i, p in enumerate((8_200_000, 8_300_000, 8_450_000, 8_590_000,
                                                                          8_700_000, 9_100_000), start=1)]
     cheap = row(20, 4_980_000, url="https://shopee.vn/may-giat-i.1895658971.1", price_from="search_card")
     copy = row(21, 6_497_857, url="https://shopee.vn/hang-new-may-giat-i.1895658971.2", price_from="search_card")
     card = shop.recommend(washer(rest + [cheap, copy]))
     assert card.best["price"] == 8_200_000
-    assert any(e["why"] == "cùng shop với một tin giá thấp bất thường" and e["price"] == 6_497_857 for e in card.excluded)
+    assert any(e["why"].startswith("cùng shop với một tin giá thấp bất thường") and e["price"] == 6_497_857
+               for e in card.excluded)
     trail = json.dumps(card.steps, ensure_ascii=False)
     assert "Cùng shop với tin giá thấp bất thường" in trail
     # an unknown shop is never called "nơi đáng tin", and a search-card price is not "read on the seller's page"
@@ -79,6 +81,23 @@ def test_a_shop_with_an_abnormally_cheap_listing_is_not_trusted_for_its_copy():
     assert "trang tìm kiếm của Shopee, bot chưa mở trang sản phẩm" in trail
     # a paused site is not "no listing"
     assert "Lazada đang tạm dừng, chưa so được giá ở đó." in card.caveats
+    # 12:35 the same day: the service no longer returned the cheap listing; the shop is still remembered
+    later = shop.recommend(washer(rest + [copy]))
+    assert later.best["price"] == 8_200_000
+    assert any(e["why"].startswith("cùng shop với một tin giá thấp bất thường (shop này rao 4.980.000đ lúc")
+               for e in later.excluded)
+    shop.FLAGGED_SHOPS.clear()
+    assert shop.recommend(washer(rest + [copy])).best["price"] == 6_497_857  # forgotten: nothing left to judge it by
+
+
+def test_taichinh_text_is_checked_like_muasams():
+    facts = json.dumps({"item_price": "15.490.000đ", "checks": [{"detail": "Thiếu 14.944.000đ tiền rảnh"}]},
+                       ensure_ascii=False)
+    made_up = {"headline": "Nên chờ, vì iPhone 15 vượt tiền rảnh khoảng 14,9 triệu đồng.", "points": []}
+    copied = {"headline": "Nên chờ: thiếu 14.944.000đ tiền rảnh cho món 15.490.000đ.", "points": []}
+    assert not room._finance_text_ok(made_up, facts, True) and room._finance_text_ok(copied, facts, True)
+    promise = {"headline": "Bạn sẽ đủ tiền mà không ảnh hưởng quỹ khẩn cấp.", "points": []}
+    assert not room._finance_text_ok(promise, facts, True) and room._finance_text_ok(promise, facts, False)
 
 
 def test_lowest_confirmed_price_says_within_which_seller_group():

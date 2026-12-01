@@ -7,9 +7,11 @@ import json
 import os
 import re
 import statistics
+import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
@@ -709,6 +711,21 @@ GROUP_VI = {2: "nơi bán chính hãng", 1: "nơi bán uy tín", 0: "nơi bán c
 REVIEW_SOURCES = ("tiki", "shopee", "lazada")  # the only sources whose reviews the bot reads
 
 
+# Shopee shops seen listing a product abnormally cheap, kept 24 hours in this process: the price service does not
+# return the same listings every time (real test 01/12: at 11:22 the 4.980.000đ washer of shop 1895658971 was in the
+# answer and its 6.497.857đ copy was set aside; at 12:35 the cheap one was gone and the copy became the best price).
+# {(query, shop id): {"price": the abnormal price, "at": ISO time}}
+FLAGGED_SHOPS: dict[tuple[str, str], dict] = {}
+FLAG_TTL_S = 24 * 3600
+
+
+def _flagged_shops(query: str) -> dict[str, dict]:
+    now = time.time()
+    for k in [k for k, v in FLAGGED_SHOPS.items() if now - v["ts"] > FLAG_TTL_S]:
+        del FLAGGED_SHOPS[k]
+    return {s: v for (q, s), v in FLAGGED_SHOPS.items() if q == query}
+
+
 def shopee_shop(url: str | None) -> str | None:
     ids = market_ids(url)
     return ids[1] if ids and ids[0] == "shopee" else None
@@ -765,14 +782,21 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     # retest 01/12: the shop whose 4.980.000đ washer was excluded also had a 6.497.857đ copy, exactly half the list
     # price with no sales, and that copy became the "best price"). Keyed by the shop id in the link; official stores
     # are exempt, since their junk row is usually a mis-matched accessory, not a copycat.
-    junk_shops = {k for r in junk if not r["official"] and (k := shopee_shop(r.get("url")))}
-    same_shop = [r for r in same if r not in junk and not r["official"] and shopee_shop(r.get("url")) in junk_shops]
+    now_iso = datetime.now().isoformat(timespec="minutes")
+    for r in junk:  # remembered for later answers of this product, which may no longer carry the cheap listing
+        if not r["official"] and (k := shopee_shop(r.get("url"))):
+            FLAGGED_SHOPS[(q, k)] = {"price": r["price"], "at": now_iso, "ts": time.time()}
+    earlier = _flagged_shops(q)
+    same_shop = [r for r in same if r not in junk and not r["official"] and shopee_shop(r.get("url")) in earlier]
     for r in same_shop:
         r["price_flag"] = "cùng shop với tin giá thấp bất thường"
+        seen = earlier[shopee_shop(r.get("url"))]
+        r["flag_note"] = f"shop này rao {_vnd(seen['price'])} lúc {seen['at'][11:16]} {seen['at'][8:10]}/{seen['at'][5:7]}"
     card.excluded = ([{"name": r["name"], "seller": r["seller"], "price": r["price"],
                        "why": "giá thấp bất thường (nghi hàng giả/phụ kiện/cũ)"} for r in junk]
                      + [{"name": r["name"], "seller": r["seller"], "price": r["price"],
-                         "why": "cùng shop với một tin giá thấp bất thường"} for r in same_shop] + card.excluded)
+                         "why": f"cùng shop với một tin giá thấp bất thường ({r['flag_note']})"} for r in same_shop]
+                     + card.excluded)
     junk += same_shop
     same = [r for r in same if r not in junk]
     card.steps.append(evidence.match_step(q, rows, same, junk))

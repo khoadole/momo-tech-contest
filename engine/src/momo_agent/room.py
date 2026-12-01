@@ -59,9 +59,15 @@ def _brief(offers: list[dict]) -> list[dict]:
 
 def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: str | None = None,
          transcript: list[dict] | None = None) -> dict:
-    """llm.say with the request's question and working memory filled in. @muasam's text always gets the money check."""
+    """llm.say with the request's question and working memory filled in. Every text Claude writes for either agent gets
+    a code check (a failed check falls back to the rule-written text): @muasam's the money check, @taichinh's the
+    money check plus no "won't affect" claim when a wallet check failed."""
     facts_json = json.dumps(facts, ensure_ascii=False, default=str)
-    check = (lambda m: _money_ok(m, facts_json)) if agent == "advisor" else None
+    if agent == "advisor":
+        check = lambda m: _money_ok(m, facts_json)  # noqa: E731
+    else:
+        failed = any(not c.get("passed") for c in facts.get("checks", []))
+        check = lambda m: _finance_text_ok(m, facts_json, failed)  # noqa: E731
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
                    session_memory=_session_memory_view(ctx.session), check=check)
 
@@ -161,6 +167,20 @@ def _money_ok(msg: dict, facts_json: str) -> bool:
     if any(p in shop.fold(raw) for p in NEVER_SAY):
         return False
     return all(m.group(0).replace(" ", "") in facts_json.replace(" ", "") for m in MONEY.finditer(raw))
+
+
+# "không ảnh hưởng (quỹ, mục tiêu...)", "an toàn cho ví": promises a wallet check that failed cannot back
+FIN_NO_HARM = re.compile(r"khong (lam )?anh huong|khong sao ca|an toan cho vi|hoan toan du tien")
+
+
+def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool) -> bool:
+    """@taichinh's text: every money amount copied from the facts (real retest 01/12: "vượt tiền rảnh khoảng 14,9 triệu"
+    was a sum Claude made up; an earlier one said "bạn sẽ đủ tiền mà không ảnh hưởng quỹ khẩn cấp" while the goal-delay
+    check had failed), and no "won't affect" promise when any wallet check failed."""
+    if not _money_ok(msg, facts_json):
+        return False
+    text = shop.fold(" ".join([msg.get("headline", ""), *msg.get("points", [])]))
+    return not (any_check_failed and FIN_NO_HARM.search(text))
 
 
 def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool) -> bool:
