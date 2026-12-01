@@ -71,6 +71,9 @@ OUT_OF_REACH_MONTHS = 12
 LOW_PRICE_ANY = 0.5         # < 50% of median: refill/accessory/mis-match, even from an official store
 LOW_PRICE_UNOFFICIAL = 0.7  # < 70% of median from a non-official seller: likely fake/used
 TRUSTED_SELLER = 40         # seller_trust at or above this ranks above unknown sellers
+# A confirmed price this much under the chosen one, at a less trusted seller, is said in the card's caveats (it was
+# only in the evidence trail). Picked by Claude 01/12 evening after Khuy's Soundcore retest; not yet checked by Khuy.
+LOWER_PRICE_NOTE = 0.15
 
 # Evidence gates of the shopping verdict (evidence.py, shop.recommend). "Mua ngay" needs every gate passed; a gate
 # that has too little evidence gives "Cần kiểm thêm" and says which evidence is missing.
@@ -93,7 +96,13 @@ OTHER_SHOP_TRUST = 70       # the user's link seller scores under this while a t
 # Price bands for alternatives (fractions of the search cap), so a swap stays a real option, not a toy-tier item.
 ALT_MIN_SHARE_OF_SAFE = 0.25  # alternatives within safe_to_spend must cost at least 25% of it
 ALT_FALLBACK_CAP_SHARE = 0.5  # nothing fits the cash on hand: look at items at most half the original price
-ALT_WIDE_MIN_SHARE = 0.1      # wide searches (fallback, "rẻ hơn" follow-up): anything above 10% of the cap
+ALT_WIDE_MIN_SHARE = 0.1      # wide fallback search (nothing fits the cash): anything above 10% of the cap
+# "Tìm mẫu rẻ hơn": from half the current product's price (proposed by Claude in the self-review of 01/12 evening,
+# Khuy said "fix lại các logic trên"). Before, 10% of the cap gave 245k earbuds for a 2.4tr ANC pair.
+ALT_CHEAPER_MIN_SHARE = 0.5
+# A live "rẻ hơn" listing needs this many sales unless an official store sells it: Shopee search cards carry no shop
+# name, so sales are the only sign that many buyers got the item (picked by Claude 01/12 evening, not yet checked).
+ALT_MIN_SOLD = 100
 
 
 # ---------- rule-based routing vocabulary (accent-folded; fallback when the LLM can't say) ----------

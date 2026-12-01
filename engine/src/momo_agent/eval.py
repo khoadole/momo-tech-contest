@@ -50,6 +50,9 @@ def _outcome(msgs: list[dict], had_context: bool) -> str:
         return "not_found"
     if any("card" in m for m in msgs):
         return "follow_advisor" if had_context and agents == ["advisor"] else "product"
+    # "sao lại loại tin 99k": since 01/12 evening @muasam answers with the listings at that price instead of the card
+    if had_context and agents == ["advisor"] and msgs[0].get("listings"):
+        return "follow_advisor"
     if agents == ["finance"]:
         return "follow_finance" if had_context else "wallet"
     if agents == ["advisor"] and "?" in head:

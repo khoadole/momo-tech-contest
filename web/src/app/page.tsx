@@ -8,7 +8,7 @@ type StepStatus = "pass" | "warn" | "fail" | "skip";
 type Step = { key: string; title: string; status: StepStatus; summary: string; evidence: Evidence[]; rule?: string };
 type Card = {
   final_verdict: string; final_verdict_vi: string; query: string; confidence: string; best: Offer | null;
-  offers: Offer[]; excluded: { name: string; seller: string; price: number; why: string }[];
+  offers: Offer[]; excluded: { name: string; seller: string; price: number; why: string; url?: string | null }[];
   reasons: string[]; caveats: string[]; fetched_at?: string;
   steps?: Step[]; missing?: string[]; next_checks?: string[];
   coverage: Record<string, { status: string; n?: number; stale_from?: string }>;
@@ -45,6 +45,7 @@ type Msg = {
   card?: Card;
   finance?: Finance;
   alternatives?: Alternative[];
+  listings?: Listing[];  // the listings at a price the user asked about (engine room._handle_listing_question)
   max_budget?: number | null;
   wallet_ok?: boolean | null;  // true: passed @taichinh's wallet check; false: none did (cheaper, still not fitting)
 };
@@ -62,7 +63,9 @@ type WalletForm = {
   goal: { name: string; target: number; saved: number; monthly: number };
   wants_spent: number; envelopes?: Record<string, EnvelopeItem>; default_strategy: StrategyId;
 };
-type Alternative = { query: string; name: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
+type Listing = { name: string; label: string; price: number; seller: string; url?: string | null; kept: boolean; why: string };
+// label: the listing's name made short by the engine (shop.display_name); query: what a click asks the bot for
+type Alternative = { query: string; name: string; label?: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
 type About = {
   product: string; why_use: string[];
   data: { summary: string; per_source: Record<string, number>; notes: string[] };
@@ -1684,7 +1687,33 @@ function Message({
           <AlternativesBox alternatives={m.alternatives} maxBudget={m.max_budget} walletOk={m.wallet_ok} onPick={onPick}
             disabled={disabled} />
         )}
+        {m.listings && m.listings.length > 0 && <ListingsBox listings={m.listings} />}
       </div>
+    </div>
+  );
+}
+
+/** The listings at a price the user asked about, by name, with the bot's reading and a link to check them. */
+function ListingsBox({ listings }: { listings: Listing[] }) {
+  return (
+    <div className="mt-3 rounded-[var(--radius-card)] border border-rule bg-paper-2 px-3.5 py-3 text-xs">
+      <ul className="flex flex-col gap-2">
+        {listings.map((x, i) => (
+          <li key={i} className="flex items-start justify-between gap-2 text-ink-2">
+            <span className="min-w-0">
+              <span className="block truncate font-medium text-ink" title={x.name}>{x.label}</span>
+              <span className="block text-ink-3">
+                <span className="tnum">{vnd(x.price)}</span> · {x.seller} ·{" "}
+                <span className={x.kept ? "text-good" : "text-bad"}>{x.why}</span>
+              </span>
+            </span>
+            {x.url && (
+              <a href={x.url} target="_blank" rel="noopener noreferrer"
+                className="shrink-0 text-ink-2 underline decoration-rule underline-offset-4 hover:decoration-ink-2">Xem</a>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1723,7 +1752,7 @@ function AlternativesBox({
               className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left transition-colors duration-150 hover:bg-paper-3 disabled:opacity-50"
             >
               <span className="min-w-0 truncate font-medium text-ink group-hover:underline group-hover:decoration-rule group-hover:underline-offset-4">
-                {alt.query}
+                {alt.label || alt.query}
               </span>
               <span className="shrink-0 text-ink-3">· {alt.seller}</span>
             </button>
@@ -1833,19 +1862,38 @@ function DecisionCard({ c }: { c: Card }) {
           <tbody>
             {c.offers.map((o, i) => (
               <tr key={i} className="border-t border-rule">
-                <td className="truncate py-1.5" title={o.name}>{o.seller}{o.price_flag && <span className="ml-1 text-xs text-bad">· {o.price_flag}</span>}</td>
+                <td className="truncate py-1.5" title={o.name}>
+                  {o.url
+                    ? <a href={o.url} target="_blank" rel="noopener noreferrer" className="underline decoration-rule underline-offset-4 hover:decoration-ink-2">{o.seller}</a>
+                    : o.seller}
+                  {o.price_flag && <span className="ml-1 text-xs text-bad">· {o.price_flag}</span>}
+                </td>
                 <td className="py-1.5 text-right">{vnd(o.price)}{o.price_is_reference && <span className="text-ink-3">*</span>}</td>
                 <td className="py-1.5 text-right text-ink-2">{o.trust}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="mt-2 text-xs text-ink-3">* giá thấy qua trang so sánh, chưa xác nhận trên trang người bán.</p>
+        {/* the footnote only when a row carries the star (it showed under every table before 01/12 evening) */}
+        {c.offers.some((o) => o.price_is_reference) && (
+          <p className="mt-2 text-xs text-ink-3">* giá thấy qua trang so sánh, chưa xác nhận trên trang người bán.</p>
+        )}
         {c.excluded.length > 0 && (
           <>
             <p className="mt-4 text-xs font-medium text-ink">Đã loại {c.excluded.length} tin</p>
-            <ul className="mt-1 flex flex-col gap-1 text-xs text-ink-3">
-              {c.excluded.map((x, i) => <li key={i} className="truncate" title={x.name}><span className="tnum">{vnd(x.price)}</span> · {x.seller} · {x.why}</li>)}
+            <ul className="mt-1 flex flex-col gap-1.5 text-xs text-ink-3">
+              {c.excluded.map((x, i) => (
+                <li key={i} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0">
+                    <span className="block truncate text-ink-2" title={x.name}>{x.name}</span>
+                    <span className="block"><span className="tnum">{vnd(x.price)}</span> · {x.seller} · {x.why}</span>
+                  </span>
+                  {x.url && (
+                    <a href={x.url} target="_blank" rel="noopener noreferrer"
+                      className="shrink-0 underline decoration-rule underline-offset-4 hover:decoration-ink-2">Xem</a>
+                  )}
+                </li>
+              ))}
             </ul>
           </>
         )}

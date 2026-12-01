@@ -393,11 +393,14 @@ def test_cheaper_same_type_live_rows():
         row("Combo 2 Sữa rửa mặt Simple 150ml", 120_000, "90k+ sold"),                # not one unit
         row("Sữa rửa mặt Senka Perfect Whip 120g", 86_000, "20k+ sold"),
         row("Sữa rửa mặt Senka Perfect Whip Acne 100g", 80_000, "1k sold"),           # same brand again
-        row("Sữa rửa mặt Hada Labo Advanced Nourish 80g", 74_000, "100k+ sold", "lazada"),
+        row("Sữa rửa mặt Hada Labo Advanced Nourish 80g", 94_000, "100k+ sold", "lazada"),
         row("Sữa rửa mặt Pond's Age Miracle 100g", 400_000, "5k sold"),              # dearer
+        row("Sữa rửa mặt Hatomugi 130g", 45_000, "200k+ sold"),                      # under half the price
     ]
-    alts = shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 328_999)
+    # 01/12 evening: the band starts at half the current price (was 10% of the cap: 245k earbuds for a 2.4tr pair)
+    alts = shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 159_999, current_price=160_000)
     assert [(a["name"][:22], a["seller"]) for a in alts] == [("Sữa rửa mặt Hada Labo ", "Lazada"),
                                                              ("Sữa rửa mặt Senka Perf", "Shopee")]
-    assert shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 328_999, ["senka"])[1:] == []
+    assert shop.cheaper_same_type(rows, "sữa rửa mặt", "sua rua mat cerave 236ml", 159_999, ["senka"],
+                                  current_price=160_000)[1:] == []
     assert shop.sold_count("300k+ sold") == 300_000 and shop.sold_count("Đã bán 1,4k") == 1_400

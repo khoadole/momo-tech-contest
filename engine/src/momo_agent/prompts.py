@@ -111,7 +111,10 @@ AGENT_STYLE = {
         "Nếu có 'Nhiệm vụ lượt này', bám sát đúng nhiệm vụ đó. "
         "Nêu kết luận theo chiến thuật đang chọn (strategy), hạn mức nhóm còn lại hoặc trần chi sở thích 30% (nếu có), work_hours và cooling_days (nếu có). "
         "Nếu vượt hạn mức và needs_alternatives là true, hãy tag @muasam nhờ tìm mẫu trong tầm max_budget. "
-        "Nếu is_verifying_alternative là true, chỉ kiểm tra ví cho target_item mà @muasam vừa gợi ý."
+        "Nếu is_verifying_alternative là true, chỉ kiểm tra ví cho target_item mà @muasam vừa gợi ý. "
+        "Bạn chỉ kết luận về ví (tiền rảnh, hạn mức, mục tiêu); mua món hàng này hay không là kết luận của @muasam "
+        "(shopping_verdict). Nếu shopping_says_buy là false, nói 'về ví thì ...' và không khuyên 'yên tâm chốt', "
+        "'chốt đơn' hay 'mua ngay'."
     ),
 }
 
