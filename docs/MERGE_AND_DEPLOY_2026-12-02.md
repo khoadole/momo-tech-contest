@@ -1,7 +1,28 @@
-# Gộp nhánh huy/bang-chung và chạy trên máy 84 (chuẩn bị 01/12, chờ Khuy cho phép)
+# Gộp nhánh huy/bang-chung và chạy trên máy 84
+
+## Trạng thái (01/12, 08:10, Khuy cho phép gộp, đẩy và chạy)
+
+- `main` trên GitHub: e589df6 lên edf67ed (fast-forward), nhánh `huy/bang-chung` cũng đã đẩy.
+- Máy 84, bản thử của Khuy `~/Documents/huy.khanh/momo-tech-contest` ở edf67ed: engine cổng 8201 (tmux `huy-engine`),
+  web cổng 3201 (tmux `huy-web`). Script chạy ở `~/Documents/huy.khanh/momo-run/`. Engine đọc key Anthropic thẳng từ
+  `engine/.env` của Khoa (không chép); cấu hình giá trực tiếp ở `momo-run/live.env` (quyền 600).
+- Đã kiểm: 300 test trên máy 84; 4 câu ví dụ qua cổng 3201 với Claude Haiku thật (12 lần gọi, 0 câu mẫu, 0 lời bị
+  chặn); `web/e2e/flow.py` từ laptop qua đường hầm SSH: desktop và mobile đạt.
+- Bản 8200 của Khoa không đụng. Khoa vẫn còn sửa chưa commit ở 6 file, trong đó `room.py` và `shop.py`: Khoa tự gộp.
+- **Giá trực tiếp đang tắt.** Điều kiện Khuy đặt (lô cào đã dừng, Shopee đã qua captcha) chưa đạt lúc 08:03: tmux
+  `huy-batch-shopee` và `huy-batch-lazada` còn chạy, Lazada báo captcha từ 02:02. Khi đủ điều kiện, bật bằng:
+
+```bash
+sed -i 's/^ENABLE_LIVE_PRICES=0/ENABLE_LIVE_PRICES=1/' ~/Documents/huy.khanh/momo-run/live.env
+tmux kill-session -t huy-engine; tmux new -d -s huy-engine ~/Documents/huy.khanh/momo-run/engine-8201.sh
+curl -s http://127.0.0.1:8201/api/about | grep -o "hỏi trực tiếp"   # in ra một dòng là đã bật
+```
+
+Các mục dưới là các bước đã chuẩn bị trước đó, giữ lại để chạy lại khi cần.
+
+## Chuẩn bị (01/12)
 
 Nhánh `huy/bang-chung` đi từ `main` e589df6 và `main` trên GitHub chưa đổi từ đó, nên gộp được kiểu fast-forward.
-Chưa bước nào dưới đây được chạy: chỉ chạy khi Khuy đồng ý.
 
 ## 1. Gộp trên laptop
 
