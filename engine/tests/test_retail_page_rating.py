@@ -24,7 +24,7 @@ def test_rating_on_the_page_reaches_the_offer_row(monkeypatch):
     page = _read(monkeypatch, _page_with_rating(4.8, 120))
     assert page["status"] == "ok" and (page["rating"], page["review_count"]) == (4.8, 120)
     site = _site_from({"id": "hoanghamobile", "hosts": ["hoanghamobile.com"], "verdict": "use_for_price"})
-    row = pages.offer_row(site, "sony wh-1000xm5", None, page, live=True)
+    row = pages.offer_row(site, "sony wh-1000xm5", None, page, live=True, with_rating=True)
     assert (row["rating"], row["review_count"]) == (4.8, 120)
 
 

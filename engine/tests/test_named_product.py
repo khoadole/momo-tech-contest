@@ -24,6 +24,15 @@ KHUY = "Nước tẩy trang bí đao Cocoon tẩy sạch makeup & giảm dầu 5
     ("kem chống nắng skin1004 madagascar centella air fit suncream 50ml",
      "SKIN1004 Madagascar Centella Tone Brightening Tone-Up Sunscreen 50ml", False),
     ("tã quần bobby size L 68 miếng", "Bỉm tã quần Bobby size L 68 miếng (9-13kg)", True),
+    # final review 01/12: other product types of the same line and bundles must fail, the short right title must pass
+    (KHUY, "Sữa rửa mặt bí đao Cocoon giảm dầu 500ml", False),
+    (KHUY, "Gel rửa mặt bí đao Cocoon 500ml", False),
+    (KHUY, "Nước bí đao cân bằng da Cocoon 500ml", False),
+    (KHUY, "Bộ đôi Nước tẩy trang bí đao Cocoon 500ml", False),
+    (KHUY, "Nước tẩy trang bí đao Cocoon 500ml x2", False),
+    (KHUY, "Nước tẩy trang Cocoon 500ml", False),                      # no product line on the page
+    (KHUY, "Nước tẩy trang Bí Đao Cocoon 500ml", True),
+    (KHUY, "Nước tẩy trang bí đao Cocoon 500ml tặng bông tẩy trang", True),  # a free gift is still this product
 ])
 def test_page_is_named_product(anchor, name, ok):
     assert shop.page_is_named_product(shop.product_words(anchor), name) is ok

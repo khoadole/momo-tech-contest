@@ -148,8 +148,12 @@ def _load_map(path: str) -> dict[str, list[dict]]:
     return out
 
 
-def offer_row(site: Site, query: str, category: Optional[str], page: dict, live: bool) -> dict:
-    """Same fields as the dataset offers (shop.crawl), source = the site id."""
+def offer_row(site: Site, query: str, category: Optional[str], page: dict, live: bool,
+              with_rating: bool = False) -> dict:
+    """Same fields as the dataset offers (shop.crawl), source = the site id. with_rating: the page's own rating goes
+    on the row (reviewed sellers of the open search only; the chains' rows stay as before 01/12, so the card's review
+    gates judge them as they did, final review 01/12)."""
+    with_rating = with_rating and live
     seller = SELLER.get(site.id, site.hosts[0])
     when = page.get("fetched_at") or page.get("checked_at")
     w = page.get("warranty") if live else None  # warranty only from a page read now, with the current sentence rules
@@ -158,8 +162,8 @@ def offer_row(site: Site, query: str, category: Optional[str], page: dict, live:
     return {
         "query_idx": -1, "category": category, "query": query, "source": site.id, "id": f"{site.id}:{page['url']}",
         "name": page.get("name") or query, "price": page["price"], "list_price": page.get("list_price"),
-        "seller": seller, "brand": None, "rating": page.get("rating") if live else None,
-        "review_count": page.get("review_count") if live else None, "sold": None, "official": True,
+        "seller": seller, "brand": None, "rating": page.get("rating") if with_rating else None,
+        "review_count": page.get("review_count") if with_rating else None, "sold": None, "official": True,
         **({"warranty_policy": policy} if policy else {}),
         "authentic": None, "url": page["url"], "fetched_at": when, "relevant": True, "price_is_reference": False,
         "price_from": "retailer_page" if live else "retailer_page_earlier", "stock": page.get("availability"),

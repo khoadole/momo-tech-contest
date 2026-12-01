@@ -30,7 +30,7 @@ def reviewed(tmp_path, monkeypatch):
     monkeypatch.setenv("SELLER_CANDIDATES_PATH", str(tmp_path / "queue.jsonl"))
     sellers.reset()
     websearch.reset()
-    _on(monkeypatch, "cellphones")
+    _on(monkeypatch)  # no RETAILER_SITES list: it would switch the reviewed sellers off (final review 01/12)
     yield tmp_path
     sellers.reset()
     websearch.reset()

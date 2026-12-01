@@ -77,6 +77,9 @@ def _load(path: str) -> dict[str, tuple[Site, ...]]:
         except (OSError, ValueError) as e:
             log.warning("seller review file %s skipped: %s", f.name, type(e).__name__)
             continue
+        if not isinstance(data, dict) or not isinstance(data.get("sites") or [], list):
+            log.warning("seller review file %s is not {category, sites: [...]}; skipped", f.name)
+            continue
         category = str(data.get("category") or f.stem)
         if category not in CATEGORIES:
             log.warning("seller review file %s names an unknown category %r; skipped", f.name, category)
@@ -85,8 +88,9 @@ def _load(path: str) -> dict[str, tuple[Site, ...]]:
         for d in data.get("sites") or []:
             try:
                 site = _site(d, retailers) if isinstance(d, dict) else None
-            except (KeyError, ValueError, TypeError) as e:
-                log.warning("seller %r in %s skipped: %s", d.get("id") if isinstance(d, dict) else d, f.name, e)
+            except Exception as e:  # noqa: BLE001  (any wrong shape: that seller is skipped, the chains keep working)
+                log.warning("seller %r in %s skipped: %s", d.get("id") if isinstance(d, dict) else d, f.name,
+                            type(e).__name__)
                 continue
             if site is not None and all(s.id != site.id for s in sites):
                 sites.append(site)
@@ -122,16 +126,19 @@ def fetch_config() -> RetailerConfig:
 def _policies(path: str) -> dict[str, dict]:
     """{seller id: {"url", "quote"}} of the return / warranty policy each usable reviewed seller has."""
     out: dict[str, dict] = {}
+    usable = {s.id for group in _load(path).values() for s in group}  # only sellers the loader accepted
     root = Path(path)
     for f in sorted(root.glob("*.json")) if root.is_dir() else []:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            entries = data.get("sites") or [] if isinstance(data, dict) else []
+        except (OSError, ValueError, AttributeError):
             continue
-        for d in data.get("sites") or []:
-            p = d.get("warranty_policy") if isinstance(d, dict) and d.get("verdict") == USE else None
+        for d in entries if isinstance(entries, list) else []:
+            sid = str(d.get("id", "")).strip().lower() if isinstance(d, dict) else ""
+            p = d.get("warranty_policy") if sid in usable else None
             if isinstance(p, dict) and p.get("url"):
-                out.setdefault(str(d.get("id", "")).strip().lower(), {"url": p["url"], "quote": p.get("quote")})
+                out.setdefault(sid, {"url": p["url"], "quote": p.get("quote")})
     return out
 
 

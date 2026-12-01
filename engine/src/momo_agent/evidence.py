@@ -60,6 +60,7 @@ SOURCE_STATUS_VI = {
     "error": "lỗi khi đọc",
     "blocked_use_reference_price": "không đọc trực tiếp được",
     "blocked_captcha": "bị chặn bằng captcha",
+    "no_sellers": "chưa có nơi bán nào được kiểm cho nhóm hàng này",
 }
 
 
@@ -73,6 +74,11 @@ def star(x) -> str:
 
 
 def source_vi(source: str | None) -> str:
+    if source and source not in SOURCE_VI:  # a seller reviewed offline for the open web search (01/12): its name
+        from .retail import sellers
+        site = sellers.fetch_config().site(source)
+        if site is not None and site.name:
+            return site.name
     return SOURCE_VI.get(source or "", source or "nguồn không rõ")
 
 
@@ -210,6 +216,8 @@ def sources_step(data: dict) -> dict:
                               f"{st[len(st.split(' ')[0]):]}" for s, st in info["sites"].items())
             if w := websearch_vi(info.get("web_search")):
                 value += f" ({w})"
+        elif src == "retail" and info.get("mode") == "open" and status == "ok":  # open search, no page was read
+            value = websearch_vi(info.get("web_search")) or "đã tìm trên web, chưa đọc được trang nào"
         elif status in ("ok", "stale") and n:
             ok_names.append(f"{source_vi(src)} {n}")
             value = f"{n} tin bán" + (f" ({label})" if status != "ok" else "")

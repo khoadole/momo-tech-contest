@@ -134,7 +134,7 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
 
 
 def _read(todo: list[tuple[Site, list[str]]], query: str, category: Optional[str], same: Callable[[str, str], bool],
-          sites: dict[str, str]) -> list[dict]:
+          sites: dict[str, str], with_rating: bool = False) -> list[dict]:
     """Read each site's pages in parallel (one thread per site, stop at the first page that settles it) within
     LIVE_TIMEOUT_S; the page status of each site goes into `sites`, the offer rows of the "ok" pages are returned."""
     def one(urls: list[str]) -> dict:
@@ -155,23 +155,27 @@ def _read(todo: list[tuple[Site, list[str]]], query: str, category: Optional[str
             page = {"status": "timeout"}
         sites[site.id] = page["status"]
         if page["status"] == "ok":
-            rows.append(pages.offer_row(site, query, category, page, live=True))
+            rows.append(pages.offer_row(site, query, category, page, live=True, with_rating=with_rating))
     return rows
 
 
 def _open_rows(query: str, category: str, same: Callable[[str, str], bool]) -> tuple[list[dict], dict]:
     """The open path (Khuy 01/12, A+B), for the non-tech categories: one open web search, the top result URLs kept
     only when a seller reviewed for `category` (sellers.py) owns them, at most PAGES_PER_SITE pages per seller; hosts
-    nobody reviewed go to the review queue (candidates.py), never to the card. Only a tier A seller counts as
-    "official" (brand store, listed by the brand, or audited national chain). Status: {"status", "n", "sites",
-    "web_search": {..., "kept": urls kept, "unknown": unreviewed hosts}, "mode": "open"}."""
-    if not sellers.sites_for(category):
+    nobody reviewed go to the review queue (candidates.py), never to the card. A tier A seller counts as "official"
+    (brand store, listed by the brand, or audited national chain), a tier B one as a trusted seller (`reviewed_tier`,
+    shop.seller_trust). Only sellers the fetcher may open count (RETAILER_SITES can switch them off): with none, no
+    paid search. Status: {"status", "n", "sites", "web_search": {..., "kept": urls kept, "unknown": unreviewed
+    hosts}, "mode": "open"}."""
+    cfg = sellers.fetch_config()
+    usable = [s for s in sellers.sites_for(category) if cfg.is_enabled(s)]
+    if not usable:
         return [], {"status": "no_sellers", "n": 0, "mode": "open"}  # no paid search when nothing could be kept
     links, w_status = websearch.search_open(query)
     by_site: dict[str, tuple[Site, list[str]]] = {}
     unknown: list[str] = []
     for url in links:
-        site = sellers.site_for(url, category)
+        site = next((s for s in usable if s.owns(url)), None)
         if site is not None:
             urls = by_site.setdefault(site.id, (site, []))[1]
             if len(urls) < PAGES_PER_SITE:
@@ -184,8 +188,9 @@ def _open_rows(query: str, category: str, same: Callable[[str, str], bool]) -> t
         review_queue.record(host, category, query)
     web = {**w_status, "kept": sum(len(u) for _, u in by_site.values()), "unknown": len(unknown)}
     sites: dict[str, str] = {}
-    rows = _read(list(by_site.values()), query, category, same, sites)
+    rows = _read(list(by_site.values()), query, category, same, sites, with_rating=True)
     tier = {s.id: s.tier for s, _ in by_site.values()}
     for r in rows:
         r["official"] = str(tier.get(r["source"], "")).startswith("A")
+        r["reviewed_tier"] = tier.get(r["source"])
     return rows, {"status": "ok", "n": len(rows), "sites": sites, "web_search": web, "mode": "open"}

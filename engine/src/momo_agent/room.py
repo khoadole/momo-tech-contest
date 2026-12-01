@@ -133,11 +133,14 @@ def _retail_lookup_ok(query: str | None, category: str | None = None) -> bool:
                                                   or category in sellers.NON_TECH)
 
 
-def _only_named(data: dict, narrow: str | None) -> dict:
-    """`data` with only the offers that are the narrower typed product (shop.page_is_named_product), when there is one."""
+def _only_named(data: dict, narrow: str | None, keep_all_if_none: bool = True) -> dict:
+    """`data` with only the offers that are the typed product (shop.page_is_named_product), when there is one.
+    keep_all_if_none: a dataset product keeps all its offers when none passes, so narrowing never empties a card that
+    had offers before (final review 01/12); an off-list product's marketplace rows are filtered strictly."""
     if not narrow:
         return data
-    return {**data, "offers": [o for o in data["offers"] if shop.page_is_named_product(narrow, o.get("name") or "")]}
+    kept = [o for o in data["offers"] if shop.page_is_named_product(narrow, o.get("name") or "")]
+    return data if not kept and keep_all_if_none else {**data, "offers": kept}
 
 
 def _narrowed(typed: str | None, query: str | None) -> str | None:
@@ -146,10 +149,15 @@ def _narrowed(typed: str | None, query: str | None) -> str | None:
     whose 52 offers mix lines and sizes (01/12). None when the typed words add nothing."""
     if not typed or not query or query not in shop.all_queries():
         return None
-    if shop.crawl(query).get("category") not in sellers.NON_TECH:
+    data = shop.crawl(query)
+    if data.get("category") not in sellers.NON_TECH:
         return None
     extra = set(shop.tokens(typed)) - set(shop.tokens(query)) - shop.STOP
-    return typed if extra else None
+    # only when some offer of the dataset product is that narrower product: "nước tẩy trang cocoon 140ml" or "tã
+    # bobby giá rẻ" matched none of the 52 / 50 offers and emptied the card (final review 01/12)
+    if not extra or not any(shop.page_is_named_product(typed, o.get("name") or "") for o in data["offers"]):
+        return None
+    return typed
 
 
 def with_retail(query: str, data: dict) -> dict:
@@ -966,6 +974,8 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             else:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
+                if cat in sellers.NON_TECH and not link:  # no model number to pin it: the same-product rule does
+                    data = _only_named(data, query, keep_all_if_none=False)  # (combos, other lines and sizes out)
                 if _retail_lookup_ok(query, cat):  # off-list: the trusted retailers count as much as Shopee and Lazada
                     fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query, cat)
                     data, merged = (yield from _merge_retail(data, fut)), True

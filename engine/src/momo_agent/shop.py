@@ -140,7 +140,9 @@ def attrs(name: str, url: str | None = None) -> Attrs:
     edition = {w for prev, w, nxt in zip(t, t[1:], t[2:] + [""], strict=False) if w in SUFFIX and any(c.isdigit() for c in prev)
                and not (w == "active" and nxt in ("noise", "anc"))}
     return Attrs(model=model - edition, digits={x for x in model if any(c.isdigit() for c in x) and x not in NETWORK}
-                 | {c for c in codes(core) if not SIZE.fullmatch(c)},
+                 # "dầu 500ml" is a common word plus a size, not a model code (final review 01/12: match() said
+                 # DIFFERENT for Pharmacity's real Cocoon title); "lg 9kg" still is one
+                 | {w + n for w, n in CODE.findall(core) if w not in STOP and not SIZE.fullmatch(w + n)},
                  tier={x for x in t if x in TIERS} | edition, sizes=sizes,
                  used=bool(USED.search(f) or (url and USED_IN_LINK.search(_slug(url)))), grey=bool(GREY.search(f)),
                  accessory=bool(ACCESSORY.search(" ".join(tokens(f)[:4]))
@@ -229,19 +231,52 @@ def page_is_product(anchor: str, name: str) -> bool:
     return not (kind and other and kind != other) and exact_variant(anchor, name)
 
 
-NAMED_OVERLAP = 0.6  # share of words each name must find in the other (match() uses 0.6 one way; Claude đề xuất)
-BUNDLE = re.compile(r"\bcombo\b|\s\+\s")
+NAMED_OVERLAP = 0.6  # share of the page title's words found in the user's name (Claude đề xuất)
+NAMED_ANCHOR_SHARE = 0.5  # share of the user's own words found on the page: "bí đao" must be there (Claude đề xuất)
+BUNDLE = re.compile(r"\bcombo\b|\s\+\s|\bbo (doi|ba|\d)\b|\bset \d|\bx\s?[2-9]\b")
+# Product types of the non-tech names, checked in this order (face wash before milk: "sữa rửa mặt" is not milk).
+# The page must be the same type as the user's name when the name has one (final review 01/12: "Sữa rửa mặt bí đao
+# Cocoon" passed for a makeup remover). Claude đề xuất, chưa ai duyệt.
+CARE_TYPES: list[tuple[str, tuple[str, ...]]] = [
+    ("makeup_remover", ("tay trang", "micellar", "cleansing water", "cleansing oil")),
+    ("face_wash", ("sua rua mat", "gel rua mat", "rua mat", "cleanser", "face wash", "facial wash")),
+    ("toner", ("can bang", "toner", "nuoc hoa hong")),
+    ("sunscreen", ("chong nang", "sunscreen", "suncream", "sun cream", "sun serum", "sun gel")),
+    ("serum", ("serum", "tinh chat")),
+    ("moisturizer", ("kem duong", "duong am", "moistur", "lotion")),
+    ("shampoo", ("dau goi", "shampoo")),
+    ("conditioner", ("dau xa", "conditioner")),
+    ("body_wash", ("sua tam", "body wash")),
+    ("lipstick", ("son ", "lipstick", "lip tint")),
+    ("mascara", ("mascara",)),
+    ("diaper", ("ta quan", "ta dan", "bim ", "diaper")),
+    ("detergent", ("nuoc giat", "bot giat", "detergent")),
+    ("softener", ("nuoc xa", "softener")),
+    ("milk", ("sua bot", "sua tuoi", "sua ", "milk")),
+    ("shoes", ("giay", "sneaker", "dep ")),
+    ("bag", ("balo", "tui xach", "vali")),
+]
+
+
+def _care_type(text: str) -> str | None:
+    folded = f" {fold(text)} "
+    return next((kind for kind, keys in CARE_TYPES if any(k in folded for k in keys)), None)
 
 
 def page_is_named_product(anchor: str, name: str) -> bool:
     """The page's product is `anchor` for a name WITHOUT a model number (cosmetics, groceries, baby care, fashion; the
-    open web search of 01/12), where page_is_product always says no. Holds when: the name is not a bundle ("Combo ...
-    + Son dưỡng"); every size of the anchor is on the page (500ml is not 140ml); numbered words are on the page
-    (skin1004, 68 miếng); and each name finds at least NAMED_OVERLAP of its own words in the other, both ways, so
+    open web search of 01/12), where page_is_product always says no. Holds when: the name is not a bundle ("Combo",
+    "Bộ đôi", "x2", "+"); the page is the same product type when the user's name has one (CARE_TYPES); every size
+    of the anchor is on the page and no other size of that unit (500ml is not 140ml, nor "140ml - 500ml"); numbered
+    words are on the page (skin1004, 68 miếng); at least NAMED_OVERLAP of the title's words are in the user's name, so
     another product line of the same brand fails ("Tone-Up Sunscreen" for "Air-Fit Suncream", "Hoa Hồng" for "bí
-    đao") while a title that words the same product differently passes (Khuy's "tẩy sạch makeup & giảm dầu" against
-    Pharmacity's "làm sạch sâu và giảm mụn", 01/12). match() is not used: it reads "dầu 500ml" as a model code."""
+    đao"); and at least NAMED_ANCHOR_SHARE of the user's words are on the page, so a title without the line ("Nước
+    tẩy trang Cocoon 500ml") fails while a title that words the same product differently passes (Khuy's "tẩy sạch
+    makeup & giảm dầu" against Pharmacity's "làm sạch sâu và giảm mụn", 01/12)."""
     if not anchor or not name or BUNDLE.search(fold(name)):
+        return False
+    kind = _care_type(anchor)
+    if kind and _care_type(name) != kind:
         return False
     a, b = attrs(anchor), attrs(name)
     if a.accessory != b.accessory or a.tier != b.tier or a.used != b.used or a.grey != b.grey:
@@ -259,7 +294,7 @@ def page_is_named_product(anchor: str, name: str) -> bool:
     mine, theirs = a.model - numbered, b.model
     if not mine or not theirs:
         return False
-    return (len(mine & page_words) / len(mine) >= NAMED_OVERLAP
+    return (len(mine & page_words) / len(mine) >= NAMED_ANCHOR_SHARE
             and len(theirs & anchor_words) / len(theirs) >= NAMED_OVERLAP)
 
 
@@ -481,6 +516,8 @@ def seller_trust(o: dict) -> int:
         s += 40
     if o.get("authentic"):
         s += 15
+    if o.get("reviewed_tier") == "B":
+        s += 15  # a seller checked offline for this category (retail/sellers.py, 01/12): trusted, not official
     if (o.get("rating") or 0) >= 4.5 and (o.get("review_count") or 0) >= 20:
         s += 10
     if o.get("price_is_reference"):
@@ -497,6 +534,9 @@ def trust_reasons(o: dict) -> list[str]:
         out.append(f"{evidence.source_vi(o.get('source'))} gắn huy hiệu gian hàng chính hãng")
     if o.get("authentic"):
         out.append(f"{evidence.source_vi(o.get('source'))} ghi sản phẩm là hàng chính hãng")
+    if o.get("reviewed_tier") == "B":
+        out.append(f"{evidence.source_vi(o.get('source'))} đã được kiểm trước cho nhóm hàng này (pháp nhân, điều "
+                   "khoản, robots.txt), bậc B: nơi bán có tiếng, chưa thấy hãng xác nhận")
     if (o.get("rating") or 0) >= 4.5 and (o.get("review_count") or 0) >= 20:
         out.append(f"tin bán được {evidence.star(o['rating'])} trên {o['review_count']} đánh giá")
     elif o.get("rating") and o.get("review_count"):
