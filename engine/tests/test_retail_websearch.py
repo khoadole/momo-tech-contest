@@ -90,3 +90,67 @@ def test_the_minh_bach_page_says_what_the_search_is_used_for(monkeypatch):
     assert any(s["to"] == "Anthropic (công cụ tìm web của Claude)" for s in about._privacy()["sent"])
     monkeypatch.delenv("ENABLE_WEB_SEARCH")
     assert "công cụ tìm kiếm của Claude" not in " ".join(about._retail_notes())
+
+
+def _capture_create(monkeypatch):
+    """A fake Anthropic client: records the kwargs of messages.create and answers with an empty search."""
+    sent = []
+
+    class _Messages:
+        def create(self, **kw):
+            sent.append(kw)
+            return response()
+
+    class _Client:
+        messages = _Messages()
+
+        def with_options(self, **kw):
+            return self
+
+    monkeypatch.setattr("momo_agent.llm._get_client", lambda: _Client())
+    return sent
+
+
+def test_search_model_is_haiku_even_when_chat_runs_on_opus(monkeypatch):
+    monkeypatch.setattr("momo_agent.llm.MODEL", "claude-opus-5-5")
+    monkeypatch.delenv("WEB_SEARCH_MODEL", raising=False)
+    sent = _capture_create(monkeypatch)
+    websearch._call("x", None)
+    websearch._call("x", ["cellphones.com.vn"])
+    assert [s["model"] for s in sent] == ["claude-haiku-5-5", "claude-haiku-5-5"]
+
+
+def test_search_model_can_be_set_by_env(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_MODEL", "claude-sonnet-5-5")
+    sent = _capture_create(monkeypatch)
+    websearch._call("x", None)
+    assert sent[0]["model"] == "claude-sonnet-5-5"
+
+
+def test_open_call_has_no_allowed_domains_and_one_search(monkeypatch):
+    sent = _capture_create(monkeypatch)
+    websearch._call("x", None)
+    tool = sent[0]["tools"][0]
+    assert tool["type"] == "web_search_20250305" and tool["max_uses"] == 1 and "allowed_domains" not in tool
+
+
+def test_search_open_keeps_top_10_in_order_without_duplicates(monkeypatch):
+    _on(monkeypatch)
+    websearch.reset()
+    urls = [f"https://s{i}.vn/p?utm=1" for i in range(12)] + ["https://s0.vn/p"]
+    monkeypatch.setattr(websearch, "_call", lambda q, d: response(*urls))
+    links, st = websearch.search_open("kem chong nang")
+    assert links == [f"https://s{i}.vn/p" for i in range(10)]
+    assert st["status"] == "ok" and st["results"] == 13
+
+
+def test_search_open_is_cached_and_off_without_the_switch(monkeypatch):
+    _on(monkeypatch)
+    websearch.reset()
+    calls = []
+    monkeypatch.setattr(websearch, "_call", lambda q, d: calls.append(d) or response("https://a.vn/p"))
+    assert websearch.search_open("x")[1]["status"] == "ok"
+    assert websearch.search_open("x")[1]["status"] == "cached"
+    assert calls == [None]
+    monkeypatch.delenv("ENABLE_WEB_SEARCH")
+    assert websearch.search_open("y") == ([], {"status": "disabled", "results": 0})
