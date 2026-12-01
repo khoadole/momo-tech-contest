@@ -255,8 +255,8 @@ def price_step(best: dict, same: list[dict], other: dict | None, group: str | No
     sellers = len({r.get("url") if r["seller"].startswith("shop chưa rõ tên") else r["seller"] for r in same})
     confirmed = not best.get("price_is_reference")
     items = [
-        ev("Giá chọn", f"{vnd(best['price'])} tại {best['seller']}", best.get("source"), best.get("url"),
-           best.get("fetched_at")),
+        ev("Giá chọn", f"{vnd(best['price'])} tại {best['seller']} · {(best.get('name') or '')[:70]}",
+           best.get("source"), best.get("url"), best.get("fetched_at")),  # the listing's name shows the variant
         ev("Khoảng giá của tin bán đúng sản phẩm", f"{vnd(prices[0])} đến {vnd(prices[-1])}, giá giữa {vnd(med)} "
            f"({len(same)} tin, {sellers} nơi bán)"),
         ev("Cách đọc giá", price_read_vi(best)),

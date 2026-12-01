@@ -102,6 +102,35 @@ def test_rows_replace_the_same_sellers_comparison_site_rows_and_fall_back_to_the
                for e in src["evidence"])
 
 
+def test_listings_of_different_configurations_are_named_not_bought():
+    """01/12: "samsung galaxy a17" was "Mua ngay" at ĐMX 5.120.000đ for the 4GB/128GB unit, next to 8GB/128GB pages."""
+    offers = [{"id": i, "source": "x", "seller": s, "name": n, "price": p, "url": f"https://x.example/{i}", "official": True}
+              for i, (s, n, p) in enumerate([("dienmayxanh.com", "Samsung Galaxy A17 4GB/128GB Xanh nhạt", 5_120_000),
+                                             ("hoanghamobile.com", "Samsung Galaxy A17 5G 8GB/128GB", 6_790_000),
+                                             ("fptshop.com.vn", "Samsung Galaxy A17", 6_990_000)])]
+    card = shop.recommend({"query": "samsung galaxy a17", "category": "phone", "offers": offers, "reviews": [],
+                           "sources": {"x": {"status": "ok", "n": 3}}, "fetched_at": None})
+    assert card.verdict != "MUA_NGAY"
+    assert any(m.startswith("các tin bán ghi nhiều cấu hình khác nhau (4GB/128GB, 8GB/128GB); giá chọn là của bản "
+                            "4GB/128GB") for m in card.missing)
+    assert shop.configs_seen("samsung galaxy a17 8gb 128gb", offers) == []  # the user named one: nothing to ask
+
+
+def test_out_of_stock_page_removes_that_sellers_comparison_row_and_404_has_no_fallback(monkeypatch, tmp_path):
+    switch_on(monkeypatch, "mediamart", "hoanghamobile")
+    q = "iphone 16 128gb"
+    _map(tmp_path, monkeypatch, [{"query": q, "site": "mediamart", "url": "https://mediamart.vn/a", "price": 22_990_000},
+                                 {"query": q, "site": "hoanghamobile", "url": "https://hoanghamobile.com/b",
+                                  "price": 24_090_000}])
+    now = {"mediamart": {"status": "out_of_stock"}, "hoanghamobile": {"status": "http_404"}}
+    monkeypatch.setattr(pages, "read_page", lambda url, query, same, fetcher=None:
+                        next(v for k, v in now.items() if k in url) | {"url": url})
+    rows, status = pages.rows_for(q, None, shop.page_is_product)
+    assert rows == []  # neither the out-of-stock page nor the 404 page gives a price, not even the map's old one
+    data = pages.merge(shop.crawl(q), rows, status)
+    assert not any(o["source"] == "websosanh" and o["seller"] == "mediamart.vn" for o in data["offers"])
+
+
 def test_off_by_default_and_nothing_mapped_means_no_request(monkeypatch, tmp_path):
     assert not pages.enabled()  # ENABLE_RETAIL_PAGES unset
     switch_on(monkeypatch, "cellphones")

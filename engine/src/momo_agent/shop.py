@@ -187,6 +187,32 @@ def exact_variant(anchor: str, name: str, url: str | None = None) -> bool:
     return match(anchor, name, url) == "SAME" and attrs(anchor).sizes <= attrs(name, url).sizes
 
 
+def _gb_sizes(name: str) -> set[str]:
+    """RAM/storage sizes of a title ("8gb", "128gb", "1tb"), not weights or volumes."""
+    return {s for s in attrs(name).sizes if s.endswith(("gb", "tb"))}
+
+
+def configs_seen(anchor: str, rows: list[dict]) -> list[str]:
+    """When the anchor names no RAM/storage, the configurations the matched listings sell that cannot be the same unit
+    (neither size set contains the other: 4GB/128GB vs 8GB/128GB; "128GB" alone fits both). Empty when they agree."""
+    if _gb_sizes(anchor):
+        return []
+    sets = {frozenset(s) for r in rows if (s := _gb_sizes(r["name"]))}
+    if not any(not (a <= b or b <= a) for a in sets for b in sets):
+        return []
+    full = [s for s in sets if not any(s < t for t in sets)]  # the most specific ones
+    return [config_label(s) for s in sorted(full, key=lambda s: sorted(map(_gb, s)))]
+
+
+def _gb(size: str) -> float:
+    return float(re.match(r"[\d.]+", size).group(0)) * (1024 if size.lower().endswith("tb") else 1)
+
+
+def config_label(sizes) -> str:
+    """{"128gb", "8gb"} -> "8GB/128GB" (RAM first, then storage)."""
+    return "/".join(sorted((s.upper() for s in sizes), key=_gb))
+
+
 def page_is_product(anchor: str, name: str) -> bool:
     """A retailer page's own product is `anchor`, strictly enough to take its price as confirmed: the anchor has a model
     number, every model word of the anchor is in the name, the sub-types agree, and exact_variant holds. The first map
@@ -861,6 +887,14 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     else:
         basis.append(f"{best['seller']} là nơi bán {'chính hãng' if tier(best) == 2 else 'uy tín'} "
                      f"({best['reasons'][0]})")
+    configs = configs_seen(q, same)
+    if configs:
+        # the user named no RAM/storage and the listings sell several (01/12: "samsung galaxy a17" was "Mua ngay" at
+        # 5.120.000đ for the 4GB/128GB unit, next to 8GB/128GB pages at 6.790.000-7.490.000đ)
+        chosen = config_label(_gb_sizes(best["name"])) or "không ghi cấu hình"
+        card.missing.append(f"các tin bán ghi nhiều cấu hình khác nhau ({', '.join(configs)}); giá chọn là của bản "
+                            f"{chosen}")
+        card.next_checks.append(f"Chọn cấu hình rồi hỏi lại kèm dung lượng, ví dụ “{q} {configs[-1].lower()}”")
     if sample_off:
         card.missing.append(f"{rv['n']} đánh giá bot đọc ({evidence.star(rv['raw_avg'])} thô) lệch xa điểm chung "
                             f"của sàn ({evidence.star(platform[0])} trên {platform[1]} đánh giá), nên chưa kết luận "

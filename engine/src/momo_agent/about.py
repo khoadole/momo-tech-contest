@@ -93,8 +93,13 @@ def _retail_notes() -> list[str]:
     terms = {"use_for_price": "điều khoản không có câu cấm đọc giá công khai",
              "pending_commercial": "điều khoản cấm dùng nội dung cho mục đích thương mại khi chưa được phép; nhóm coi "
                                    "bản dự thi là phi thương mại, Khuy chốt 01/12"}
+    mapped = {m["site"] for rows in pages.page_map().values() for m in rows}
     sites = "; ".join(f"{cfg.site(s).name} ({terms.get(cfg.site(s).verdict, cfg.site(s).verdict_vi)})"
-                      for s in cfg.enabled_ids())
+                      for s in cfg.enabled_ids() if s in mapped)
+    shared = [cfg.site(s).name for s in cfg.enabled_ids() if s not in mapped
+              and any(o.id in mapped for o in cfg.same_entity(cfg.site(s)))]
+    if shared:  # TGDĐ: same company and price list as ĐMX, whose pages are read instead
+        sites += "; " + ", ".join(shared) + " dùng chung bảng giá với Điện Máy Xanh (cùng công ty), bot đọc trang Điện Máy Xanh"
     return [
         "Với món trong danh sách đọc sẵn, bot mở lại trang sản phẩm trên trang của các chuỗi bán lẻ mỗi khi bạn hỏi "
         "(lưu 6 giờ) để đọc giá, còn hàng và bảo hành. Bot chỉ nhận giá khi trang ghi đúng biến thể (dung lượng, phiên "

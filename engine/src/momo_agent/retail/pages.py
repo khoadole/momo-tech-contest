@@ -50,6 +50,9 @@ EXCHANGE_TEXT = re.compile(r"(?:1 đổi 1|đổi (?:mới|liền|trả))[^.\n|�
 PACKAGE_NAME = re.compile(r"mở rộng|care|gói", re.I)          # in the sentence or just before it
 PACKAGE_PRICE = re.compile(r"^\W{0,3}\d{1,3}(?:\.\d{3})+\s?đ")  # a package price right after it ("... 1 năm 360.000đ")
 LIVE_TIMEOUT_S = 12.0  # one chat waits at most this long for the retailer pages (Claude đề xuất, chưa ai duyệt)
+# page could not be read now for a passing reason: the map's earlier price is used, with its time. A 404, a page
+# without this variant or out of stock is an answer, not a passing failure: no fallback then.
+TRANSIENT = {"timeout", "busy", "locked", "network", "budget", "daily_cap", "too_many_redirects"}
 
 _FETCHER: Optional[PoliteFetcher] = None
 _POOL = ThreadPoolExecutor(8, thread_name_prefix="retail")  # shared: a chat never waits for a slow site past its deadline
@@ -175,7 +178,7 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
         sites[site.id] = page["status"]
         if page["status"] == "ok":
             rows.append(offer_row(site, query, category, page, live=True))
-        elif m.get("price") and page["status"] not in ("variant_unclear", "out_of_stock", "no_price", "no_product"):
+        elif m.get("price") and page["status"] in TRANSIENT:
             # could not read the page now (busy, locked, network): the price the map read earlier, with its time
             rows.append(offer_row(site, query, category, m, live=False))
             sites[site.id] = f"{page['status']} (dùng giá đọc lúc {str(m.get('checked_at', ''))[:16].replace('T', ' ')})"
@@ -186,7 +189,10 @@ def merge(data: dict, rows: list[dict], status: dict) -> dict:
     """The product's data with the retailer-page rows added; a comparison-site (websosanh) row of the same seller is
     dropped, so one seller is never counted twice and its page price wins."""
     cfg = load_config()  # TGDĐ and ĐMX are one company with one price list: a ĐMX page row replaces both sellers' rows
-    sellers = {SELLER.get(s.id) for r in rows for s in cfg.same_entity(cfg.site(r["source"]))} - {None}
+    # a seller whose page says out of stock now also loses its comparison-site row: the card must not send the user
+    # to "check the price at X" right after X's own page said it has none
+    read = [r["source"] for r in rows] + [s for s, st in (status.get("sites") or {}).items() if st == "out_of_stock"]
+    sellers = {SELLER.get(s.id) for sid in read if cfg.site(sid) for s in cfg.same_entity(cfg.site(sid))} - {None}
     offers = [o for o in data["offers"] if not (o.get("source") == "websosanh" and o.get("seller") in sellers)]
     rows = [{**r, "category": data.get("category")} for r in rows]
     times = [t for t in [data.get("fetched_at"), *(r.get("fetched_at") for r in rows)] if t]
