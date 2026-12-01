@@ -9,6 +9,8 @@ import os
 from collections import Counter
 
 from . import evidence, linkcheck, live, llm, memory, shop
+from .retail import config as retail_config
+from .retail import pages
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
@@ -78,6 +80,30 @@ def _rules() -> list[dict]:
     ]
 
 
+def _retail_names() -> list[str]:
+    cfg = retail_config.load_config()
+    return [cfg.site(s).name for s in cfg.enabled_ids()]
+
+
+def _retail_notes() -> list[str]:
+    """What the retailer-page source does and the terms behind each site (retail/retailers.json)."""
+    if not pages.enabled():
+        return []
+    cfg = retail_config.load_config()
+    terms = {"use_for_price": "điều khoản không có câu cấm đọc giá công khai",
+             "pending_commercial": "điều khoản cấm dùng nội dung cho mục đích thương mại khi chưa được phép; nhóm coi "
+                                   "bản dự thi là phi thương mại, Khuy chốt 01/12"}
+    sites = "; ".join(f"{cfg.site(s).name} ({terms.get(cfg.site(s).verdict, cfg.site(s).verdict_vi)})"
+                      for s in cfg.enabled_ids())
+    return [
+        "Với món trong danh sách đọc sẵn, bot mở lại trang sản phẩm trên trang của các chuỗi bán lẻ mỗi khi bạn hỏi "
+        "(lưu 6 giờ) để đọc giá, còn hàng và bảo hành. Bot chỉ nhận giá khi trang ghi đúng biến thể (dung lượng, phiên "
+        "bản), giá có hiện trên trang và còn hàng; giá trên trang thay cho giá websosanh của cùng nơi bán.",
+        "Bot đọc robots.txt của từng site trước, chỉ mở trang được phép, cách nhau ít nhất 2 giây và dừng khi site chặn. "
+        "Các site: " + sites + ".",
+    ]
+
+
 def _privacy() -> dict:
     """What leaves the server, and what is kept where, with the running configuration."""
     sent = []
@@ -90,6 +116,10 @@ def _privacy() -> dict:
     if live.enabled():
         sent.append({"to": "Dịch vụ lấy giá của nhóm (máy chủ riêng, mở trang Shopee và Lazada bằng trình duyệt)",
                      "what": "Tên món hoặc link Shopee, Lazada bạn gửi.", "why": "tra giá và đánh giá trên Shopee, Lazada"})
+    if pages.enabled():
+        sent.append({"to": "Trang của các chuỗi bán lẻ (" + ", ".join(_retail_names()) + ")",
+                     "what": "Không gì bạn gõ: máy chủ chỉ mở trang sản phẩm công khai của món bạn hỏi.",
+                     "why": "đọc giá, tình trạng còn hàng và bảo hành trên trang của nơi bán"})
     if linkcheck.domain_check.live_reputation_enabled():
         sent.append({"to": "Máy chủ RDAP của đuôi tên miền", "what": "Tên miền của link bạn dán.",
                      "why": "tra tuổi tên miền"})
@@ -142,6 +172,7 @@ def about() -> dict:
                     + "; thẻ kết quả ghi rõ nguồn nào thiếu."]),
                 ("Tiki, Nguyễn Kim và websosanh là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc."
                  if live.enabled() else "Dữ liệu là bản đọc sẵn, không phải giá lúc bạn hỏi: mỗi thẻ ghi giờ đọc."),
+                *_retail_notes(),
             ],
         },
         "rules": _rules(),

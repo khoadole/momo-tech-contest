@@ -1,0 +1,8 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for dienmayxanh.com. Not a copy.
+User-agent: *
+User-agent: ClaudeBot
+User-agent: Claude-User
+Disallow: /aj/
+Disallow: /price/
+
+Sitemap: https://www.dienmayxanh.com/newsitemap/sitemap-product

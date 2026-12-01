@@ -30,7 +30,16 @@ TITLES = {
     "reviews": "Đọc đánh giá",
     "verdict": "Kết luận",
 }
-SOURCE_VI = {"tiki": "Tiki", "nguyenkim": "Nguyễn Kim", "websosanh": "websosanh", "shopee": "Shopee", "lazada": "Lazada"}
+SOURCE_VI = {"tiki": "Tiki", "nguyenkim": "Nguyễn Kim", "websosanh": "websosanh", "shopee": "Shopee", "lazada": "Lazada",
+             # retailer product pages (retail/pages.py, 01/12): "retail" is the source as a whole, the rest one site each
+             "retail": "Trang các chuỗi bán lẻ", "cellphones": "CellphoneS", "fptshop": "FPT Shop",
+             "dienmayxanh": "Điện Máy Xanh", "thegioididong": "Thế Giới Di Động", "viettelstore": "Viettel Store",
+             "hoanghamobile": "Hoàng Hà Mobile", "phongvu": "Phong Vũ", "mediamart": "MediaMart"}
+# what reading one retailer page gave (retail/pages.read_page and fetch.PoliteFetcher statuses)
+RETAIL_PAGE_VI = {"ok": "đọc được giá", "variant_unclear": "trang không ghi giá riêng cho đúng biến thể này",
+                  "out_of_stock": "hết hàng", "no_price": "trang không ghi giá", "no_product": "không thấy sản phẩm",
+                  "timeout": "quá thời gian chờ", "busy": "chưa tới lượt đọc", "locked": "tạm ngừng đọc site này",
+                  "challenge": "site đòi xác minh, bot dừng", "network": "lỗi mạng"}
 # Source statuses written by shop.crawl (dataset) and by momo-price-service (docs/USAGE.md section 5 of that repo).
 SOURCE_STATUS_VI = {
     "ok": "đã đọc",
@@ -165,7 +174,12 @@ def sources_step(data: dict) -> dict:
         status = info.get("status", "?")
         n = info.get("n")
         label = SOURCE_STATUS_VI.get(status, status)
-        if status in ("ok", "stale") and n:
+        if src == "retail" and info.get("sites"):  # one line per retailer page read for this product
+            if n:
+                ok_names.append(f"{source_vi(src)} {n}")
+            value = "; ".join(f"{source_vi(s)}: {RETAIL_PAGE_VI.get(st.split(' ')[0], st.split(' ')[0])}"
+                              f"{st[len(st.split(' ')[0]):]}" for s, st in info["sites"].items())
+        elif status in ("ok", "stale") and n:
             ok_names.append(f"{source_vi(src)} {n}")
             value = f"{n} tin bán" + (f" ({label})" if status != "ok" else "")
         elif status == "ok" and info.get("unpriced"):
@@ -220,6 +234,11 @@ def price_read_vi(o: dict) -> str:
         return f"qua trang so sánh {source_vi(o.get('source'))}, chưa thấy trên trang của nơi bán"
     if o.get("price_from") == "search_card":
         return f"trên trang tìm kiếm của {source_vi(o.get('source'))}, bot chưa mở trang sản phẩm"
+    if o.get("price_from") == "retailer_page":
+        return f"trên trang sản phẩm của {source_vi(o.get('source'))}, bot vừa mở lúc bạn hỏi"
+    if o.get("price_from") == "retailer_page_earlier":
+        return (f"trên trang sản phẩm của {source_vi(o.get('source'))} lúc "
+                f"{str(o.get('fetched_at') or '')[:16].replace('T', ' ')} (lúc bạn hỏi chưa đọc lại được)")
     return "trên trang của nơi bán"
 
 

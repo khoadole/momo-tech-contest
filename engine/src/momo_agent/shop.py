@@ -70,7 +70,9 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao|kinh cuong luc|cuong luc|mieng da
                        # ear pads, tips and covers sold under the headphone's model code; camera-lens glass: added
                        # after the real retest 01/12 ("1 Cặp Mút Đệm Tai Nghe Sony WH-1000XM5", "Kính Camera Dành Cho
                        # Galaxy S25 Ultra", "AirPods Pro 2 Strap Case") where only the low-price rule caught them
-                       r"|cap mut|mut dem|dem mut|mieng dem|ear ?pads?|earmuffs?|nut boc|silicone|cover|strap|kinh camera)\b")
+                       r"|cap mut|mut dem|dem mut|mieng dem|ear ?pads?|earmuffs?|nut boc|silicone|cover|strap|kinh camera"
+                       # bags sold for a device ("Túi đeo chéo Tomtoc ... Nintendo Switch 2", Hoàng Hà, map run 01/12)
+                       r"|tui deo|tui xach|tui chong soc)\b")
 TIERS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "se", "air", "e", "f", "neo", "oled", "slim", "gaming", "anywhere"}
 # Edition words that name a different product only right after the model number: "Redmi Buds 6 Play" (330.000đ) and
 # "Redmi Buds 6 Active" (575.000đ) are not "Redmi Buds 6" (1.460.000đ), but "WH-1000XM5 Active Noise Cancelling" is.
@@ -123,7 +125,8 @@ def _slug(url: str | None) -> str:
 
 def attrs(name: str, url: str | None = None) -> Attrs:
     """Attributes of a listing title; `url` adds the link's own words to the used / display-unit check."""
-    f = fold(name)
+    # RAM/storage written "12/256G" or "8+128G" (MediaMart, 01/12): the G after the slash is GB, not grams
+    f = re.sub(r"([/+]\s?)(32|64|128|256|512)g\b", r"\1\2gb", re.sub(r"([/+]\s?)([12])t\b", r"\1\2tb", fold(name)))
     sizes = {f"{float(n.replace(',', '.')):g}{u}" for n, u in SIZE.findall(f)} - NETWORK
     core = re.sub(r"\(.*?\)|\[.*?\]", " ", f)  # codes / promos in brackets are not the model name
     t = [x for x in tokens(core) if not SIZE.fullmatch(x)]
@@ -171,6 +174,27 @@ def match(anchor: str, other: str, url: str | None = None) -> str:
     if (a.sizes and b.sizes and not (a.sizes <= b.sizes or b.sizes <= a.sizes)) or b.used != a.used or b.grey != a.grey:
         return "VARIANT"
     return "SAME"
+
+
+def exact_variant(anchor: str, name: str, url: str | None = None) -> bool:
+    """Stricter than match() == SAME: the other name must also carry every size of the anchor. Used where a price is
+    taken as confirmed for this exact variant (retailer pages: a "iPhone 16" offer on a page selling 128/256/512 GB
+    is not the 128 GB price)."""
+    return match(anchor, name, url) == "SAME" and attrs(anchor).sizes <= attrs(name, url).sizes
+
+
+def page_is_product(anchor: str, name: str) -> bool:
+    """A retailer page's own product is `anchor`, strictly enough to take its price as confirmed: the anchor has a model
+    number, every model word of the anchor is in the name, the sub-types agree, and exact_variant holds. The first map
+    run of 01/12 without these took "Máy sấy tóc Philips BHD300" and "Máy massage PHILIPS" for "bàn ủi hơi nước
+    philips" (only "philips" is a model word there) and "Anker Zolo 10000" for "anker powercore 10000"."""
+    if not model_numbers(anchor) or not name:
+        return False
+    a, words = attrs(anchor), set(tokens(name)) | codes(fold(name))
+    if not a.model <= words:
+        return False
+    kind, other = _product_subtype(anchor), _product_subtype(name)
+    return not (kind and other and kind != other) and exact_variant(anchor, name)
 
 
 # ---------- data (the "crawled web") ----------

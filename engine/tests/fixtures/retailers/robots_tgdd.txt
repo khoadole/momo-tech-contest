@@ -1,0 +1,9 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for thegioididong.com. Not a copy.
+User-agent: *
+Crawl-delay: 5
+Disallow: /price/
+Disallow: /commentv3
+Disallow: /commentv4
+Disallow: /commentse
+
+Sitemap: https://www.thegioididong.com/newsitemap/sitemap-product

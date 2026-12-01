@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
+from .retail import pages
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI, MAX_DISCUSSION_TURNS,
     REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
@@ -85,6 +86,23 @@ def _with_progress(fn: Callable[[], Any], label: str) -> Generator[dict, None, A
             return fut.result(timeout=HEARTBEAT_S)
         except FutureTimeout:
             yield {"progress": f"{label} ({int(time.monotonic() - t0)} giây)"}
+
+
+def _retail_rows(query: str) -> tuple[list[dict], dict]:
+    """Offer rows read now on the retailer pages mapped to a dataset product (retail/pages.py), and that source's status.
+    Never raises: a failure is a status, so the chat goes on with the other sources."""
+    try:
+        return pages.rows_for(query, None, shop.page_is_product)
+    except Exception as e:  # noqa: BLE001
+        return [], {"status": "error", "n": 0, "note": type(e).__name__}
+
+
+def with_retail(query: str, data: dict) -> dict:
+    """`data` plus the retailer-page rows (used when a saved session is reopened, see api._get_session)."""
+    if not (pages.enabled() and query in shop.all_queries()):
+        return data
+    rows, status = _retail_rows(query)
+    return pages.merge(data, rows, status)
 
 
 def _recommend(ctx: "ChatContext", data: dict) -> shop.Card:
@@ -807,6 +825,8 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
     product_text = ctx.intent.get("product_text", "")
     if product_text:
         query = shop.resolve(product_text)
+        # retailer pages of a dataset product are read while Shopee and Lazada are asked (different sites, in parallel)
+        retail = (query, _LIVE_POOL.submit(_retail_rows, query)) if query and pages.enabled() else None
         if live.enabled():
             link = live.marketplace_link(product_text)
             ask = link or query or shop.product_words(product_text)
@@ -836,6 +856,12 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         else:
             yield _not_found(ctx, product_text)
             return
+        if pages.enabled() and query in shop.all_queries():
+            fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
+            if not fut.done():
+                yield {"progress": "Đang đọc giá trên trang các chuỗi bán lẻ (CellphoneS, FPT Shop, Điện Máy Xanh...)"}
+            rows, status = yield from _with_progress(fut.result, "Vẫn đang đọc trang các chuỗi bán lẻ")
+            data = pages.merge(data, rows, status)
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = data
     elif not ctx.session.get("query"):

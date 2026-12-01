@@ -1,0 +1,953 @@
+{
+  "_note": "Danh sách web bán lẻ đồ công nghệ cho nguồn giá 'retailers' (app/sources/retailers/). Mỗi mục ghi tên, pháp nhân, tên miền chính thức, bậc uy tín và nguồn, tóm tắt robots.txt, câu trích điều khoản kèm URL và ngày đọc, kết luận của note khả thi. Mọi web đều 'enabled': false vì Khuy chưa duyệt (29/11/2026). Web có verdict 'do_not_use' không bao giờ bật được, kể cả qua biến RETAILER_SITES. Shopee, Lazada không có trong file này và bị chặn cứng trong code (app/sources/retailers/fetch.py). Các trường product_url_patterns, min_interval_s và comments là Claude đề xuất (chưa ai duyệt); product_url_patterns suy ra từ một hoặc hai URL mẫu trong note, chưa kiểm trên sitemap thật.",
+  "as_of": "2026-11-29",
+  "feasibility_note": "Learn-for-everything/Research/purchase-decision-group-chat/findings/2026-11-29_agent-gia-kha-thi.md",
+  "tier_note": "Learn-for-everything/Research/purchase-decision-group-chat/findings/2026-11-29_web-uy-tin-do-cong-nghe.md",
+  "verdict_values": {
+    "use_for_price": "Dùng cho giá: điều khoản chỉ cấm sao chép bất hợp pháp và tạo dịch vụ tương tự; theo cách đọc của Claude ở note khả thi mục 2.1, chờ Khuy đồng ý. Không có nghĩa là web đã cho phép.",
+    "pending_commercial": "Chờ Khuy quyết câu 'mục đích thương mại' (note khả thi mục 2.1).",
+    "pending_ai_signal": "Chờ Khuy quyết về tín hiệu AI trong robots.txt (note khả thi mục 2.1).",
+    "insufficient_data": "Chưa đủ dữ liệu để kết luận (note khả thi mục 2.1).",
+    "dropped_same_entity": "Bỏ vì cùng pháp nhân và cùng giá với một web khác trong nhóm (note khả thi mục 2.2).",
+    "do_not_use": "Không dùng: điều khoản cấm công cụ tự động hoặc cấm tải về, lưu trữ nội dung (note khả thi mục 2.1). Code không cho bật."
+  },
+  "tier_values": {
+    "A": "Cửa hàng chính thức của hãng, hoặc nhà bán được trang của hãng liệt kê, hoặc chuỗi toàn quốc có quy mô đã kiểm toán (note web uy tín mục 2.1, Claude đề xuất, chờ Khuy duyệt).",
+    "A tạm": "Chuỗi lớn nhất, niêm yết, nhưng chưa đọc số kiểm toán (note web uy tín bảng 2.3).",
+    "B": "Chuỗi hoặc cửa hàng chuyên đồ công nghệ có pháp nhân và quy mô kiểm được; với hàng của hãng có ghi nhãn trong tier_labels thì là A theo hãng đó (note web uy tín mục 2.1 và 2.3)."
+  },
+  "brand_list_sources": {
+    "AU": "https://locate.apple.com/static/locales/translations-vi-vn.json",
+    "APR": "https://locate.apple.com/static/locales/translations-vi-vn.json",
+    "AS": "https://www.asus.com/vn/content/where-to-buy/",
+    "LN": "https://www.lenovo.com/vn/vi/where-to-buy/",
+    "OP": "https://www.oppo.com/vn/offline-stores/",
+    "PS": "https://www.playstation.com/en-vn/local/retailers-list/",
+    "SB": "https://resources.samsung.com/etc.clientlibs/samsung/components/content/consumer/global/product/pd-g-store-locator/clientlibs/site.min.5a84947e9c342623bae1621bf9c2d72f.js (nhãn 'Brand Store'; dữ liệu điểm bán qua API papi.gethatch.com mà locator Samsung gọi)",
+    "SO": "https://resources.samsung.com/etc.clientlibs/samsung/components/content/consumer/global/product/pd-g-store-locator/clientlibs/site.min.5a84947e9c342623bae1621bf9c2d72f.js (nhãn 'Others Store')"
+  },
+  "sites": [
+    {
+      "id": "dienmayxanh",
+      "aliases": [
+        "dmx"
+      ],
+      "name": "Điện Máy Xanh",
+      "legal_entity": {
+        "name": "CTCP Đầu tư Điện Máy Xanh (DMX)",
+        "tax_id": "0303217354",
+        "source": "https://www.dienmayxanh.com/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "dmx-0303217354",
+      "domains": [
+        "dienmayxanh.com"
+      ],
+      "hosts": [
+        "www.dienmayxanh.com",
+        "dienmayxanh.com"
+      ],
+      "base_url": "https://www.dienmayxanh.com",
+      "tier": "A tạm",
+      "tier_labels": "Apple AU, Samsung SO, OPPO OP, Lenovo LN, ASUS AS 78 dòng, PlayStation PS",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Nhóm Điện Máy Xanh); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://www.dienmayxanh.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Gọi tên ClaudeBot, Claude-User trong cùng nhóm với '*'. Không có Crawl-delay. Chặn /aj/, /price/. Khai Sitemap: https://www.dienmayxanh.com/newsitemap/sitemap-product"
+      },
+      "terms": [
+        {
+          "url": "https://www.dienmayxanh.com/dieu-khoan-su-dung",
+          "read_on": "2026-11-29",
+          "quote": "Nghiêm cấm mọi hành vi sao chép, sử dụng và phổ biến bất hợp pháp các quyền sở hữu trên."
+        },
+        {
+          "url": "https://www.dienmayxanh.com/dieu-khoan-su-dung",
+          "read_on": "2026-11-29",
+          "quote": "tạo những công cụ tương tự của dịch vụ do website TMĐT DienmayXANH.com cung cấp cho một bên thứ ba"
+        },
+        {
+          "url": "https://www.dienmayxanh.com/thoa-thuan-su-dung-trang-mxh",
+          "read_on": "2026-11-29",
+          "quote": "không tái bản, sao chụp, bán, bán lại hoặc lợi dụng vì các mục đích thương mại",
+          "applies_to": "bình luận"
+        }
+      ],
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá. Đề xuất làm đại diện của nhóm Điện Máy Xanh (note khả thi mục 3.2).",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/(?!tin-tuc/|kinh-nghiem-hay/|hoi-dap/|game-app/|tim-kiem|ho-tro/|chinh-sach)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/dien-thoai/iphone-16-pro-max"
+      ],
+      "sitemaps": [
+        "https://www.dienmayxanh.com/newsitemap/sitemap-product"
+      ],
+      "sitemap_child_hint": "product",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": true,
+        "usable": true,
+        "note": "10 đánh giá có sẵn trong HTML, 5 trùng với TGDĐ. Thỏa thuận MXH cấm dùng bình luận vì mục đích thương mại; chỉ đọc khi RETAILER_COMMENTS=1."
+      },
+      "notes": [
+        "Cùng 4 Offer và cùng giá như trang TGDĐ (thử 29/11). reviewCount 64.",
+        "/tim-kiem trả 302 thẳng tới trang sản phẩm (mới thử 1 truy vấn); agent chưa dùng đường này.",
+        "Chưa đọc quy chế sàn /quy-che-san-dien-may-xanh (note khả thi mục 2.4).",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "thegioididong",
+      "aliases": [
+        "tgdd"
+      ],
+      "name": "Thế Giới Di Động",
+      "legal_entity": {
+        "name": "CTCP Đầu tư Điện Máy Xanh (DMX)",
+        "tax_id": "0303217354",
+        "source": "https://www.thegioididong.com/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "dmx-0303217354",
+      "domains": [
+        "thegioididong.com"
+      ],
+      "hosts": [
+        "www.thegioididong.com",
+        "thegioididong.com"
+      ],
+      "base_url": "https://www.thegioididong.com",
+      "tier": "A tạm",
+      "tier_labels": "Apple AU, Samsung SB, OPPO OP, Lenovo LN, ASUS AS 135 dòng, PlayStation PS",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Nhóm Điện Máy Xanh); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://www.thegioididong.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Cho phép /dtdd/... Có \"Crawl-delay: 5\". Chặn /price/, /commentv3, /commentv4, /commentse. Khai Sitemap: https://www.thegioididong.com/newsitemap/sitemap-product"
+      },
+      "terms": [
+        {
+          "url": "https://www.thegioididong.com/tos",
+          "read_on": "2026-11-29",
+          "quote": "Nghiêm cấm mọi hành vi sao chép, sử dụng và phổ biến bất hợp pháp các quyền sở hữu trên."
+        },
+        {
+          "url": "https://www.thegioididong.com/tos",
+          "read_on": "2026-11-29",
+          "quote": "tạo những công cụ tương tự của dịch vụ do website TMĐT Thegioididong.com cung cấp cho một bên thứ ba"
+        },
+        {
+          "url": "https://www.thegioididong.com/thoa-thuan-su-dung-trang-mxh",
+          "read_on": "2026-11-29",
+          "quote": "không tái bản, sao chụp, bán, bán lại hoặc lợi dụng vì các mục đích thương mại",
+          "applies_to": "bình luận"
+        }
+      ],
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá. Chỉ chọn 1 trong nhóm Điện Máy Xanh (cùng pháp nhân với Điện Máy Xanh và TopZone).",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/(?!tin-tuc/|kinh-nghiem-hay/|hoi-dap/|game-app/|tim-kiem|ho-tro/|chinh-sach)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/dtdd/iphone-16-pro-max"
+      ],
+      "sitemaps": [
+        "https://www.thegioididong.com/newsitemap/sitemap-product"
+      ],
+      "sitemap_child_hint": "product",
+      "min_interval_s": 5,
+      "min_interval_origin": "Crawl-delay: 5 trong robots.txt (đọc 29/11)",
+      "comments": {
+        "in_html": true,
+        "usable": true,
+        "note": "10 đánh giá có sẵn trong HTML; phần còn lại qua JS và /comment*, mà /comment* bị robots chặn. Thỏa thuận MXH cấm dùng bình luận vì mục đích thương mại; chỉ đọc khi RETAILER_COMMENTS=1."
+      },
+      "notes": [
+        "JSON-LD có 4 Offer VND với hai mức giá (3 Offer 32.990.000, 1 Offer 30.590.000), cả 4 OutOfStock (thử 29/11). reviewCount 229.",
+        "ratingCount 312.639 là số khách hài lòng, không phải số đánh giá: code chỉ dùng reviewCount. Trang ghi \"5 99.9 %\".",
+        "Tìm kiếm trong web được robots cho phép nhưng kết quả do JS tải: không dùng.",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "topzone",
+      "aliases": [],
+      "name": "TopZone",
+      "legal_entity": {
+        "name": "CTCP Đầu tư Điện Máy Xanh (DMX)",
+        "tax_id": "0303217354",
+        "source": "https://www.topzone.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "dmx-0303217354",
+      "domains": [
+        "topzone.vn"
+      ],
+      "hosts": [
+        "www.topzone.vn",
+        "topzone.vn"
+      ],
+      "base_url": "https://www.topzone.vn",
+      "tier": "A tạm",
+      "tier_labels": "Apple AU (cả ba web của nhóm); TopZone chỉ bán đồ Apple",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Nhóm Điện Máy Xanh); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://www.topzone.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "\"Allow: /\". Khai /sitemap-product.xml"
+      },
+      "terms": [
+        {
+          "url": "https://www.topzone.vn/dieu-kien-giao-dich",
+          "read_on": "2026-11-29",
+          "quote": "tạo những công cụ tương tự của dịch vụ do Website TMĐT Topzone.vn cung cấp cho một bên thứ ba"
+        }
+      ],
+      "verdict": "dropped_same_entity",
+      "verdict_vi": "Bỏ. Cùng pháp nhân, cùng giá với TGDĐ, và trang có ít dữ liệu hơn.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.2",
+      "enabled": false,
+      "product_url_patterns": [
+        "^/(?!tin-tuc/|tim-kiem|ho-tro/|chinh-sach)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/iphone/iphone-16-pro-max"
+      ],
+      "sitemaps": [
+        "https://www.topzone.vn/sitemap-product.xml"
+      ],
+      "sitemap_child_hint": "product",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không có đánh giá trong HTML."
+      },
+      "notes": [
+        "1 Offer có giá \"32990000.0\" (VND), không có cờ còn hàng, không có đánh giá. Khối BuyAction cùng trang có thêm giá trước giảm 33990000.0.",
+        "Chưa đọc /noi-quy-cua-hang (note khả thi mục 2.4)."
+      ]
+    },
+    {
+      "id": "fptshop",
+      "aliases": [
+        "fpt"
+      ],
+      "name": "FPT Shop",
+      "legal_entity": {
+        "name": "CTCP Bán lẻ Kỹ thuật số FPT (FRT)",
+        "tax_id": "0311609355",
+        "source": "https://fptshop.com.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "frt-0311609355",
+      "domains": [
+        "fptshop.com.vn"
+      ],
+      "hosts": [
+        "fptshop.com.vn"
+      ],
+      "base_url": "https://fptshop.com.vn",
+      "tier": "A",
+      "tier_labels": "Apple AU, Samsung SB, OPPO OP, Lenovo LN, ASUS AS 603 dòng, PlayStation PS; chuỗi toàn quốc có BCTC kiểm toán",
+      "tier_source": "note web uy tín bảng 2.3 (dòng FPT Shop); BCTN 2025 của FRT: https://new.bsc.com.vn/News/NewsAttachedFile/1308340",
+      "robots": {
+        "url": "https://fptshop.com.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Cho phép trang sản phẩm không kèm query. Chặn /tim-kiem/, /ajax/, /*sort=, /*t=. Đi qua Cloudflare. Khai Sitemap: https://fptshop.com.vn/sitemap.xml"
+      },
+      "terms": [
+        {
+          "url": "https://fptshop.com.vn/ho-tro/tos",
+          "read_on": "2026-11-29",
+          "quote": "Thành viên không được thay đổi, chỉnh sửa, gán ghép, copy, truyền bá, phân phối"
+        }
+      ],
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/(?!tin-tuc/|tim-kiem|ho-tro/|ajax/)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/dien-thoai/iphone-16-pro-max"
+      ],
+      "sitemaps": [
+        "https://fptshop.com.vn/sitemap.xml"
+      ],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": true,
+        "usable": true,
+        "note": "5 mục, chủ yếu là câu hỏi; trang ghi \"Đánh giá 327 Bình luận 524\". Chỉ đọc khi RETAILER_COMMENTS=1."
+      },
+      "notes": [
+        "1 Offer 29.990.000 VND, InStock (thử 29/11). reviewCount 83. Trang FPT Shop nặng khoảng 1,48 MB.",
+        "Có \"máy đổi trả\" (máy trưng bày, máy thu lại): bậc uy tín không cho biết máy mới hay cũ.",
+        "Chưa đọc các trang /ho-tro/chinh-sach-* khác (note khả thi mục 2.4).",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "viettelstore",
+      "aliases": [
+        "viettel"
+      ],
+      "name": "Viettel Store",
+      "legal_entity": {
+        "name": "TCT Thương mại và XNK Viettel (TNHH MTV)",
+        "tax_id": "0104831030",
+        "source": "https://viettelstore.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "viettel-0104831030",
+      "domains": [
+        "viettelstore.vn"
+      ],
+      "hosts": [
+        "viettelstore.vn",
+        "www.viettelstore.vn"
+      ],
+      "base_url": "https://viettelstore.vn",
+      "tier": "B",
+      "tier_labels": "Apple AU, Samsung SB, OPPO OP",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Viettel Store); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://viettelstore.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Gần như mở hoàn toàn: 8 dòng Disallow cho thư mục kỹ thuật. Khai Sitemap: https://viettelstore.vn/sitemap.xml"
+      },
+      "terms": [
+        {
+          "url": "https://viettelstore.vn/quy-che-hoat-dong-website.html",
+          "read_on": "2026-11-29",
+          "quote": "Nghiêm cấm mọi hành vi sao chép, sử dụng và phổ biến bất hợp pháp các quyền sở hữu trên."
+        },
+        {
+          "url": "https://viettelstore.vn/quy-che-hoat-dong-website.html",
+          "read_on": "2026-11-29",
+          "quote": "tạo những công cụ tương tự của dịch vụ do Viettelstore.vn cung cấp cho một bên thứ ba"
+        }
+      ],
+      "verdict": "use_for_price",
+      "verdict_vi": "Dùng cho giá. Đã đổi từ \"unclear\" sang \"Dùng cho giá\" vì cùng mẫu điều khoản với TGDĐ (note khả thi mục 2.2).",
+      "verdict_source": "note khả thi bảng 2, mục 2.1 và 2.2",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/[a-z0-9-]+/[a-z0-9-]+-pid\\d+\\.html$"
+      ],
+      "product_url_examples": [
+        "/dien-thoai/iphone-17-pro-max-pid355086.html"
+      ],
+      "sitemaps": [
+        "https://viettelstore.vn/sitemap.xml"
+      ],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Đánh giá tải qua AJAX (/AjaxAction.aspx), không có trong HTML: không dùng."
+      },
+      "notes": [
+        "Offer 34.990.000, InStock (iPhone 17 Pro Max, thử 29/11). URL cũ trả 404 \"Nội dung hiện không tồn tại.\": không đoán URL.",
+        "Điểm 5/5 kèm worstRating 5: code bỏ điểm sao này.",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "cellphones",
+      "aliases": [],
+      "name": "CellphoneS",
+      "legal_entity": {
+        "name": "CTCP TM&DV Kỹ thuật Diệu Phúc",
+        "tax_id": "0316172372",
+        "source": "https://cellphones.com.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "dieuphuc-0316172372",
+      "domains": [
+        "cellphones.com.vn"
+      ],
+      "hosts": [
+        "cellphones.com.vn",
+        "www.cellphones.com.vn"
+      ],
+      "base_url": "https://cellphones.com.vn",
+      "tier": "B",
+      "tier_labels": "Apple AU, Samsung SB, OPPO OP, Lenovo LN, ASUS AS 129 dòng, PlayStation PS",
+      "tier_source": "note web uy tín bảng 2.3 (dòng CellphoneS); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://cellphones.com.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Đọc được theo hai cách. Theo cách chặt (RFC 9309, code dùng cách này): cấm /*?*, /catalogsearch/, /lapi/*. Trang /<slug>.html được phép theo cả hai cách. Có dòng \"# Crawl-delay: 30\" đã bị comment. Khai Sitemap: https://cellphones.com.vn/sitemap/sitemap_index.xml?v=google, mà dòng Disallow: /*?* chặn theo cách đọc chặt"
+      },
+      "terms": [
+        {
+          "url": "https://cellphones.com.vn/dieu-khoan-su-dung-chinh-sach-bao-mat",
+          "read_on": "2026-11-29",
+          "quote": "Nghiêm cấm sử dụng bất kỳ phần nào của trang web này với mục đích thương mại hoặc nhân danh bất kỳ đối tác thứ ba nào nếu không được chúng tôi cho phép bằng văn bản."
+        },
+        {
+          "url": "https://cellphones.com.vn/dieu-khoan-su-dung-chinh-sach-bao-mat",
+          "read_on": "2026-11-29",
+          "quote": "Bạn không được sử dụng bất kỳ chương trình, công cụ hay hình thức nào khác để can thiệp vào hệ thống hay làm thay đổi cấu trúc dữ liệu."
+        }
+      ],
+      "verdict": "pending_commercial",
+      "verdict_vi": "Chờ Khuy (câu \"thương mại\"). Trang điều khoản đã đọc ghi tên pháp nhân cũ (TVH), có thể là bản cũ; quy chế hiện hành ở /tos tải bằng JS, chưa đọc được.",
+      "verdict_source": "note khả thi bảng 2, mục 2.1 và 2.4",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/[a-z0-9-]+\\.html$"
+      ],
+      "product_url_examples": [
+        "/iphone-16-pro-max.html",
+        "/iphone-17-256gb.html"
+      ],
+      "sitemaps": [
+        "https://cellphones.com.vn/sitemap/sitemap_index.xml?v=google"
+      ],
+      "sitemap_child_hint": "product",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": true,
+        "usable": false,
+        "note": "5 đánh giá trong payload Next.js kèm họ tên và mã khách: Claude đề xuất không dùng trong mọi trường hợp (note khả thi mục 3.4)."
+      },
+      "notes": [
+        "1 Offer 29.990.000, OutOfStock, trong khi og:title ghi \"đủ hàng mới\" (thử 29/11). reviewCount 369.",
+        "Có máy cũ.",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "hoanghamobile",
+      "aliases": [
+        "hoangha"
+      ],
+      "name": "Hoàng Hà Mobile",
+      "legal_entity": {
+        "name": "CTCP XD&ĐTTM Hoàng Hà",
+        "tax_id": "0106713191",
+        "source": "https://hoanghamobile.com/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "hoangha-0106713191",
+      "domains": [
+        "hoanghamobile.com"
+      ],
+      "hosts": [
+        "hoanghamobile.com",
+        "www.hoanghamobile.com"
+      ],
+      "base_url": "https://hoanghamobile.com",
+      "tier": "B",
+      "tier_labels": "OPPO OP, Lenovo LN, ASUS AS 23 dòng, PlayStation PS; hàng Apple ở đây là B",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Hoàng Hà Mobile); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://hoanghamobile.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "\"Allow: /\". Chặn /tim-kiem, /Ajax/. Khai /sitemap.xml"
+      },
+      "terms": [
+        {
+          "url": "https://hoanghamobile.com/tos",
+          "read_on": "2026-11-29",
+          "quote": "Nghiêm cấm sao chép, sửa đổi, phân phối, khai thác hoặc sử dụng các nội dung trên Website cho mục đích thương mại khi chưa được chủ thể quyền cho phép"
+        },
+        {
+          "url": "https://hoanghamobile.com/tos",
+          "read_on": "2026-11-29",
+          "quote": "Khách hàng giữ quyền đối với nội dung do mình tạo ra",
+          "applies_to": "bình luận"
+        }
+      ],
+      "verdict": "pending_commercial",
+      "verdict_vi": "Chờ Khuy (câu \"thương mại\"). Comment không dùng.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/(?!tim-kiem|tin-tuc/)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/dien-thoai/iphone-16-pro-max",
+        "/tai-nghe/tai-nghe-chup-tai-sony-wh-1000xm5-chinh-hang"
+      ],
+      "sitemaps": [
+        "https://hoanghamobile.com/sitemap.xml"
+      ],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": true,
+        "usable": false,
+        "note": "Có trong HTML kèm tên người viết; quy chế ghi người viết giữ quyền: không dùng (note khả thi mục 3.4)."
+      },
+      "notes": [
+        "Máy còn bán có Offer (WH-1000XM5: 6.490.000, InStock, thử 29/11). Máy ngừng bán thì không có Offer nhưng HTML vẫn có giá của máy khác: code không lấy số tiền nào khác trên trang.",
+        "Quy chế không ghi ngày hiệu lực cụ thể (note khả thi mục 2.4).",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "phongvu",
+      "aliases": [],
+      "name": "Phong Vũ",
+      "legal_entity": {
+        "name": "CTCP TM-DV Phong Vũ",
+        "tax_id": "0304998358",
+        "source": "footer đọc ngày 2026-11-29 (note web uy tín bảng 2.3, phần chi tiết từng nhà bán)"
+      },
+      "entity_id": "phongvu-0304998358",
+      "domains": [
+        "phongvu.vn"
+      ],
+      "hosts": [
+        "phongvu.vn",
+        "www.phongvu.vn"
+      ],
+      "base_url": "https://phongvu.vn",
+      "tier": "B",
+      "tier_labels": "Apple AU, Samsung S? (chưa rõ loại), Lenovo LN, ASUS AS 32 dòng + 1 Exclusive, PlayStation PS",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Phong Vũ); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://phongvu.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "\"Allow: /\". Chặn /search?*. Khai Sitemap: https://phongvu.vn/sitemap.xml"
+      },
+      "terms": [
+        {
+          "url": "https://help.phongvu.vn/chinh-sach-ban-hang/dieu-kien-giao-dich",
+          "read_on": "2026-11-29",
+          "quote": "Nội dung được đăng trên Website/ App Phong Vũ phục vụ cho mục đích tham khảo cá nhân của Khách Hàng."
+        }
+      ],
+      "verdict": "pending_commercial",
+      "verdict_vi": "Chờ Khuy (câu \"thương mại\"). Phần giá chưa chứng minh: mẫu đã thử là máy ngừng bán (price=0).",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/[a-z0-9-]+--s\\d+$"
+      ],
+      "product_url_examples": [
+        "/iphone-16-pro-max--s240900709"
+      ],
+      "sitemaps": [
+        "https://phongvu.vn/sitemap.xml"
+      ],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Đánh giá qua API *.tekoapis.com: không dùng."
+      },
+      "notes": [
+        "Máy ngừng bán: Offer price=0, OutOfStock, \"(0 đánh giá)\" (thử 29/11). Chưa thử sản phẩm đang bán.",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "mediamart",
+      "aliases": [],
+      "name": "MediaMart",
+      "legal_entity": {
+        "name": "CTCP MEDIAMART Việt Nam",
+        "tax_id": "0102516308",
+        "source": "https://mediamart.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "mediamart-0102516308",
+      "domains": [
+        "mediamart.vn"
+      ],
+      "hosts": [
+        "mediamart.vn",
+        "www.mediamart.vn"
+      ],
+      "base_url": "https://mediamart.vn",
+      "tier": "B",
+      "tier_labels": "Samsung S? (chưa rõ loại), Lenovo LN, ASUS AS 56 dòng",
+      "tier_source": "note web uy tín bảng 2.3 (dòng MediaMart); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://mediamart.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "\"Allow: /\". Nhóm GPTBot có \"Crawl-delay: 5\". Khai 3 sitemap sản phẩm sitemap_product_*.xml"
+      },
+      "terms": [
+        {
+          "url": "https://mediamart.vn/chinh-sach-chung/dieu-khoan-su-dung",
+          "read_on": "2026-11-29",
+          "quote": "Bạn chỉ sử dụng cho mục đích cá nhân chứ không phải cho mục đích thương mại."
+        },
+        {
+          "url": "https://mediamart.vn/chinh-sach-chung/dieu-khoan-su-dung",
+          "read_on": "2026-11-29",
+          "quote": "Bạn không sao chép, xuất bản hoặc sử dụng lại Nội dung."
+        }
+      ],
+      "verdict": "pending_commercial",
+      "verdict_vi": "Chờ Khuy (câu \"thương mại\"). Chặt hơn các web khác vì kể cả khi dùng cá nhân vẫn cấm \"sử dụng lại Nội dung\". Cần Haiku đọc giá.",
+      "verdict_source": "note khả thi bảng 2, mục 2.1 và 2.3",
+      "enabled": true,
+      "product_url_patterns": [
+        "^/(?!tag|tin-tuc/|chinh-sach-chung/|thong-tin-chung/)[a-z0-9-]+/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/smartphones/apple-iphone-16-pro-max-256gb"
+      ],
+      "sitemaps": [],
+      "sitemap_robots_pattern": "sitemap_product_",
+      "sitemap_child_hint": "",
+      "min_interval_s": 5,
+      "min_interval_origin": "Lấy theo \"Crawl-delay: 5\" của nhóm GPTBot trong robots.txt (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Template AngularJS, nội dung tải bằng JS."
+      },
+      "notes": [
+        "Không có JSON-LD Product; giá chỉ nằm trong HTML (thử 29/11, máy thử đang tạm hết hàng, không có giá).",
+        "Số 532 trên trang là số máy đã bán, không phải số đánh giá.",
+        "Note không ghi tên đủ của 3 file sitemap: code lấy các dòng Sitemap: trong robots.txt có chữ sitemap_product_.",
+        "/tag?key= được phép nhưng 27 kết quả đều là phụ kiện: không dùng.",
+        "Khuy 01/12 chọn đọc giá ở site này (bot mua sắm, repo khoadole); với các site pending_commercial Khuy coi app thi là phi thương mại."
+      ]
+    },
+    {
+      "id": "gearvn",
+      "aliases": [],
+      "name": "GearVN",
+      "legal_entity": {
+        "name": "TNHH TM GearVN",
+        "tax_id": "0316517394",
+        "source": "https://gearvn.com/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "gearvn-0316517394",
+      "domains": [
+        "gearvn.com"
+      ],
+      "hosts": [
+        "gearvn.com",
+        "www.gearvn.com"
+      ],
+      "base_url": "https://gearvn.com",
+      "tier": "B",
+      "tier_labels": "Lenovo LN, ASUS AS 2 dòng",
+      "tier_source": "note web uy tín bảng 2.3 (dòng GearVN); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://gearvn.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "\"Content-Signal: search=yes,ai-train=no,use=reference\". Chặn ClaudeBot, anthropic-ai, Claude-Web (Disallow: /). Nhóm '*' được Allow. File viết với tín hiệu không được ghi thì bên vận hành \"neither grants nor restricts permission\""
+      },
+      "terms": [],
+      "terms_missing_reason": "Note khả thi chỉ ghi điều khoản GearVN \"không nói gì về sao chép hay bot\", không ghi URL trang điều khoản.",
+      "verdict": "pending_ai_signal",
+      "verdict_vi": "Chờ Khuy (tín hiệu AI trong robots.txt). Ít giá trị cho điện thoại.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": false,
+      "product_url_patterns": [
+        "^/products/[a-z0-9-]+$"
+      ],
+      "product_url_examples": [
+        "/products/tai-nghe-chong-on-sony-wh-1000xm4"
+      ],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không có (\"reviews\":null)."
+      },
+      "notes": [
+        "Offer 6.790.000, OutOfStock (WH-1000XM4, thử 29/11). Không có điểm sao.",
+        "Vì robots chặn ClaudeBot, code không gửi chữ của trang GearVN cho Claude Haiku (chỉ đọc JSON-LD bằng code).",
+        "Note không nêu sitemap của GearVN."
+      ]
+    },
+    {
+      "id": "nguyenkim",
+      "aliases": [],
+      "name": "Nguyễn Kim",
+      "legal_entity": {
+        "name": "CTCP TM Nguyễn Kim",
+        "tax_id": "0302286281",
+        "source": "https://www.nguyenkim.com/gioi-thieu-cong-ty-NKPC1628.b (đọc ngày 2026-11-29)"
+      },
+      "entity_id": "nguyenkim-0302286281",
+      "domains": [
+        "nguyenkim.com"
+      ],
+      "hosts": [
+        "www.nguyenkim.com",
+        "nguyenkim.com"
+      ],
+      "base_url": "https://www.nguyenkim.com",
+      "tier": "B",
+      "tier_labels": "Samsung S? (chưa rõ loại), OPPO OP, Lenovo LN, ASUS AS 31 dòng, PlayStation PS",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Nguyễn Kim); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://www.nguyenkim.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Phải có cookie mới đọc được (2 lần 302). Sau đó \"Allow: /\". Code không giữ cookie nên robots.txt sẽ không đọc được và web bị từ chối."
+      },
+      "terms": [
+        {
+          "url": null,
+          "read_on": "2026-11-29",
+          "quote": "Ăn cắp các nội dung trên các kênh"
+        }
+      ],
+      "terms_missing_reason": "Note chỉ ghi trang quy chế dạng rút gọn (308 sang ...-NKYL6013.b), không có URL đầy đủ. Quy chế 2017 không nhắc bot; chưa đọc chính sách bán hàng.",
+      "verdict": "insufficient_data",
+      "verdict_vi": "Chưa đủ dữ liệu: chưa thử trang sản phẩm, chưa đọc chính sách bán hàng.",
+      "verdict_source": "note khả thi bảng 2, mục 2.1 và 2.2",
+      "enabled": false,
+      "product_url_patterns": [],
+      "product_url_examples": [],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Claude đề xuất (chưa ai duyệt): 2 giây cho web không có Crawl-delay (note khả thi mục 3.5)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Chưa thử."
+      },
+      "notes": [
+        "Chưa biết dạng URL trang sản phẩm: product_url_patterns để trống nên code không nhận URL nào của web này."
+      ]
+    },
+    {
+      "id": "didongviet",
+      "aliases": [],
+      "name": "Di Động Việt",
+      "legal_entity": {
+        "name": "CTCP Công nghệ Di Động Việt",
+        "tax_id": "0312193244",
+        "source": "https://didongviet.vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "didongviet-0312193244",
+      "domains": [
+        "didongviet.vn"
+      ],
+      "hosts": [
+        "didongviet.vn",
+        "www.didongviet.vn"
+      ],
+      "base_url": "https://didongviet.vn",
+      "tier": "B",
+      "tier_labels": "Apple AU, OPPO OP",
+      "tier_source": "note web uy tín bảng 2.3 (dòng Di Động Việt); nhãn của hãng ở brand_list_sources",
+      "robots": {
+        "url": "https://didongviet.vn/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Chặn /api, /search?q=. Trang sản phẩm được phép"
+      },
+      "terms": [
+        {
+          "url": "https://didongviet.vn/chinh-sach-su-dung.html",
+          "read_on": "2026-11-29",
+          "quote": "cho cá nhân, cho mục đích phi thương mại"
+        },
+        {
+          "url": "https://didongviet.vn/chinh-sach-su-dung.html",
+          "read_on": "2026-11-29",
+          "quote": "ngoại trừ trường hợp việc này được thực hiện tự động bởi máy tính/ trình duyệt web mà bạn sử dụng"
+        }
+      ],
+      "verdict": "do_not_use",
+      "verdict_vi": "Không dùng: điều khoản không cho \"tải về, lưu trữ hoặc truyền tải\" nội dung, trừ việc trình duyệt của người dùng tự làm.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": false,
+      "product_url_patterns": [],
+      "product_url_examples": [],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Không áp dụng (web không dùng)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không có trong HTML."
+      },
+      "notes": [
+        "1 Offer 29.990.000, OutOfStock (thử 29/11). reviewCount 152."
+      ]
+    },
+    {
+      "id": "samsung",
+      "aliases": [],
+      "name": "Samsung Việt Nam",
+      "legal_entity": {
+        "name": "Công ty TNHH Điện tử Samsung Vina",
+        "tax_id": "0300741922",
+        "source": "https://www.samsung.com/vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "samsung-vina-0300741922",
+      "domains": [
+        "samsung.com"
+      ],
+      "hosts": [
+        "www.samsung.com"
+      ],
+      "path_prefixes": [
+        "/vn/"
+      ],
+      "base_url": "https://www.samsung.com",
+      "tier": "A",
+      "tier_labels": "Cửa hàng của hãng",
+      "tier_source": "note web uy tín bảng 2.2 (dòng Samsung trực tuyến)",
+      "robots": {
+        "url": "https://www.samsung.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Cho phép /vn/. Cấm /*/search/, /*/common/review/"
+      },
+      "terms": [
+        {
+          "url": "https://www.samsung.com/vn/info/legal/",
+          "read_on": "2026-11-29",
+          "quote": "bạn không được thu thập, khai thác hoặc sử dụng, bao gồm nhưng không giới hạn việc sử dụng bằng cách lục lọi, cạo sửa, khai thác hoặc bất kỳ phương pháp trích xuất hoặc tự động hóa nào tương tự"
+        }
+      ],
+      "verdict": "do_not_use",
+      "verdict_vi": "Không dùng: điều khoản cấm phương pháp trích xuất hoặc tự động hóa.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": false,
+      "product_url_patterns": [],
+      "product_url_examples": [],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Không áp dụng (web không dùng)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không thử."
+      },
+      "notes": []
+    },
+    {
+      "id": "apple",
+      "aliases": [],
+      "name": "Apple Việt Nam",
+      "legal_entity": {
+        "name": "Công Ty TNHH Apple Việt Nam",
+        "tax_id": "0313510827",
+        "source": "https://www.apple.com/vn/shop/browse/open/salespolicies (đọc ngày 2026-11-29)"
+      },
+      "entity_id": "apple-vn-0313510827",
+      "domains": [
+        "apple.com"
+      ],
+      "hosts": [
+        "www.apple.com"
+      ],
+      "path_prefixes": [
+        "/vn/"
+      ],
+      "base_url": "https://www.apple.com",
+      "tier": "A",
+      "tier_labels": "Cửa hàng của hãng",
+      "tier_source": "note web uy tín bảng 2.2 (dòng Apple Store trực tuyến)",
+      "robots": {
+        "url": "https://www.apple.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Gần như mở"
+      },
+      "terms": [
+        {
+          "url": "https://www.apple.com/vn/legal/terms/site.html",
+          "read_on": "2026-11-29",
+          "quote": "“rô bốt”, “nhện” hoặc thiết bị tự động"
+        },
+        {
+          "url": "https://www.apple.com/vn/legal/terms/site.html",
+          "read_on": "2026-11-29",
+          "quote": "để truy cập, có được, thiết kế đối chiếu, sao chép hoặc theo dõi bất kỳ phần nào của Trang web hoặc Nội dung bất kỳ"
+        }
+      ],
+      "verdict": "do_not_use",
+      "verdict_vi": "Không dùng: robots cho phép nhưng điều khoản cấm rô bốt, nhện hoặc thiết bị tự động.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": false,
+      "product_url_patterns": [],
+      "product_url_examples": [],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Không áp dụng (web không dùng)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không thử."
+      },
+      "notes": []
+    },
+    {
+      "id": "xiaomi",
+      "aliases": [
+        "mi"
+      ],
+      "name": "Xiaomi Việt Nam",
+      "legal_entity": {
+        "name": "Công ty TNHH Xiaomi Việt Nam",
+        "tax_id": "0315464460",
+        "source": "https://www.mi.com/vn/ (footer, đọc ngày 2026-11-29)"
+      },
+      "entity_id": "xiaomi-vn-0315464460",
+      "domains": [
+        "mi.com"
+      ],
+      "hosts": [
+        "www.mi.com"
+      ],
+      "path_prefixes": [
+        "/vn/"
+      ],
+      "base_url": "https://www.mi.com",
+      "tier": "A",
+      "tier_labels": "Website chính thức của hãng, có thanh toán trực tuyến",
+      "tier_source": "note web uy tín bảng 2.2 (dòng Xiaomi Việt Nam)",
+      "robots": {
+        "url": "https://www.mi.com/robots.txt",
+        "read_on": "2026-11-29",
+        "summary": "Cấm /*/search/"
+      },
+      "terms": [
+        {
+          "url": "https://www.mi.com/vn/support/terms/terms-of-use/",
+          "read_on": "2026-11-29",
+          "quote": "Việc sử dụng các công cụ tìm kiếm hoặc trích xuất dữ liệu và nội dung từ nền tảng của chúng tôi để tái sử dụng và / hoặc tạo cơ sở dữ liệu của riêng chúng tôi"
+        }
+      ],
+      "verdict": "do_not_use",
+      "verdict_vi": "Không dùng: mục 15.2 của điều khoản cấm công cụ tìm kiếm hoặc trích xuất dữ liệu.",
+      "verdict_source": "note khả thi bảng 2 và mục 2.1",
+      "enabled": false,
+      "product_url_patterns": [],
+      "product_url_examples": [],
+      "sitemaps": [],
+      "sitemap_child_hint": "",
+      "min_interval_s": 2,
+      "min_interval_origin": "Không áp dụng (web không dùng)",
+      "comments": {
+        "in_html": false,
+        "usable": false,
+        "note": "Không thử."
+      },
+      "notes": []
+    }
+  ]
+}

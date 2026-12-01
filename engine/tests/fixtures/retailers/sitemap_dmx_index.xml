@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-made test fixture (2026-11-29). A sitemap index in the usual protocol shape; the real file was never downloaded. -->
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://www.dienmayxanh.com/newsitemap/sitemap-product-1.xml</loc></sitemap>
+  <sitemap><loc>https://www.dienmayxanh.com/newsitemap/sitemap-product-2.xml</loc></sitemap>
+  <sitemap><loc>https://www.dienmayxanh.com/newsitemap/sitemap-news.xml</loc></sitemap>
+  <sitemap><loc>https://shopee.vn/sitemap.product.xml</loc></sitemap>
+</sitemapindex>

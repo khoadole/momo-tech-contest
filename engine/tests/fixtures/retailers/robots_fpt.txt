@@ -1,0 +1,8 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for fptshop.com.vn. Not a copy.
+User-agent: *
+Disallow: /tim-kiem/
+Disallow: /ajax/
+Disallow: /*sort=
+Disallow: /*t=
+
+Sitemap: https://fptshop.com.vn/sitemap.xml

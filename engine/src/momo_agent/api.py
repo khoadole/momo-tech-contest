@@ -45,6 +45,7 @@ def _get_session(session_id: str) -> dict:
         if live.enabled():  # the service caches Shopee 4 h and Lazada 30 min, so this is usually instant
             state["data"] = live.merge(state["data"],
                                        live.fetch(live.marketplace_link(state.get("url") or "") or state["query"]))
+        state["data"] = room.with_retail(state["query"], state["data"])  # retailer pages are cached 6 h
     SESSIONS[session_id] = state
     return state
 

@@ -1,0 +1,8 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for cellphones.com.vn. Not a copy.
+User-agent: *
+Disallow: /*?*
+Disallow: /catalogsearch/
+Disallow: /lapi/*
+# Crawl-delay: 30
+
+Sitemap: https://cellphones.com.vn/sitemap/sitemap_index.xml?v=google

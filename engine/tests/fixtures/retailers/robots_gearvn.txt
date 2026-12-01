@@ -1,0 +1,14 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for gearvn.com. Not a copy.
+Content-Signal: search=yes,ai-train=no,use=reference
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: *
+Allow: /

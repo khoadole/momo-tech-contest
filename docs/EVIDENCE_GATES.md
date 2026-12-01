@@ -100,3 +100,49 @@ compared each answer with the raw service data and the rules above. The fixes ar
 - **Alternatives.** Alternatives are labeled with the listing's own name, not the dataset query. A price seen only on
   websosanh says so. When none passed the wallet check, the text says they are cheaper but still do not fit, and
   @muasam's prompt no longer carries the free-cash figure.
+
+## Retailer pages, reviews and warranty (01/12, Khuy's requests)
+
+**What Khuy chose (01/12):**
+- read prices on the retailers' own pages, all 7 groups: TGDĐ/ĐMX, FPT Shop, Viettel Store, CellphoneS, Hoàng Hà,
+  Phong Vũ, MediaMart. The contest app is taken as non-commercial for the four whose terms ban commercial use
+  (feasibility note of 29/11);
+- filter junk reviews, surface complaints about fake goods and warranty, and say where the reviews come from;
+- warranty is shown only, never a gate.
+
+**Retailer pages** (`engine/src/momo_agent/retail/`, ported from the momo-techday-2026 prototype with its tests).
+- **Finding the page (offline, once).** `dataset/build_retail_map.py` reads each site's product sitemap, as named in
+  its robots.txt, and keeps the links whose words match the product. It opens the best link and keeps it only when the
+  page's own product is this exact variant with a price. The result is `dataset/retail_pages.jsonl`. websosanh's
+  merchant links are not used: its robots.txt disallows `/*direct.htm`.
+- **In a chat.** The mapped pages are read again, in parallel with Shopee and Lazada, and cached 6 hours. A page read
+  replaces websosanh's row for the same seller. ĐMX and TGDĐ count as one seller: one company, one price list.
+- **Gates.**
+  - A price counts only when the offer names the asked variant with its size, the price is written on the page, and
+    the item is in stock.
+  - Otherwise the trail says why there is no price: a page that does not price this variant separately (FPT Shop's
+    iPhone 16 page), out of stock, or blocked.
+  - A page that cannot be read now falls back to the price the map read, with its time.
+- **Politeness.** robots.txt is read first. Requests to one site are at least 2 s apart, or the site's Crawl-delay
+  when it is longer. The bot stops on 403, 429 or a challenge. It sends no cookies and an honest User-Agent.
+- **First real reads (01/12).** iPhone 16 128GB: Viettel Store 21.990.000đ, MediaMart 22.990.000đ, Hoàng Hà
+  24.090.000đ. websosanh had shown MediaMart at 18.990.000đ, and that price was the card's "best price" in the real
+  retest.
+
+**Reviews.**
+- Ads posted as reviews count for nothing: Vietlott jackpot, "sỉ lẻ", "mình bán", hashtag runs, links. All 8 hits in
+  `reviews.jsonl` are ads.
+- Reviews of 3★ or less at the chosen seller that say fake, used, opened seal or no warranty card are quoted in the
+  seller step. They are read on the accented text, because folded, "hàng giả" equals "hàng giao". On the 150 products
+  3 sellers are flagged, all 3 relevant.
+- The reviews step says which sites the reviews were read on: Tiki, Shopee, Lazada only.
+
+**Warranty.** The warranty comes from the retailer page's own sentence ("Bảo hành chính hãng 12 tháng"; paid
+extended-warranty packages are skipped), or from the seller's listing title, labeled as the seller's claim. When it is
+unknown, "Hỏi rõ bảo hành" is added to what the user can check.
+
+**Who set what.** Picked by Claude on 01/12, not yet reviewed:
+- the variant and stock gates;
+- the 12 s wait for retailer pages;
+- the ad and complaint patterns;
+- the 700-request cap of the one-off map run.

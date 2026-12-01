@@ -1,0 +1,10 @@
+# Hand-made test fixture (2026-11-29): mirrors the lines the feasibility note recorded for mediamart.vn. Not a copy;
+# the note does not give the three product sitemap names, these are made up.
+User-agent: GPTBot
+Crawl-delay: 5
+
+User-agent: *
+Allow: /
+
+Sitemap: https://mediamart.vn/sitemap_product_1.xml
+Sitemap: https://mediamart.vn/sitemap_news.xml

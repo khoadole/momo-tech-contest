@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-made test fixture (2026-11-29). A plain urlset (no index), slugs in the shape of the note's example. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://fptshop.com.vn/dien-thoai/iphone-16-pro-max</loc></url>
+  <url><loc>https://fptshop.com.vn/dien-thoai/iphone-16-pro-max-512gb</loc></url>
+  <url><loc>https://fptshop.com.vn/tai-nghe/tai-nghe-sony-wh-1000xm5</loc></url>
+  <url><loc>https://fptshop.com.vn/tim-kiem/iphone</loc></url>
+</urlset>

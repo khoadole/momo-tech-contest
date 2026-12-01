@@ -1,6 +1,21 @@
 # Gộp nhánh huy/bang-chung và chạy trên máy 84
 
-## Trạng thái mới nhất (01/12, ~10:30): giá trực tiếp BẬT, dùng service mới của Khuy
+## Trạng thái mới nhất (01/12, chiều): thêm giá trên trang chuỗi bán lẻ, lọc đánh giá, bảo hành
+
+- **Đã chạy lại 9 câu thật (11:22, vòng 2, sau c5623e7).** 7 câu ra thẻ đúng luật. Câu S25 Ultra lần đầu ra "Mua
+  ngay" nhờ giá Shopee Mall đã xác nhận: SamCenter Official Store 25.290.000đ. Link Lazada đọc được vì Lazada hết tạm
+  dừng. Hai câu (WH-1000XM5, máy giặt FV1409S4M1) bị proxy web cắt ở giây 30, vì đọc cả Shopee lẫn Lazada mất hơn 30
+  giây. Đã sửa ở bfaaf8f: `proxyTimeout` 120 giây, engine gửi dòng tiến trình 6 giây một lần. Kết quả lưu ở
+  `momo-run/test-2026-12-01-r2/` trên máy 84.
+- **Lọc đánh giá và bảo hành (7001bc0):**
+  - đánh giá quảng cáo không được tính;
+  - lời chê hàng giả hoặc bảo hành ở đúng nơi bán được chọn được trích ra;
+  - thẻ ghi rõ đánh giá đọc ở đâu;
+  - bảo hành chỉ hiển thị, không chặn kết luận (Khuy chốt).
+- **Giá trên trang chuỗi bán lẻ** (`ENABLE_RETAIL_PAGES=1`, gói `engine/src/momo_agent/retail/`, bản đồ
+  `dataset/retail_pages.jsonl`): chi tiết ở `docs/EVIDENCE_GATES.md`, mục "Retailer pages".
+
+## Trạng thái (01/12, ~10:30): giá trực tiếp BẬT, dùng service mới của Khuy
 
 - Khuy dựng service cào Shopee + Lazada mới, gọi qua Tailscale `http://100.77.135.71:8300` (`192.168.1.29:8300` chỉ
   trong Wi-Fi của máy đó). Engine thử 8201 trên máy 84 trỏ sang service này, `ENABLE_LIVE_PRICES=1`, token riêng của
