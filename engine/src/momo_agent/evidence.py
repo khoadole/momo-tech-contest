@@ -39,7 +39,11 @@ SOURCE_VI = {"tiki": "Tiki", "nguyenkim": "Nguyễn Kim", "websosanh": "websosan
 RETAIL_PAGE_VI = {"ok": "đọc được giá", "variant_unclear": "trang không ghi giá riêng cho đúng biến thể này",
                   "out_of_stock": "hết hàng", "no_price": "trang không ghi giá", "no_product": "không thấy sản phẩm",
                   "timeout": "quá thời gian chờ", "busy": "chưa tới lượt đọc", "locked": "tạm ngừng đọc site này",
-                  "challenge": "site đòi xác minh, bot dừng", "network": "lỗi mạng"}
+                  "challenge": "site đòi xác minh, bot dừng", "network": "lỗi mạng",
+                  # off-list products (retail/catalog.py, 01/12): the saved link list of the site has no such page
+                  "no_page": "không có trang bán mẫu này", "http_404": "trang không còn",
+                  "blocked_robots": "site không cho bot đọc trang này", "budget": "hết lượt đọc trong câu này",
+                  "daily_cap": "hết lượt đọc trong ngày"}
 # Source statuses written by shop.crawl (dataset) and by momo-price-service (docs/USAGE.md section 5 of that repo).
 SOURCE_STATUS_VI = {
     "ok": "đã đọc",

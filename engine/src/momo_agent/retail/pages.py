@@ -13,7 +13,7 @@ Two phases, because a product sitemap has up to 22.000 links and 391 files (ĐMX
    product with a price. Result: dataset/retail_pages.jsonl (query, site, url, the price read then).
 2. In a chat: `rows_for(query)` re-reads the mapped pages of that product (in parallel per site, pages cached 6 hours)
    and returns them as offer rows. A page that cannot be read now falls back to the price of the map, with its time.
-A product outside dataset/ has no map entry: the card says the retailer pages were not compared.
+A product outside dataset/ has no map entry: its pages are found in the saved link lists instead (catalog.py, 01/12).
 
 Two gates keep a wrong price out (a wrong confirmed price would be worse than the comparison-site price it replaces):
 - the variant: an offer counts only when its name is the same product as the query AND carries the query's sizes

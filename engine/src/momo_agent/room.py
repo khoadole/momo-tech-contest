@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
-from .retail import pages
+from .retail import catalog, pages
 from .constants import (
     ALT_FALLBACK_CAP_SHARE, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI, MAX_DISCUSSION_TURNS,
     REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
@@ -95,12 +95,28 @@ def _with_progress(fn: Callable[[], Any], label: str) -> Generator[dict, None, A
 
 
 def _retail_rows(query: str) -> tuple[list[dict], dict]:
-    """Offer rows read now on the retailer pages mapped to a dataset product (retail/pages.py), and that source's status.
+    """Offer rows read now on the trusted retailer pages, and that source's status: the pages mapped to a dataset
+    product (retail/pages.py), or for any other product the pages found in the saved link lists of those sites
+    (retail/catalog.py, Khuy 01/12: Shopee and Lazada alone are not enough).
     Never raises: a failure is a status, so the chat goes on with the other sources."""
     try:
-        return pages.rows_for(query, None, shop.page_is_product)
+        if query in shop.all_queries():
+            return pages.rows_for(query, None, shop.page_is_product)
+        return catalog.rows_for(query, None, shop.page_is_product)
     except Exception as e:  # noqa: BLE001
         return [], {"status": "error", "n": 0, "note": type(e).__name__}
+
+
+def _merge_retail(data: dict, fut) -> Generator[dict, None, dict]:
+    """`data` plus the retailer-page rows of `fut` (a _retail_rows future), with a progress line while it runs."""
+    if not fut.done():
+        yield {"progress": "Đang đọc giá trên trang các chuỗi bán lẻ (CellphoneS, FPT Shop, Điện Máy Xanh...)"}
+    rows, status = yield from _with_progress(fut.result, "Vẫn đang đọc trang các chuỗi bán lẻ")
+    return pages.merge(data, rows, status)
+
+
+def _has_priced_offer(data: dict) -> bool:
+    return any(o.get("price") for o in data["offers"])
 
 
 def with_retail(query: str, data: dict) -> dict:
@@ -380,12 +396,27 @@ def _live_status_vi(sources: dict) -> str:
     return "; ".join(g for s, v in (sources or {}).items() if (g := evidence.source_gap_vi(s, v)))
 
 
-def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None) -> dict:
+def _retail_checked_vi(info: dict | None) -> str | None:
+    """Which trusted retailers were looked at for an off-list product and what each one's page said ("CellphoneS
+    (hết hàng), FPT Shop (không có trang bán mẫu này)"); None when that source did not run."""
+    sites = (info or {}).get("sites") or {}
+    if not sites:
+        return None
+    said = [f"{evidence.source_vi(s)} ({evidence.RETAIL_PAGE_VI.get(st.split(' ')[0], st)})" for s, st in sites.items()]
+    return f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {', '.join(said)}."
+
+
+def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None,
+               retail_sources: dict | None = None) -> dict:
     """Reply when the product is not in the crawled data: check a price the user wrote, else say so and offer the
     nearest items or a wallet question.
 
     live_tried: Shopee and Lazada were asked live (live.py) and gave no priced listing either; live_sources says why.
+    retail_sources: the trusted retailers' status (retail/catalog.py); with live prices on it is live_sources["retail"].
     A pasted link is called "link bạn gửi", never echoed raw (real retest 01/12 showed a 100-character URL)."""
+    live_sources = dict(live_sources or {})
+    retail_sources = live_sources.pop("retail", None) or retail_sources
+    retail_said = _retail_checked_vi(retail_sources)
     link = re.search(r"https?://\S+", product_text)
     if link:
         site = next((name for host, name in (("shopee", "Shopee "), ("lazada", "Lazada "), ("tiki", "Tiki "))
@@ -407,10 +438,12 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, 
              if status else
              "Mình đã hỏi thêm Shopee và Lazada nhưng chưa thấy tin bán có giá cho món này, và mình không đoán giá."
              if live_tried else
+             "Chưa nơi bán nào mình kiểm được có giá cho món này, và mình không đoán giá."
+             if retail_said else
              "Món ngoài danh sách thì mình chưa so giá được, kể cả khi bạn dán link, và mình không đoán giá.")
     points = ([f"Gần nhất mình có: {', '.join(near)}."] if near else []) + [
-        where, "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này."]
-    scope = "" if live_tried else f" (bản thử mới quét {shop.product_count()} món)"
+        where, *([retail_said] if retail_said else []), "Bạn vẫn hỏi @taichinh được về ví của bạn tháng này."]
+    scope = "" if live_tried or retail_said else f" (bản thử mới quét {shop.product_count()} món)"
     return _note("advisor", f"Mình chưa có dữ liệu cho “{label}”{scope}.", points)
 
 
@@ -858,8 +891,12 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
     product_text = ctx.intent.get("product_text", "")
     if product_text:
         query = shop.resolve(product_text)
-        # retailer pages of a dataset product are read while Shopee and Lazada are asked (different sites, in parallel)
-        retail = (query, _LIVE_POOL.submit(_retail_rows, query)) if query and pages.enabled() else None
+        typed = None if re.search(r"https?://", product_text) else shop.product_words(product_text)
+        # retailer pages are read while Shopee and Lazada are asked (different sites, in parallel): the mapped pages of
+        # a dataset product, or for any other typed product the pages found in the saved link lists (retail/catalog.py)
+        key = query or typed
+        retail = (key, _LIVE_POOL.submit(_retail_rows, key)) if key and pages.enabled() else None
+        merged = False
         if live.enabled():
             link = live.marketplace_link(product_text)
             ask = link or query or shop.product_words(product_text)
@@ -875,7 +912,10 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             else:
                 query = shop.fold(resp.get("query") or "") if link else shop.product_words(product_text)
                 data = live.only(query, resp)
-                if not query or not live.has_offers(data):
+                if query and pages.enabled():  # off-list: the trusted retailers count as much as Shopee and Lazada
+                    fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
+                    data, merged = (yield from _merge_retail(data, fut)), True
+                if not query or not _has_priced_offer(data):
                     yield _not_found(ctx, product_text, live_tried=True, live_sources=data["sources"])
                     return
                 if not link and not shop.model_numbers(query):
@@ -886,15 +926,21 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                     return
         elif query:
             data = shop.crawl(query)
+        elif retail:  # live prices off: an off-list product is still looked up on the trusted retailers
+            query = retail[0]
+            data, merged = (yield from _merge_retail(live.only(query, {}), retail[1])), True
+            if not _has_priced_offer(data):
+                yield _not_found(ctx, product_text, retail_sources=data["sources"].get("retail"))
+                return
+            if not shop.model_numbers(query):
+                yield _ask_model(product_text, query, data)
+                return
         else:
             yield _not_found(ctx, product_text)
             return
-        if pages.enabled() and query in shop.all_queries():
+        if not merged and pages.enabled() and query in shop.all_queries():
             fut = retail[1] if retail and retail[0] == query else _LIVE_POOL.submit(_retail_rows, query)
-            if not fut.done():
-                yield {"progress": "Đang đọc giá trên trang các chuỗi bán lẻ (CellphoneS, FPT Shop, Điện Máy Xanh...)"}
-            rows, status = yield from _with_progress(fut.result, "Vẫn đang đọc trang các chuỗi bán lẻ")
-            data = pages.merge(data, rows, status)
+            data = yield from _merge_retail(data, fut)
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = data
     elif not ctx.session.get("query"):

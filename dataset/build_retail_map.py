@@ -23,12 +23,12 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 sys.stdout.reconfigure(encoding="utf-8")
 from momo_agent import shop  # noqa: E402
 from momo_agent.retail import fetch as fetch_mod  # noqa: E402
 from momo_agent.retail import pages  # noqa: E402
+from momo_agent.retail.catalog import candidates, entry  # noqa: E402  (shared with the chat's catalog lookup)
 from momo_agent.retail.config import load_config  # noqa: E402
 from momo_agent.retail.fetch import ChatBudget, PoliteFetcher, strip_query  # noqa: E402
 
@@ -39,7 +39,6 @@ SKIP_DEFAULT = {"thegioididong"}
 # at most one request every 2 s. Claude đề xuất (chưa ai duyệt).
 fetch_mod.DAILY_CAP_PER_SITE = 700
 LOC = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.I | re.S)
-ID_SUFFIX = re.compile(r"(-pid\d+|--s\d+|-p\d{5,}|\.html?)$", re.I)
 lock = threading.Lock()
 
 
@@ -90,28 +89,6 @@ def product_urls(site, fetcher):
     return out, f"ok ({len(seen)} sitemap files)"
 
 
-def slug_text(url):
-    last = urlsplit(url).path.rstrip("/").split("/")[-1]
-    last = ID_SUFFIX.sub("", ID_SUFFIX.sub("", unquote(last)))  # ".html" then "-pid355086" (Viettel Store)
-    words = re.sub(r"[-_]+", " ", last)
-    # MediaMart writes storage as "12-256g" ("...galaxy-s25-ultra-s938b-5g-12-256g-xanh"): 256 g would read as a weight
-    return re.sub(r"\b(32|64|128|256|512)g\b", r"\1gb", re.sub(r"\b1t\b", "1tb", words))
-
-
-def candidates(query, urls_with_words):
-    a = shop.attrs(query)
-    need = {w for w in a.model if len(w) >= 2}
-    out = []
-    for url, words, wset in urls_with_words:
-        if need and len(need & wset) < max(1, len(need) // 2):
-            continue
-        if shop.match(query, words) != "SAME":
-            continue
-        has_sizes = a.sizes <= shop.attrs(words).sizes
-        out.append((0 if has_sizes else 1, len(words), url))
-    return [u for *_, u in sorted(out)][:3]
-
-
 def run_site(site_id, queries):
     cfg = load_config()
     site = cfg.site(site_id)
@@ -122,10 +99,7 @@ def run_site(site_id, queries):
     if not urls:  # robots.txt or the sitemap could not be read: write nothing, so the next run tries this site again
         log(site_id, "skipped: no product links, nothing written")
         return
-    words = []
-    for u in urls:
-        w = slug_text(u)
-        words.append((u, w, set(shop.tokens(shop.glue_units(shop.fold(w))))))
+    words = [entry(u) for u in urls]
     found = 0
     for q in queries:
         cands = candidates(q, words)

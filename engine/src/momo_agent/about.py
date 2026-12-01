@@ -10,7 +10,7 @@ from collections import Counter
 
 from . import evidence, linkcheck, live, llm, memory, shop
 from .retail import config as retail_config
-from .retail import pages
+from .retail import catalog, pages
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
@@ -85,6 +85,18 @@ def _retail_names() -> list[str]:
     return [cfg.site(s).name for s in cfg.enabled_ids()]
 
 
+def _catalog_note() -> str:
+    """How an off-list product is looked up on the trusted retailers (retail/catalog.py)."""
+    cfg = retail_config.load_config()
+    cat = catalog.catalog()
+    names = ", ".join(cfg.site(s).name for s in cfg.enabled_ids() if s in cat)
+    when = min(v["read_at"] or "" for v in cat.values())[:10]
+    when = f"{when[8:10]}/{when[5:7]}/{when[:4]}" if len(when) == 10 else "?"
+    return (f"Với món ngoài danh sách, bot cũng tìm trang của món đó trong danh sách sản phẩm (sitemap) của {names}, "
+            f"lưu ngày {when}, rồi mở tối đa {catalog.PAGES_PER_SITE} trang mỗi site để đọc giá theo cùng luật trên. "
+            "Bỏ qua trang sửa chữa, linh kiện và phụ kiện. Site không có trang của món đó được ghi rõ trên thẻ.")
+
+
 def _retail_notes() -> list[str]:
     """What the retailer-page source does and the terms behind each site (retail/retailers.json)."""
     if not pages.enabled():
@@ -93,7 +105,7 @@ def _retail_notes() -> list[str]:
     terms = {"use_for_price": "điều khoản không có câu cấm đọc giá công khai",
              "pending_commercial": "điều khoản cấm dùng nội dung cho mục đích thương mại khi chưa được phép; nhóm coi "
                                    "bản dự thi là phi thương mại, Khuy chốt 01/12"}
-    mapped = {m["site"] for rows in pages.page_map().values() for m in rows}
+    mapped = {m["site"] for rows in pages.page_map().values() for m in rows} | set(catalog.catalog())
     sites = "; ".join(f"{cfg.site(s).name} ({terms.get(cfg.site(s).verdict, cfg.site(s).verdict_vi)})"
                       for s in cfg.enabled_ids() if s in mapped)
     shared = [cfg.site(s).name for s in cfg.enabled_ids() if s not in mapped
@@ -104,6 +116,7 @@ def _retail_notes() -> list[str]:
         "Với món trong danh sách đọc sẵn, bot mở lại trang sản phẩm trên trang của các chuỗi bán lẻ mỗi khi bạn hỏi "
         "(lưu 6 giờ) để đọc giá, còn hàng và bảo hành. Bot chỉ nhận giá khi trang ghi đúng biến thể (dung lượng, phiên "
         "bản), giá có hiện trên trang và còn hàng; giá trên trang thay cho giá websosanh của cùng nơi bán.",
+        *([_catalog_note()] if catalog.catalog() else []),
         "Bot đọc robots.txt của từng site trước, chỉ mở trang được phép, cách nhau ít nhất 2 giây và dừng khi site chặn. "
         "Các site: " + sites + ".",
     ]
@@ -191,8 +204,12 @@ def about() -> dict:
             {"verdict": "Chờ đến ngày lương", "meaning": "@taichinh thấy món này chưa vừa ví lúc này."},
         ],
         "limits": [
-            *([] if live.enabled() else [f"Bản này chỉ so được {ds['products']} món đã đọc sẵn; món ngoài danh sách thì "
-                                         "bot nói chưa có dữ liệu, không đoán giá."]),
+            *([] if live.enabled() else
+              [f"Shopee và Lazada không được hỏi trực tiếp trong bản này: món ngoài {ds['products']} món đọc sẵn chỉ "
+               "được tìm trên trang các chuỗi bán lẻ; không thấy thì bot nói chưa có dữ liệu, không đoán giá."]
+              if pages.enabled() and catalog.catalog() else
+              [f"Bản này chỉ so được {ds['products']} món đã đọc sẵn; món ngoài danh sách thì "
+               "bot nói chưa có dữ liệu, không đoán giá."]),
             "Bot chỉ tư vấn: không có nút thanh toán, bạn tự quyết và tự trả tiền trên trang của nơi bán.",
             "Giá chưa gồm phí ship và mã giảm giá; voucher phụ thuộc tài khoản của bạn nên bot không thấy.",
             "Chưa có lịch sử giá, nên bot không nói được giảm giá là thật hay ảo, và không khuyên “chờ sale”.",

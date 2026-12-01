@@ -1,7 +1,18 @@
-"""Opt-in fixtures for the link-check tests (nothing here is autouse, so test_core.py runs as before)."""
+"""Opt-in fixtures for the link-check tests, plus one autouse fixture: no test reads the real saved retailer link
+lists (dataset/retail_catalog/), so an off-list product never reaches a real retailer page by accident."""
 import pytest
 
 import linkcheck_world
+from momo_agent.retail import catalog
+
+
+@pytest.fixture(autouse=True)
+def empty_retail_catalog(monkeypatch, tmp_path_factory):
+    """Tests that need saved link lists write their own (tests/test_retail_catalog.py)."""
+    monkeypatch.setattr(catalog, "CATALOG_DIR", tmp_path_factory.mktemp("retail_catalog"))
+    catalog._load.cache_clear()
+    yield
+    catalog._load.cache_clear()
 
 
 @pytest.fixture
