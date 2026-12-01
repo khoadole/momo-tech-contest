@@ -40,7 +40,8 @@ Bot mua sắm hiện chỉ có giá cho 150 món đã cào ngày 29/11, cộng S
 ## Để người viết code quyết (lựa chọn của Claude, chưa ai duyệt)
 
 - `max_uses` của lần tìm: 1 (mỗi lần tìm thêm là 0,01 USD); nâng lên 2 chỉ khi đo thấy 1 lần không đủ.
-- Món xếp `other`: không lấy giá từ web, thẻ nói rõ chưa có danh sách nơi bán cho loại hàng này.
+- Món xếp `other` hoặc chưa xếp được nhóm: giữ như hiện nay, chỉ tìm trong các chuỗi điện máy đã bật.
+- Món không phải đồ công nghệ (mỹ phẩm, sức khoẻ, tạp hoá, thời trang) thường không có số model. Luật hiện tại bỏ qua trang chuỗi và hỏi lại tên mẫu khi không có số model, nên các món này sẽ không bao giờ được tìm. Đề xuất: với 4 nhóm này, bỏ yêu cầu số model, thay bằng luật "cùng sản phẩm" chặt: mọi chữ trong tên người dùng gõ phải có trong tên trên trang, cùng dung tích, không phải combo. Chờ Khuy xác nhận.
 - Bộ đọc trang cho nơi bán mới: ưu tiên JSON-LD Product/Offer; nơi bán không có JSON-LD thì chưa đọc giá.
 - Giữ cache 24 giờ và trần số lần gọi mỗi giờ như `websearch.py` hiện có.
 
