@@ -407,7 +407,8 @@ def _retail_checked_vi(info: dict | None) -> str | None:
     """Which trusted retailers were looked at for an off-list product and what each one's page said ("CellphoneS
     (hết hàng), FPT Shop (không có trang bán mẫu này)"); None when that source did not run."""
     said = evidence.retail_checked_vi(info)
-    return f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {said}." if said else None
+    w = evidence.websearch_vi((info or {}).get("web_search"))
+    return (f"Mình cũng đã xem trang các chuỗi bán lẻ uy tín: {said}" + (f" ({w})" if w else "") + ".") if said else None
 
 
 def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, live_sources: dict | None = None,

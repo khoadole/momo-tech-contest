@@ -25,7 +25,7 @@ from typing import Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from .. import shop
-from . import pages
+from . import pages, websearch
 from .config import load_config
 
 CATALOG_DIR = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[4] / "dataset")) / "retail_catalog"
@@ -95,18 +95,30 @@ def _load(path: str) -> dict[str, dict]:
 
 def rows_for(query: str, category: Optional[str], same: Callable[[str, str], bool]) -> tuple[list[dict], dict]:
     """Offer rows read now on the trusted retailer pages of a product outside the dataset, and the status of this
-    source for the evidence trail: {"status", "n", "sites": {site_id: status}, "catalog_read_at"}."""
+    source for the evidence trail: {"status", "n", "sites": {site_id: status}, "catalog_read_at", "web_search"}.
+
+    The pages come from the saved link lists and, when the Claude web search is on (websearch.py, Khuy 01/12), from
+    the result links on the same trusted sites; both go through the same `candidates` rules. A site with no saved list
+    (ĐMX and TGDĐ on 01/12) is looked at only through the web search."""
     cfg = load_config()
     if not pages.enabled():
         return [], {"status": "disabled", "n": 0}
     cat = catalog()
-    on = [sid for sid in cfg.enabled_ids() if sid in cat]
+    enabled_ids = cfg.enabled_ids()
+    w_links, w_status = [], None
+    if websearch.enabled():
+        w_links, w_status = websearch.search(query, [min(cfg.site(s).hosts, key=len) for s in enabled_ids])
+    searched = bool(w_status) and w_status["status"] in ("ok", "cached")
+    on = [sid for sid in enabled_ids if sid in cat or searched]
+    extra = {"web_search": w_status} if w_status else {}
     if not on:
-        return [], {"status": "no_data", "n": 0}
+        return [], {"status": "no_data", "n": 0, **extra}
     sites: dict[str, str] = {}
     todo = []
     for sid in on:
-        found = candidates(query, cat[sid]["entries"], PAGES_PER_SITE)
+        site = cfg.site(sid)
+        entries = [entry(u) for u in w_links if site.owns(u)] + (cat[sid]["entries"] if sid in cat else [])
+        found = candidates(query, entries, PAGES_PER_SITE)
         if found:
             todo.append((cfg.site(sid), found))
         else:
@@ -131,6 +143,6 @@ def rows_for(query: str, category: Optional[str], same: Callable[[str, str], boo
         sites[site.id] = page["status"]
         if page["status"] == "ok":
             rows.append(pages.offer_row(site, query, category, page, live=True))
-    read_at = min((cat[s]["read_at"] or "" for s in on), default="") or None
+    read_at = min((cat[s]["read_at"] or "" for s in on if s in cat), default="") or None
     return rows, {"status": "ok", "n": len(rows), "sites": {s: sites[s] for s in on if s in sites},
-                  "catalog_read_at": read_at}
+                  "catalog_read_at": read_at, **extra}

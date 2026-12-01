@@ -93,6 +93,18 @@ def source_gap_vi(src: str, info: dict) -> str | None:
     return f"{name} {SOURCE_STATUS_VI.get(st, st)}, chưa so được giá ở đó"
 
 
+def websearch_vi(w: dict | None) -> str | None:
+    """What the Claude web search for trusted retailer pages gave (retail/websearch.py, Khuy 01/12); None when off."""
+    if not w or w.get("status") == "disabled":
+        return None
+    st, n = w.get("status"), w.get("links") or 0
+    if st in ("ok", "cached"):
+        return (f"tìm trên web: {n} trang của các chuỗi bán lẻ" if n
+                else "tìm trên web: không thấy trang nào của các chuỗi bán lẻ")
+    return {"rate_limited": "đã chạm giới hạn số lần tìm web trong giờ, chưa tìm thêm",
+            "error": "tìm trên web bị lỗi, chưa tìm thêm được"}.get(st, f"tìm trên web: {st}")
+
+
 def retail_checked_vi(info: dict | None) -> str | None:
     """What each trusted retailer's page said for this product ("CellphoneS (hết hàng), FPT Shop (không có trang bán
     mẫu này)"); None when that source did not run. Used by the card's reason and the not-found reply."""
@@ -192,6 +204,8 @@ def sources_step(data: dict) -> dict:
                 ok_names.append(f"{source_vi(src)} {n}")
             value = "; ".join(f"{source_vi(s)}: {RETAIL_PAGE_VI.get(st.split(' ')[0], st.split(' ')[0])}"
                               f"{st[len(st.split(' ')[0]):]}" for s, st in info["sites"].items())
+            if w := websearch_vi(info.get("web_search")):
+                value += f" ({w})"
         elif status in ("ok", "stale") and n:
             ok_names.append(f"{source_vi(src)} {n}")
             value = f"{n} tin bán" + (f" ({label})" if status != "ok" else "")

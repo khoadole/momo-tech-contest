@@ -10,7 +10,7 @@ from collections import Counter
 
 from . import evidence, linkcheck, live, llm, memory, shop
 from .retail import config as retail_config
-from .retail import catalog, pages
+from .retail import catalog, pages, websearch
 from .constants import (
     LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
@@ -117,9 +117,19 @@ def _retail_notes() -> list[str]:
         "(lưu 6 giờ) để đọc giá, còn hàng và bảo hành. Bot chỉ nhận giá khi trang ghi đúng biến thể (dung lượng, phiên "
         "bản), giá có hiện trên trang và còn hàng; giá trên trang thay cho giá websosanh của cùng nơi bán.",
         *([_catalog_note()] if catalog.catalog() else []),
+        *([_websearch_note()] if websearch.enabled() else []),
         "Bot đọc robots.txt của từng site trước, chỉ mở trang được phép, cách nhau ít nhất 2 giây và dừng khi site chặn. "
         "Các site: " + sites + ".",
     ]
+
+
+def _websearch_note() -> str:
+    """The Claude web search (retail/websearch.py): what it is used for and what it is not used for."""
+    return ("Với món ngoài danh sách, bot còn tìm trên web bằng công cụ tìm kiếm của Claude (Anthropic), chỉ trong "
+            "các site chuỗi bán lẻ ở trên, kể cả Thế Giới Di Động và Điện Máy Xanh. Bot chỉ lấy link tới trang bán từ "
+            "kết quả tìm, không lấy giá trong đoạn trích; giá vẫn đọc trên chính trang bán theo luật trên. Giới hạn: "
+            f"tối đa {websearch.MAX_USES} lần tìm cho một câu hỏi, nhớ kết quả {websearch.CACHE_H} giờ, tối đa "
+            f"{websearch.SEARCHES_PER_HOUR} lần gọi một giờ.")
 
 
 def _privacy() -> dict:
@@ -138,6 +148,10 @@ def _privacy() -> dict:
         sent.append({"to": "Trang của các chuỗi bán lẻ (" + ", ".join(_retail_names()) + ")",
                      "what": "Không gì bạn gõ: máy chủ chỉ mở trang sản phẩm công khai của món bạn hỏi.",
                      "why": "đọc giá, tình trạng còn hàng và bảo hành trên trang của nơi bán"})
+    if pages.enabled() and websearch.enabled():
+        sent.append({"to": "Anthropic (công cụ tìm web của Claude)",
+                     "what": "Tên món bạn hỏi (khi món ngoài danh sách đọc sẵn) kèm tên miền các chuỗi bán lẻ.",
+                     "why": "tìm trang bán của món đó trên các chuỗi bán lẻ uy tín"})
     if linkcheck.domain_check.live_reputation_enabled():
         sent.append({"to": "Máy chủ RDAP của đuôi tên miền", "what": "Tên miền của link bạn dán.",
                      "why": "tra tuổi tên miền"})

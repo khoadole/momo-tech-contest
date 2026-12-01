@@ -3,16 +3,20 @@ lists (dataset/retail_catalog/), so an off-list product never reaches a real ret
 import pytest
 
 import linkcheck_world
-from momo_agent.retail import catalog
+from momo_agent.retail import catalog, websearch
 
 
 @pytest.fixture(autouse=True)
 def empty_retail_catalog(monkeypatch, tmp_path_factory):
-    """Tests that need saved link lists write their own (tests/test_retail_catalog.py)."""
+    """Tests that need saved link lists write their own (tests/test_retail_catalog.py). The Claude web search is off
+    and forgets its cache, so no test calls the API (tests/test_retail_websearch.py stubs it)."""
     monkeypatch.setattr(catalog, "CATALOG_DIR", tmp_path_factory.mktemp("retail_catalog"))
+    monkeypatch.delenv("ENABLE_WEB_SEARCH", raising=False)
     catalog._load.cache_clear()
+    websearch.reset()
     yield
     catalog._load.cache_clear()
+    websearch.reset()
 
 
 @pytest.fixture
