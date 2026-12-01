@@ -91,6 +91,7 @@ def chat(workers: int = 6) -> dict:
 
 if __name__ == "__main__":
     import sys
+    sys.stdout.reconfigure(encoding="utf-8")  # Vietnamese misses crashed the print on a Windows console (cp1252)
     if "chat" in sys.argv:  # python -m momo_agent.eval chat   (routing eval; calls Claude if ANTHROPIC_API_KEY is set)
         print(json.dumps(chat(), ensure_ascii=False, indent=1))
     else:
