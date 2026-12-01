@@ -1,6 +1,6 @@
 # Tìm web mở, chỉ lấy nơi bán uy tín theo nhóm hàng (thiết kế ngắn)
 
-Trạng thái (01/12 tối): code xong trên nhánh `huy/seller-review` (476 test), chưa gộp `main`, chưa bật trên web 3200. Danh sách nơi bán review xong, engine dùng 14 nơi bán. Kết quả chạy thật và các quyết định Claude tự đưa ra ở hai mục cuối.
+Trạng thái (01/12 tối): đã gộp vào `main` (b8a4fa7, 488 test), chưa bật trên web 3200. Engine dùng 16 nơi bán đã kiểm. Mọi lần tìm và đọc trang đều lưu vào database (mục "Cập nhật 01/12 tối" cuối file). Kết quả chạy thật và các quyết định Claude tự đưa ra ở các mục cuối.
 
 ## Vì sao
 
@@ -77,3 +77,12 @@ Bot mua sắm hiện chỉ có giá cho 150 món đã cào ngày 29/11, cộng S
 10. Điểm đánh giá có số lượt trên 20.000 bị bỏ phần số lượt (là số của cả cửa hàng, ví dụ Pharmacity 136.723).
 11. Biến `RETAILER_SITES` nếu đặt sẽ tắt luôn các nơi bán đã kiểm, và khi đó không tìm web (không tốn tiền).
 12. Chưa làm: phiên mở lại không giữ thu hẹp và tin nơi bán; hàng đợi tên miền lạ ghi trùng khi dùng cache; trang danh mục hoặc blog có thể chiếm 2 lượt mở trang của một nơi bán.
+
+## Cập nhật 01/12 tối (Khuy: gộp main, "cứ đọc và trả lại kết quả", lưu database)
+
+- **Gộp:** `huy/seller-review` và `huy/retail-store` đã vào `main` (b8a4fa7).
+- **Site chặn bot AI trong robots.txt:** Khuy bảo "cứ đọc và trả lại kết quả". Cocoon (bậc A, cửa hàng của hãng) và Pharmacity (bậc B; pháp nhân Công Ty Cổ Phần Dược Phẩm Pharmacity, số đăng ký 0311770883, Claude đọc footer 01/12) chuyển sang dùng cho giá. Claude đọc trang chính sách của hai site, không thấy câu cấm bot hay công cụ tự động; trang "Điều kiện chung" của Cocoon chưa mở. Trung Sơn: trang chủ trả HTTP 500, chưa xác minh pháp nhân, vẫn chưa dùng.
+- **Hộ kinh doanh:** câu trả lời của Khuy ("tôi không phải hộ kinh doanh") chưa trả lời câu hỏi đặt ra (có nhận các shop đăng ký hộ kinh doanh vào danh sách không). Giữ như cũ: 5 shop "chưa xếp" chưa dùng.
+- **Database (Khuy: lưu mỗi lần chạy, có rồi thì lấy lại, không tìm thêm):** SQLite `RETAIL_DB_PATH` (mặc định `~/.momo-engine/retail.db`). Lần tìm web lưu không hết hạn: câu đã tìm không bao giờ trả tiền tìm lần hai. Lần đọc trang dùng lại trong 6 giờ (đúng như trang Minh bạch đã hứa); quá hạn thì đọc lại trang (không tốn tiền), trang chặn thì trả kết quả đã lưu kèm giờ đọc. Hàng đợi site lạ thành bảng `seller_candidates` có đếm số lần gặp. Thời hạn 6 giờ và việc lưu tìm web không hết hạn là Claude chọn.
+- **Crawl-delay dài:** trước đây site đòi cách hơn 10 giây giữa hai request (Pharmacity: 20 giây) không bao giờ được đọc. Nay được đọc 1 trang mỗi khoảng đó, chat không phải chờ; lần đọc robots.txt không tính. Claude chọn, để làm đúng "cứ đọc".
+- **Chạy thật 84 (2 tiến trình, cùng database):** lần 1 tìm 1 lần, đọc Pharmacity 240.000đ (bí đao 500ml), 10,8 giây; lần 2 lấy hết từ database, 0 lần tìm, 2,4 giây.
