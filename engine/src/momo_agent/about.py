@@ -12,7 +12,7 @@ from . import evidence, linkcheck, live, llm, memory, shop
 from .retail import config as retail_config
 from .retail import catalog, pages, store, websearch
 from .constants import (
-    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
+    LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, LOWER_PRICE_NOTE, OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, REVIEW_BAD_AVG, REVIEW_GOOD_AVG,
     REVIEW_MIN_TRUSTED, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER,
 )
 
@@ -53,10 +53,13 @@ def _rules() -> list[dict]:
          f"{_pct(LOW_PRICE_UNOFFICIAL)} giá giữa khi không phải nơi bán chính hãng, bị loại vì hay là hàng giả, cũ hoặc "
          "phụ kiện.", "origin": team},
         {"step": "So giá", "rule": "Chọn nơi rẻ nhất trong nhóm nơi bán đáng tin nhất; giá đọc trên trang của nơi bán "
-         f"được ưu tiên khi chỉ đắt hơn tối đa {_pct(OTHER_SHOP_SAVING)}.", "origin": claude},
-        {"step": "Độ tin nơi bán", "rule": f"Chính hãng: chuỗi hoặc gian hàng chính hãng trong danh sách của bot, hoặc "
-         f"có huy hiệu chính hãng của sàn. Uy tín: từ {TRUSTED_SELLER}/100 điểm (nền 30, ghi hàng chính hãng +15, từ "
-         "4,5 sao trên ít nhất 20 đánh giá +10, giá chỉ thấy qua trang so sánh -10).", "origin": team},
+         f"được ưu tiên khi chỉ đắt hơn tối đa {_pct(OTHER_SHOP_SAVING)}. Tin rẻ hơn từ {_pct(LOWER_PRICE_NOTE)} ở nơi "
+         "bán kém tin cậy hơn không được chọn nhưng được nêu trong phần lưu ý.", "origin": claude},
+        {"step": "Độ tin nơi bán", "rule": f"Chính hãng: chuỗi hoặc gian hàng chính hãng trong danh sách của bot, có "
+         "huy hiệu chính hãng của sàn, hoặc shop mang tên “<hãng> Official Store/Flagship Store” bán đúng hàng của hãng "
+         "đó (trang tìm kiếm Lazada không ghi huy hiệu LazMall; luật này do Claude đặt 01/12). Uy tín: từ "
+         f"{TRUSTED_SELLER}/100 điểm (nền 30, ghi hàng chính hãng +15, từ 4,5 sao trên ít nhất 20 đánh giá +10, giá chỉ "
+         "thấy qua trang so sánh -10).", "origin": team},
         {"step": "Đọc đánh giá", "rule": "Chỉ tính đánh giá của tin bán khớp đúng sản phẩm. Đánh giá trùng nguyên văn "
          "chỉ tính một lần; đánh giá ít nội dung (chỉ khen giao nhanh, đóng gói) giảm trọng số; đánh giá tuyển cộng tác "
          "viên, lặp nhiều lần bị bỏ. Điểm được kéo về 4 sao khi còn ít đánh giá.", "origin": team},
