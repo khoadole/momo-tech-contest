@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(not PAGE.exists(), reason="web/ not checked out"
 
 def _ts_record(name: str) -> dict[str, str]:
     """`const NAME: Record<string, string> = { key: "value", "key": "value" };` from page.tsx."""
-    block = re.search(rf"const {name}: Record<string, string> = \{{(.*?)\}};", PAGE.read_text(), re.S)
+    block = re.search(rf"const {name}: Record<string, string> = \{{(.*?)\}};", PAGE.read_text(encoding="utf-8"), re.S)
     assert block, f"{name} not found in page.tsx"
     return {k.strip('"'): v for k, v in re.findall(r'("[^"]+"|\w+)\s*:\s*"([^"]*)"', block.group(1))}
 
@@ -30,7 +30,7 @@ def test_check_and_envelope_labels_match_engine():
 
 
 def test_strategy_labels_match_engine():
-    web = dict(re.findall(r'id: "(\w+)",\s*label: "([^"]*)"', PAGE.read_text()))
+    web = dict(re.findall(r'id: "(\w+)",\s*label: "([^"]*)"', PAGE.read_text(encoding="utf-8")))
     _same(web, constants.STRATEGY_VI)
 
 
