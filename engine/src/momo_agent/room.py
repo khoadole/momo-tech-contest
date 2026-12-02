@@ -7,14 +7,14 @@ import unicodedata
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .retail import catalog, pages, sellers
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_MIN_SHARE_OF_SAFE, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI,
-    MAX_DISCUSSION_TURNS, REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
+    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI,
+    REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
 # Picked on 01/12 from the evidence sweep so a first-time user sees each kind of answer (default persona nhanvien):
@@ -73,8 +73,8 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
         # paid and "tiền rảnh chỉ còn 602.000đ" is true (Claude's text replaced on 8211, 02/12)
         spent = before if facts.get("pays_now") and facts.get("free_cash_after_purchase") else None
         buy = bool(facts.get("shopping_says_buy"))
-        asks = bool(facts.get("needs_alternatives"))  # only then does @muasam answer in the next turn
-        check = lambda m: _finance_text_ok(m, facts_json, failed, spent, buy, may_ask_muasam=asks)  # noqa: E731
+        # @muasam never answers @taichinh in the same turn now (alternatives come from a button, 02/12)
+        check = lambda m: _finance_text_ok(m, facts_json, failed, spent, buy, may_ask_muasam=False)  # noqa: E731
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
                    session_memory=_session_memory_view(ctx.session), check=check)
 
@@ -401,12 +401,12 @@ def _advisor_alts_msg(ctx: "ChatContext", card: shop.Card, alternatives: list[di
     }
 
 
-def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, needs_alternatives: bool = False,
+def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict,
                  verifying: bool = False, turn_task: str | None = None, transcript: list[dict] | None = None,
                  shop_verdict: str | None = None) -> dict:
     """@taichinh private wallet check on `item` (an offer dict with query/name/seller/price/url).
 
-    verifying=True: Turn 3, re-checking the alternative @muasam just suggested.
+    verifying=True: the first alternative @muasam just listed after "Tìm mẫu rẻ hơn".
     shop_verdict: @muasam's verdict code on this item, None when it has none (an alternative, a typed price). Only
     "Mua ngay" lets @taichinh's text sound like a go-ahead ("yên tâm chốt"); the wallet is all it judges.
     """
@@ -459,7 +459,6 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
         "pays_now": fin.pay_now > 0,
         "max_budget": _vnd(fin.max_budget) if fin.max_budget is not None else None,
         "envelope": fin.envelope_info,
-        "needs_alternatives": needs_alternatives,
         "shopping_verdict": VERDICT_VI.get(shop_verdict or "", "@muasam chưa đánh giá món này"),
         "shopping_says_buy": shop_verdict == "MUA_NGAY",
         "recommended_actions": fin.actions,
@@ -490,6 +489,11 @@ GREETING = _note("advisor", "Chào bạn! Mình là Mua sắm, cùng @taichinh x
                   "Ví dụ: “tai nghe sony wh-1000xm5 có nên mua không?”"])
 OFF_TOPIC = _note("advisor", "Việc này nằm ngoài phần mình làm được.",
                   ["Mình chỉ giúp chọn món hàng, nơi mua và kiểm chi tiêu.", "Bạn đang định mua gì không?"])
+# a question about a product that is not about buying it (repair, setup, use): same headline, a pointer to what helps
+OFF_TOPIC_PRODUCT = _note("advisor", "Việc này nằm ngoài phần mình làm được.",
+                          ["Mình chỉ giúp quyết định mua: chọn món, so giá, chọn nơi bán và kiểm ví. Sửa chữa, cách "
+                           "dùng hay xử lý lỗi thì hãng hoặc nơi bảo hành sẽ giúp bạn chính xác hơn.",
+                           "Nếu bạn định mua món mới hay linh kiện thay thế, cứ gõ tên món đó nhé."])
 
 
 def _item_label(text: str) -> str:
@@ -639,72 +643,10 @@ def _select_targets(intent: dict) -> list[str]:
     return ["advisor", "finance"]
 
 
-def _find_candidate_alternatives(
-    crawl_data: dict,
-    card: shop.Card,
-    price: int,
-    fin: finance.FinanceVerdict | None,
-    query: str,
-    exclude_queries: list[str] | None = None,
-) -> tuple[list[dict], int | None]:
-    """Select candidate same-subtype alternatives when the evaluated item overruns the budget."""
-    if not fin or price <= 0:
-        return [], None
-
-    ref_name = card.best["name"] if card.best else ""
-    category = crawl_data.get("category")
-
-    # Nothing under ALT_WIDE_MIN_SHARE of the current price: only parts and junk sell that low (3200, 02/12: a
-    # 200.000đ "Cáp nguồn volum Oppo A5 Pro" was the alternative to a 15.490.000đ iPhone 15 within 602.000đ free cash)
-    floor = ALT_WIDE_MIN_SHARE * price
-
-    # [01]: Strict ceiling from 50/30/20 or Envelopes
-    if fin.max_budget is not None and price > fin.max_budget > floor:
-        cap = fin.max_budget
-        return (
-            shop.find_alternatives(
-                category=category,
-                max_budget=cap,
-                current_product=query,
-                reference_name=ref_name,
-                min_budget_ratio=max(0.5, floor / cap),
-                exclude_queries=exclude_queries,
-            ),
-            cap,
-        )
-
-    # [02]: Under 80/20 when cash is tight: try safe_to_spend first, else fall back to much lighter options
-    if fin.verdict == "NEN_CHO" and fin.max_budget is None and fin.safe_to_spend > 0:
-        affordable = shop.find_alternatives(
-            category=category,
-            max_budget=fin.safe_to_spend,
-            current_product=query,
-            reference_name=ref_name,
-            min_budget_ratio=max(ALT_MIN_SHARE_OF_SAFE, floor / fin.safe_to_spend),
-            exclude_queries=exclude_queries,
-        ) if fin.safe_to_spend > floor else []
-        if affordable:
-            return affordable, fin.safe_to_spend
-        return (
-            shop.find_alternatives(
-                category=category,
-                max_budget=int(ALT_FALLBACK_CAP_SHARE * price),
-                current_product=query,
-                reference_name=ref_name,
-                min_budget_ratio=ALT_WIDE_MIN_SHARE / ALT_FALLBACK_CAP_SHARE,  # the same floor: 10% of the price
-                prefer_cheapest=True,
-                exclude_queries=exclude_queries,
-            ),
-            None,
-        )
-
-    return [], None
-
-
 def _batch_evaluate_alternatives(
     ctx: "ChatContext", candidates: list[dict], category: str | None
 ) -> tuple[list[dict], finance.FinanceVerdict | None, list[dict]]:
-    """Wallet-check every candidate before Turn 2.
+    """Wallet-check every candidate ("Tìm mẫu rẻ hơn").
 
     Returns (passed_alts, verdict_of_top_passed, lighter_alts): lighter_alts is the fallback list when none pass.
     """
@@ -717,88 +659,37 @@ def _batch_evaluate_alternatives(
 
 @dataclass
 class RoomState:
-    """Layer 2 deterministic state machine driving the multi-turn @muasam + @taichinh room."""
+    """One turn on the session product: @muasam's card and @taichinh's wallet check, side by side.
+
+    Alternatives are not posted on their own any more: with "Nên chờ" the turn used to grow into four messages and
+    three panels (@muasam's cheaper models, then @taichinh re-checking one) and people could not tell where to look
+    (Khoa 02/12). The wallet panel's "Tìm mẫu vừa ví hơn" asks for them (_handle_cheaper_followup)."""
 
     ctx: ChatContext
-    crawl_data: dict
     card: shop.Card
-    price: int
     fin: finance.FinanceVerdict | None
     final_verdict: str
     targets: list[str]
-    alt_budget_cap: int | None
-    passed_alts: list[dict]
-    lighter_alts: list[dict]
-    verified_alt_fin: finance.FinanceVerdict | None
-    transcript: list[dict] = field(default_factory=list)
-    turn: int = 0
 
     @classmethod
     def build(cls, ctx: ChatContext) -> "RoomState":
-        """Evaluate shopping card, finance checks, and pre-verified alternatives into initial RoomState."""
+        """The shopping card and the wallet check for the session product."""
         crawl_data = ctx.session["data"]
         card = _recommend(ctx, crawl_data)
         price = card.best["price"] if card.best else 0
         fin = _check(ctx, price, crawl_data.get("category")) if price else None
-        candidates, alt_budget_cap = _find_candidate_alternatives(
-            crawl_data,
-            card,
-            price,
-            fin,
-            ctx.session["query"],
-            exclude_queries=ctx.session.get("rejected_items"),
-        )
-        passed_alts, verified_alt_fin, lighter_alts = _batch_evaluate_alternatives(
-            ctx, candidates, crawl_data.get("category")
-        )
         final_verdict = finance.merge(card.verdict, fin) if fin else card.verdict
         if card.best:
-            memory.record_product(
-                ctx.session,
-                ctx.session["query"],
-                card.best["name"],
-                price,
-                card.best["seller"],
-                crawl_data.get("category"),
-                final_verdict,
-            )
-        shown_alts = passed_alts or lighter_alts
-        if shown_alts:
-            ctx.session["last_alternatives"] = [a["query"] for a in shown_alts]
+            memory.record_product(ctx.session, ctx.session["query"], card.best["name"], price, card.best["seller"],
+                                  crawl_data.get("category"), final_verdict)
+        return cls(ctx=ctx, card=card, fin=fin, final_verdict=final_verdict, targets=_select_targets(ctx.intent))
 
-        return cls(
-            ctx=ctx,
-            crawl_data=crawl_data,
-            card=card,
-            price=price,
-            fin=fin,
-            final_verdict=final_verdict,
-            targets=_select_targets(ctx.intent),
-            alt_budget_cap=alt_budget_cap,
-            passed_alts=passed_alts,
-            lighter_alts=lighter_alts,
-            verified_alt_fin=verified_alt_fin,
-        )
-
-    @property
-    def active_alternatives(self) -> list[dict]:
-        """Return budget-passing alternatives if available, else lighter-wallet fallback options."""
-        return self.passed_alts or self.lighter_alts
-
-    @property
-    def will_counter(self) -> bool:
-        """Whether @muasam should reply in Turn 2 with alternative products."""
-        return (
-            self.targets == ["advisor", "finance"]
-            and self.fin is not None
-            and self.fin.verdict == "NEN_CHO"
-            and bool(self.active_alternatives)
-        )
-
-    def _turn_initial(self) -> list[dict]:
-        """Turn 1: both agents in parallel; @muasam never sees the personal budget."""
+    def run(self) -> Iterator[dict]:
+        """Both agents in parallel; @muasam never sees the personal budget."""
         both = self.targets == ["advisor", "finance"]
-        verdict = self.card.verdict if self.will_counter else self.final_verdict
+        # "Nên chờ" sits in @taichinh's panel right below, so the card keeps @muasam's own verdict then
+        waits = both and self.fin is not None and self.fin.verdict == "NEN_CHO"
+        verdict = self.card.verdict if waits else self.final_verdict
         best = {**self.card.best, "query": self.ctx.session["query"]} if self.card.best else None
         with ThreadPoolExecutor(2) as ex:
             futures = []
@@ -806,44 +697,8 @@ class RoomState:
                 task = prompts.TASK_ADVISOR_INITIAL if both else None
                 futures.append(ex.submit(_advisor_card_msg, self.ctx, self.card, verdict, turn_task=task))
             if "finance" in self.targets and self.fin:
-                futures.append(ex.submit(_finance_msg, self.ctx, self.fin, best, needs_alternatives=self.will_counter,
-                                         shop_verdict=self.card.verdict))
-            return [f.result() for f in futures]
-
-    def _turn_alternatives(self) -> list[dict]:
-        """Turn 2: @muasam answers @taichinh with budget-fit (or lighter-wallet) alternatives."""
-        if not self.will_counter:
-            return []
-        if self.alt_budget_cap is not None:
-            task = prompts.TASK_COUNTER_WITHIN_CAP.format(cap=_vnd(self.alt_budget_cap))
-        else:
-            task = prompts.TASK_COUNTER_LIGHTER.format(
-                safe=_vnd(max(0, self.fin.safe_to_spend)), product=self.card.query,
-                fit=prompts.FIT_PASSED if self.passed_alts else prompts.FIT_FAILED)
-        return [_advisor_alts_msg(self.ctx, self.card, self.active_alternatives, self.alt_budget_cap, task,
-                                  transcript=self.transcript, wallet_ok=bool(self.passed_alts))]
-
-    def _turn_verify_alternative(self) -> list[dict]:
-        """Turn 3: @taichinh confirms the top alternative that already passed the wallet check."""
-        if not self.will_counter or not self.passed_alts or not self.verified_alt_fin:
-            return []
-        top = self.passed_alts[0]
-        task = prompts.TASK_VERIFY_ALTERNATIVE.format(item=_alt_label(top), price=_vnd(top["price"]))
-        return [_finance_msg(self.ctx, self.verified_alt_fin, top, verifying=True, turn_task=task,
-                             transcript=self.transcript)]
-
-    def run(self) -> Iterator[dict]:
-        """Execute deterministic room turns bounded by MAX_DISCUSSION_TURNS."""
-        for step in (self._turn_initial, self._turn_alternatives, self._turn_verify_alternative):
-            if self.turn >= MAX_DISCUSSION_TURNS:
-                break
-            emitted = step()
-            if not emitted:
-                continue
-            self.turn += 1
-            for msg in emitted:
-                self.transcript.append(msg)
-                yield msg
+                futures.append(ex.submit(_finance_msg, self.ctx, self.fin, best, shop_verdict=self.card.verdict))
+            yield from (f.result() for f in futures)
 
 
 def _static_handler(note: dict) -> Callable[[ChatContext], Iterator[dict]]:
@@ -1247,7 +1102,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
 INTENT_HANDLERS: dict[str, Callable[[ChatContext], Iterator[dict]]] = {
     "unsafe": _static_handler(REFUSAL),
     "smalltalk": _static_handler(GREETING),
-    "off_topic": _static_handler(OFF_TOPIC),
+    "off_topic": lambda ctx: iter([OFF_TOPIC_PRODUCT if ctx.intent.get("product_text") else OFF_TOPIC]),
     "unclear": _handle_unclear,
     "finance_question": _handle_finance_question,
     "follow_up": _handle_follow_up,

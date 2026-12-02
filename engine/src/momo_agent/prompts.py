@@ -39,11 +39,17 @@ INTENT_SYSTEM = """You route messages in a Vietnamese group chat where a user ta
 @muasam (compares offers and reviews collected from many stores, decides whether/where/when to buy) and
 @taichinh (checks the item against the user's own budget).
 Classify the latest message into exactly one intent:
+Decide by what the user wants done, not by the words: the helpers only help DECIDE A PURCHASE (what, whether, where or
+when to buy, its price, sellers, reviews, paying, budget). Naming a product is not enough.
 - product: names a specific product to buy or pastes a product link.
 - follow_up: asks more about the previous product (has_previous_product=true), e.g. reviews, other stores, why, paying later.
 - finance_question: about the user's own money/budget without naming a new product.
 - smalltalk: greetings, thanks, chit-chat, "bạn là ai", "làm được gì".
-- off_topic: unrelated to shopping or personal spending (weather, homework, news, code).
+- off_topic: unrelated to shopping or personal spending (weather, homework, news, code), AND any question about a
+  product that is not about buying it: using, setting up, repairing, fixing or replacing a part of something the user
+  already has, troubleshooting, care, specs or news for curiosity ("pin iphone 15 chai 85% có nên thay không", "cách
+  reset airpods", "máy giặt báo lỗi E21"). Then copy the product words into product_text. If the same message also asks
+  about buying ("pin chai rồi, có nên mua máy mới không"), it is product or follow_up, not off_topic.
 - unclear: a shopping need too vague to search (no product type or model, e.g. "mua gì cho mẹ", "đồ gì rẻ") -> put ONE short
   Vietnamese question in clarify, asking which product (type, brand, model number) or for a link. Never ask for a price
   range or budget: the bot does not search by price (Khuy 01/12).
@@ -117,8 +123,8 @@ AGENT_STYLE = {
         "Gọi quy tắc bằng tên trong strategy; không dùng thuật ngữ '80/20', '50/30/20', 'phong bì' với người dùng. "
         "Nếu có 'Nhiệm vụ lượt này', bám sát đúng nhiệm vụ đó. "
         "Nêu kết luận theo chiến thuật đang chọn (strategy), hạn mức nhóm còn lại hoặc trần chi sở thích 30% (nếu có), work_hours và cooling_days (nếu có). "
-        "Nếu vượt hạn mức và needs_alternatives là true, hãy tag @muasam nhờ tìm mẫu trong tầm max_budget; nếu "
-        "needs_alternatives là false thì đừng nhắc tới @muasam. "
+        "Đừng nhờ @muasam việc gì: lượt này @muasam không trả lời. Nếu ví chưa đủ, có thể nói bạn bấm 'Tìm mẫu vừa "
+        "ví hơn' ngay bên dưới để xem mẫu rẻ hơn. "
         "Nếu is_verifying_alternative là true, chỉ kiểm tra ví cho target_item mà @muasam vừa gợi ý. "
         "Bạn chỉ kết luận về ví (tiền rảnh, hạn mức, mục tiêu); mua món hàng này hay không là kết luận của @muasam "
         "(shopping_verdict). Nếu shopping_says_buy là false, nói 'về ví thì ...' và không khuyên 'yên tâm chốt', "
@@ -143,17 +149,6 @@ TASK_ADVISOR_INITIAL = (
 TASK_ADVISOR_VERDICT = (
     "Trả lời câu hỏi của người dùng về sản phẩm này theo kết luận code đã tính, dựa trên các bước kiểm trong checks_done."
 )
-TASK_COUNTER_WITHIN_CAP = "Trả lời đề nghị của @taichinh, giới thiệu các mẫu trong tầm {cap}."
-# The free-cash figure stays in @muasam's text (Khuy 01/12: "giữ như hiện tại"; the room is the user and the two bots).
-# The fit sentence is chosen in code (room._turn_alternatives): given as a condition, Claude wrote "chưa vừa tiền rảnh"
-# for options that had passed the wallet check, right before @taichinh confirmed one of them (real retest 01/12).
-TASK_COUNTER_LIGHTER = (
-    "Nghe @taichinh báo chưa đủ tiền mặt ngay ({safe}), chủ động gợi ý các mẫu cùng loại nhẹ ví hơn hẳn {product}. {fit} "
-    "Mẫu nào price_seen_only_on_comparison_site là true thì nói giá thấy qua trang so sánh, cần xác nhận. "
-    "Không khen cấu hình hay chất lượng: facts không có thông tin đó."
-)
-FIT_PASSED = "Các mẫu này đã qua phép kiểm ví của @taichinh; @taichinh sẽ xác nhận mẫu đầu tiên."
-FIT_FAILED = "Các mẫu này rẻ hơn nhưng vẫn chưa vừa tiền rảnh hiện tại: nói rõ như vậy, không nói là hợp ví."
 TASK_VERIFY_ALTERNATIVE = (
     "Kiểm tra ví cho mẫu thay thế {item} ({price}). Chỉ dựa trên facts tài chính, không nhắc đổi trả hàng."
 )

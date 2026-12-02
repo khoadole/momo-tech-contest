@@ -412,9 +412,11 @@ export default function Home() {
     // borrowing is the opposite of its job
     const lastFinance = [...msgs].reverse().find((m) => m.finance)?.finance;
     if (lastFinance && lastFinance.verdict !== "NEN_CHO") chips.push("Trả sau 3 tháng");
-    // no "cheaper" chip right after the bot has just listed cheaper models
-    const last = msgs[msgs.length - 1];
-    if (!(last?.alternatives && last.alternatives.length > 0)) chips.push("Tìm mẫu rẻ hơn");
+    // no "cheaper" chip when this turn already listed cheaper models (a wallet check may come after the list), or when
+    // the latest wallet panel carries its own "Tìm mẫu vừa ví hơn" button (02/12)
+    const turn = msgs.slice(msgs.map((m) => m.agent).lastIndexOf("user") + 1);
+    const listed = turn.some((m) => (m.alternatives?.length ?? 0) > 0);
+    if (!listed && !(lastFinance && lastFinance.verdict !== "MUA_DUOC")) chips.push("Tìm mẫu rẻ hơn");
     if (priced.size >= 2) chips.push("So sánh các món vừa xem");
     // "Bỏ qua <hãng>" lives on each row of the alternatives box now: down here it named only the first row's brand,
     // far from the list ("Bỏ qua Xiaomi" under an iPhone question read as a bug, 02/12)

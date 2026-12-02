@@ -250,10 +250,15 @@ def quick_chips(b):
     """Suggestion chips under the input: no pay-later chip right after "Nên chờ", no "cheaper" chip right after a list
     of cheaper models, and the reject chip names a brand (never a product-type word like "tai")."""
     pg, errors = open_page(b.new_context(viewport=DESKTOP))
-    chat(pg, "tai nghe sony wh-1000xm5")  # nhanvien: @taichinh says "Nên chờ" and @muasam counters with alternatives
+    chat(pg, "tai nghe sony wh-1000xm5")  # nhanvien: @taichinh says "Nên chờ"; no alternatives until asked (02/12)
     chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
     assert "Trả sau 3 tháng" not in chips, chips
-    assert "Tìm mẫu rẻ hơn" not in chips, chips
+    assert not pg.get_by_text("Bấm tên món để xem chi tiết").count(), "alternatives posted without being asked"
+    pg.get_by_role("button", name="Tìm mẫu vừa ví hơn").first.click()
+    pg.get_by_text("Bấm tên món để xem chi tiết").first.wait_for(timeout=60000)
+    pg.wait_for_timeout(1500)
+    chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
+    assert "Tìm mẫu rẻ hơn" not in chips, chips  # right after the list
     assert not [c for c in chips if c.startswith("Bỏ qua ")], chips  # skipping a brand is on each alternative now
     skip = pg.get_by_role("button", name="Bỏ qua ").first  # aria-label "Bỏ qua <hãng>, xem mẫu khác"
     label = skip.get_attribute("aria-label")

@@ -111,3 +111,8 @@
 {"msg": "Bỏ qua Xiaomi, xem mẫu khác", "after": "iphone 15 128gb", "expect": "alternatives"}
 {"msg": "tìm mẫu rẻ hơn", "after": "iphone 15 128gb", "expect": "alternatives"}
 {"msg": "airpods pro 2 trả sau 3 tháng được không", "expect": "product"}
+{"msg": "pin iphone 15 chai 85% có nên thay không", "expect": "off_topic"}
+{"msg": "cách reset airpods pro 2", "expect": "off_topic"}
+{"msg": "máy giặt lg báo lỗi E21 là sao", "expect": "off_topic"}
+{"msg": "tai nghe sony wh-1000xm5 kết nối laptop thế nào", "expect": "off_topic"}
+{"msg": "pin chai rồi, có nên mua iphone 15 128gb mới không", "expect": "product"}

@@ -156,21 +156,14 @@ def test_room_state_turns_and_batch_verification(monkeypatch):
     monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
     c = TestClient(app)
 
-    # [01]: Under envelopes, Sony WH-1000XM5 exceeds budget -> Turn 2 suggests alternatives -> Turn 3 verifies top passing one
-    env_msgs = c.post(
-        "/api/chat",
-        json={"session_id": "room_env", "message": "tai nghe sony wh-1000xm5", "persona": "giadinh", "strategy": "envelopes"},
-    ).json()["messages"]
-    assert [m["agent"] for m in env_msgs] == ["advisor", "finance", "advisor", "finance"]
-    assert env_msgs[2]["alternatives"] and env_msgs[3]["finance"]["verdict"] != "NEN_CHO"
-
-    # [02]: Under 80_20 tight cash, Turn 2 lists lighter options and stops cleanly without Turn 3
-    tight_msgs = c.post(
-        "/api/chat",
-        json={"session_id": "room_8020", "message": "tai nghe sony wh-1000xm5", "persona": "nhanvien", "strategy": "80_20"},
-    ).json()["messages"]
-    assert [m["agent"] for m in tight_msgs] == ["advisor", "finance", "advisor"]
-    assert tight_msgs[2]["alternatives"]
+    # [01]-[02]: one question, two answers: the card and the wallet check. Alternatives are not posted on their own any
+    # more (Khoa 02/12: four messages and three panels for one question), whatever the wallet says
+    for sid, persona, strategy in (("room_env", "giadinh", "envelopes"), ("room_8020", "nhanvien", "80_20")):
+        msgs = c.post("/api/chat", json={"session_id": sid, "message": "tai nghe sony wh-1000xm5", "persona": persona,
+                                         "strategy": strategy}).json()["messages"]
+        assert [m["agent"] for m in msgs] == ["advisor", "finance"], (persona, [m["agent"] for m in msgs])
+        assert not any(m.get("alternatives") for m in msgs)
+        assert "@muasam" not in msgs[1]["text"]  # nobody would answer
 
     # [03]: Follow-up asking for cheaper options: @muasam lists them, @taichinh checks the first that fits (Khoa 01/12:
     # it used to be @muasam alone, "sao tài chính hết chen vô")
@@ -188,6 +181,7 @@ def test_working_memory_persistence_rejection_compare_and_watchlist(monkeypatch)
 
     # [01]: Ask product, simulate backend RAM loss, verify SQLite hydrates query for follow-up
     c.post("/api/chat", json={"session_id": "mem1", "message": "tai nghe sony wh-1000xm5", "persona": "nhanvien"})
+    c.post("/api/chat", json={"session_id": "mem1", "message": "tìm mẫu rẻ hơn", "persona": "nhanvien"})  # JBL shown
     api.SESSIONS.clear()
     after_restart = c.post(
         "/api/chat",
@@ -513,3 +507,26 @@ def test_a_negated_buy_now_is_no_go_ahead():
 def test_taichinh_does_not_ask_muasam_to_review_when_no_one_answers():
     msg = {"headline": "Về ví thì nên chờ.", "points": ["Tiền rảnh chưa đủ; @muasam vui lòng đánh giá thêm."]}
     assert not room._finance_text_ok(msg, "{}", False, None, shop_says_buy=False, may_ask_muasam=False)
+
+
+def test_product_question_not_about_buying(monkeypatch):
+    """A product named in a repair/use question is not a purchase (02/12: "pin iphone 15 chai 85% có nên thay không"
+    resolved to "iphone 15", skipped Claude and got a purchase card). Only product + buying words take the fast path."""
+    calls = []
+
+    def fake_call(system, user, schema=None, max_tokens=2000):
+        calls.append(user)
+        return json.dumps(llm._intent("off_topic", product_text="pin iphone 15"))
+
+    monkeypatch.setattr(llm, "_call", fake_call)
+    assert llm.parse("pin iphone 15 chai 85% có nên thay không")["intent"] == "off_topic" and len(calls) == 1
+    for buy in ("iphone 15 128gb", "có nên mua iphone 15 128gb không", "iphone 15 128gb giá bao nhiêu ở đâu rẻ"):
+        assert llm.parse(buy)["intent"] == "product", buy
+    assert len(calls) == 1  # plain purchase questions still skip the model
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: None)  # no Claude: the rule fallback
+    assert llm.parse("cách reset airpods pro 2")["intent"] == "off_topic"
+    assert llm.parse("sửa tai nghe sony wh-1000xm5 ở đâu")["intent"] == "off_topic"
+    assert llm.parse("sữa rửa mặt cerave 236ml")["intent"] == "product"  # sữa (milk) is not sửa (repair) once folded
+    assert llm.parse("pin chai rồi có nên mua iphone 15 128gb mới không")["intent"] == "product"
+    msgs = TestClient(app).post("/api/chat", json={"session_id": "t-repair", "message": "cách reset airpods pro 2"}).json()["messages"]
+    assert len(msgs) == 1 and "hãng hoặc nơi bảo hành" in " ".join(msgs[0].get("points", []))

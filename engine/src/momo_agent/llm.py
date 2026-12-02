@@ -145,6 +145,24 @@ def _intent(kind: str, **fields) -> dict:
             "clarify": "", "action": "none", "rejected": [], "category": "other"} | fields
 
 
+# The words a plain purchase question adds to a product name: "có nên mua X không", "X giá bao nhiêu", "mua X ở đâu".
+BUY_TALK = set("""co nen mua khong ko k gia bao nhieu o dau re dat nhat tot hon chua voi minh toi tui em ban oi a nhe nha
+vay ha hem can muon dinh tim xem giup gium cho check review danh gia chinh hang hang that duoc""".split())
+
+
+def _words_beyond(text: str, resolved: str) -> set[str]:
+    """Words of `text` that are neither the resolved product, a product-type word, nor plain buying talk."""
+    product = set(shop.tokens(shop.glue_units(shop.fold(resolved))))
+    words = set(shop.tokens(shop.product_words(text)))  # payment, timing and budget words are already removed
+    return {w for w in words - product - BUY_TALK - shop.STOP if not w.isdigit()}
+
+
+# Fallback only (no Claude): the common ways to ask about an owned item rather than a purchase. Folded text, so "sửa"
+# (repair) is matched on the accented message instead: folded it is "sua", the same as "sữa" (milk, cleanser).
+NOT_BUYING = re.compile(r"\b(thay pin|thay man|chai pin|pin chai|cai dat|cach dung|huong dan|bi loi|bao loi"
+                        r"|bi hong|reset|cap nhat|update|ve sinh|khoi phuc|ket noi khong duoc)\b")
+
+
 def _rule_action(folded: str) -> str:
     for action, hints in (("list_watchlist", LIST_WATCHLIST_HINTS), ("save_watchlist", SAVE_WATCHLIST_HINTS),
                           ("compare", COMPARE_HINTS), ("cheaper", CHEAPER_HINTS)):
@@ -170,7 +188,9 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
 
     # [01a]: Fast path without a model call (01/12): a first message that names one crawled product and tags no agent
     # can only be a product question, and the rules below read the payment words. Saves one Claude call per new chat.
-    if not has_context and resolved and "@" not in message:
+    # Only when the message is that product plus buying words: "pin iphone 15 chai 85% có nên thay không" resolved to
+    # "iphone 15" and got a purchase card (02/12). Any other word goes to Claude, which knows a repair from a purchase.
+    if not has_context and resolved and "@" not in message and not _words_beyond(cleaned, resolved):
         return _rule_parse(message, current_query, resolved, known)
 
     # [01]: LLM classification
@@ -217,6 +237,8 @@ def _rule_parse(message: str, current_query: str | None, resolved: str | None, k
     folded = _fold(message)
     if SMALLTALK.match(folded):
         return _intent("smalltalk")
+    if (NOT_BUYING.search(folded) or "sửa" in unicodedata.normalize("NFC", message.lower())) and not re.search(r"\bmua\b", folded):
+        return _intent("off_topic", product_text=cleaned)
     action = _rule_action(folded)
     rejected = shop.rejected_in(message, known) if any(c in folded for c in REJECTION_CUES) else []
 

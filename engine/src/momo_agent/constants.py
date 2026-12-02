@@ -23,7 +23,6 @@ CATEGORY_TO_ENVELOPE = {
     "health": "home_essential",
 }
 
-MAX_DISCUSSION_TURNS = 3
 
 VERDICT_VI = {
     "MUA_NGAY": "Mua ngay",
@@ -97,7 +96,6 @@ OTHER_SHOP_SAVING = 0.03    # the user's link costs at least 3% more than a trus
 OTHER_SHOP_TRUST = 70       # the user's link seller scores under this while a trusted offer exists -> "Mua ở chỗ khác"
 
 # Price bands for alternatives (fractions of the search cap), so a swap stays a real option, not a toy-tier item.
-ALT_MIN_SHARE_OF_SAFE = 0.25  # alternatives within safe_to_spend must cost at least 25% of it
 ALT_FALLBACK_CAP_SHARE = 0.5  # nothing fits the cash on hand: look at items at most half the original price
 ALT_MIN_SAVING = 0.1          # "rẻ hơn" without a wallet limit: at least 10% cheaper (Khoa 01/12; picked by Claude)
 ALT_WIDE_MIN_SHARE = 0.1      # wide fallback search (nothing fits the cash): anything above 10% of the cap
