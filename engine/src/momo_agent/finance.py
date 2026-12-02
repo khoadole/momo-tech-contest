@@ -3,7 +3,7 @@
 Supports 3 allocation strategies (80_20, 50_30_20, envelopes) plus a default
 cooling-off & work-hours overlay, while keeping MoMo core liquidity and BNPL checks mandatory.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from .constants import (
@@ -93,6 +93,12 @@ def profile_from_wallet(w: dict) -> Profile:
         default_strategy=w.get("default_strategy", "80_20"),
         envelopes=envelopes, note="Số liệu bạn tự nhập",
     )
+
+def with_limits(p: Profile, limits: dict[str, int]) -> Profile:
+    """The profile with the envelope limits the user set (the sliders in the wallet modal, 02/12). Only the groups the
+    profile has; what was already spent stays. The persona itself is never changed."""
+    return replace(p, envelopes={k: {**v, "limit": limits.get(k, v["limit"])} for k, v in p.envelopes.items()})
+
 
 @dataclass
 class Check:

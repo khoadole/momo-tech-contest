@@ -481,3 +481,35 @@ def test_why_cooling_off_is_answered_not_saved(monkeypatch):
     monkeypatch.setattr(llm, "_call", claude)
     assert llm.parse("Tại sao nên chờ 7 ngày nguội", current_query="sony wh-1000xm5")["action"] == "none"
     assert llm.parse("lưu chờ nguội giúp mình", current_query="sony wh-1000xm5")["action"] == "save_watchlist"
+
+
+def test_taichinh_asks_muasam_only_when_muasam_answers():
+    """Khoa 02/12: "@muasam hãy tìm giúp mình mẫu rẻ hơn" with no @muasam turn after it looked like a stuck chat."""
+    ask = {"headline": "Về ví thì nên chờ.", "points": ["@muasam hãy tìm giúp mình mẫu rẻ hơn nhé."]}
+    assert not room._finance_text_ok(ask, "{}", False, None, shop_says_buy=False, may_ask_muasam=False)
+    assert room._finance_text_ok(ask, "{}", False, None, shop_says_buy=False, may_ask_muasam=True)
+    assert room._finance_text_ok({"headline": "Bạn xem lưu ý của @muasam về giá nhé.", "points": []}, "{}", False, None,
+                                 may_ask_muasam=False)
+
+
+def test_no_part_or_junk_as_the_alternative_to_a_phone(monkeypatch):
+    """3200, 02/12: a 200.000đ "Cáp Nguồn Volum Âm Lượng Oppo A5 Pro" was @muasam's alternative to an iPhone 15."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    msgs = TestClient(app).post("/api/chat", json={"session_id": "ip15", "message": "iphone 15 128gb",
+                                                    "persona": "nhanvien"}).json()["messages"]
+    price = next(m["card"]["best"]["price"] for m in msgs if m.get("card"))
+    alts = [a for m in msgs for a in m.get("alternatives") or []]
+    assert all(a["price"] >= 0.1 * price for a in alts), [(a["name"], a["price"]) for a in alts]
+
+
+def test_a_negated_buy_now_is_no_go_ahead():
+    """8211, 02/12: "hiện chưa đủ tiền rảnh để mua ngay" was read as a go-ahead and Claude's words were replaced."""
+    ok = {"headline": "Về ví thì mẫu này nên chờ, hiện chưa đủ tiền rảnh để mua ngay.", "points": []}
+    assert room._finance_text_ok(ok, "{}", False, None, shop_says_buy=False)
+    for go in ("Ví đủ, bạn mua ngay được.", "Đủ tiền rảnh để mua ngay nhé."):
+        assert not room._finance_text_ok({"headline": go, "points": []}, "{}", False, None, shop_says_buy=False), go
+
+
+def test_taichinh_does_not_ask_muasam_to_review_when_no_one_answers():
+    msg = {"headline": "Về ví thì nên chờ.", "points": ["Tiền rảnh chưa đủ; @muasam vui lòng đánh giá thêm."]}
+    assert not room._finance_text_ok(msg, "{}", False, None, shop_says_buy=False, may_ask_muasam=False)

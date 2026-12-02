@@ -83,7 +83,9 @@ ACCESSORY = re.compile(r"\b(op|case|bao da|bao(?! (?:chet|hanh|ve da|ve suc)\b)|
                        r"|bo dan|mieng dan|skin dan"  # "Bộ dán Macbook Air M2/M3 ..." (ĐMX map run 01/12)
                        # phone covers: "Dành Cho Oppo A5 Pro ... Vỏ Lật Dọc Điện Thoại Retro Ví Da" at 100.440đ was
                        # offered as a cheaper phone than an iPhone 15 (01/12 evening)
-                       r"|vo lat|vo dien thoai|vo bao ve|flip case|flip cover|vi da)\b")
+                       r"|vo lat|vo dien thoai|vo bao ve|flip case|flip cover|vi da"
+                       # "Cáp Nguồn Volum Âm Lượng Oppo A5 Pro" (200.000đ, a spare part, 02/12)
+                       r"|cap nguon|day nguon|cap volum|cap am luong)\b")
 # Parts that name themselves in a title's first words only: a product's own title may mention them later ("Liberty 4
 # NC, hộp sạc không dây", "Smart Tivi LG ... tặng giá treo, cho phòng khách"; review of 01/12 evening).
 ACCESSORY_HEAD = re.compile(
@@ -1412,7 +1414,9 @@ def brand_of(text: str, type_words: set[str] | frozenset = frozenset(), brand: s
     looks like a name, all caps or capitals inside ("GOOJODOQ" -> "Goojodoq", "CeraVe"). Plain words are not guessed:
     in titles they are mostly product types ("Ốp", "Máy Sấy", "Serum"). On 169 dataset listings with a brand, the
     first-non-type-word rule got 38 right, this one 107 with 20 left blank (01/12 evening)."""
-    if (b := (brand or "").strip()) and fold(b) not in GENERIC_BRANDS:
+    # the field only when the title shows it: 826 of 2.945 dataset rows name a brand their title does not, and the chip
+    # then named a brand the user could not see on any suggested item (02/12)
+    if (b := (brand or "").strip()) and fold(b) not in GENERIC_BRANDS and fold(b) in fold(text):
         return b
     title = re.sub(r"\[.*?\]|\(.*?\)|【.*?】", " ", text)
     folded = fold(title)

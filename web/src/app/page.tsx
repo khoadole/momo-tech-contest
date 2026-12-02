@@ -28,6 +28,7 @@ type Finance = {
   strategy?: StrategyId; strategy_vi?: string; max_budget?: number | null;
   work_hours?: number; cooling_days?: number; is_essential?: boolean;
   item_query?: string; item_name?: string; seller?: string; url?: string | null;
+  safe_to_spend?: number; pay_now?: number;
 };
 type WatchlistItem = {
   persona: string; query: string; name: string; price: number;
@@ -69,13 +70,15 @@ type WalletForm = {
 type Listing = { name: string; label: string; price: number; seller: string; url?: string | null; kept: boolean; why: string };
 // label: the listing's name made short by the engine (shop.display_name); query: what a click asks the bot for
 type Alternative = { query: string; name: string; label?: string; brand?: string; seller: string; price: number; url?: string; official?: boolean; price_is_reference?: boolean };
+// engine about.py: grouped so the page reads in two layers (summary on show, details folded; Khoa 02/12)
+type AboutGroup = { title: string; items: string[] };
 type About = {
   product: string; why_use: string[];
-  data: { summary: string; per_source: Record<string, number>; notes: string[] };
-  rules: { step: string; rule: string; origin: string }[];
+  data: { groups: AboutGroup[] };
+  rules: { step: string; items: string[] }[];
   verdicts: { verdict: string; meaning: string }[];
   limits: string[];
-  ai: { model: string; on: boolean; does: string; does_not: string };
+  ai: { model: string; on: boolean; points: string[] };
   privacy: { sent: { to: string; what: string; why: string }[]; nothing_sent: string | null; stored: string[]; advice: string };
 };
 type StrategyId = "80_20" | "50_30_20" | "envelopes";
@@ -102,6 +105,11 @@ const CHECK_VI: Record<string, string> = {
   safe_to_spend: "Tiền rảnh đến ngày lương", wants_budget: "Quỹ hưởng thụ tháng này", goal_delay: "Mục tiêu tiết kiệm bị lùi",
   bnpl_cost: "Chi phí trả sau / trả góp", impulse: "Dấu hiệu mua bốc đồng",
 };
+// the same checks, named short for "cũng chưa đạt: ..." under the wallet verdict (02/12: "(và 3 điều khác)" said nothing)
+const CHECK_SHORT: Record<string, string> = {
+  safe_to_spend: "tiền rảnh", wants_budget: "hạn mức chi tiêu", goal_delay: "mục tiêu tiết kiệm", bnpl_cost: "phí trả sau",
+  impulse: "nên chờ nguội",
+};
 const ENVELOPE_LABELS: Record<string, string> = {
   tech: "Đồ công nghệ",
   lifestyle: "Thời trang & làm đẹp",
@@ -114,6 +122,18 @@ const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
 const USER_STORAGE_KEY = "momo_agent_user_v1";
 const PERSONA_STORAGE_KEY = "momo_agent_persona_v1";
 const WALLET_STORAGE_KEY = "momo_agent_wallet_v1";
+// envelope limits set with the sliders, per profile: {persona: {group: limit}}; sent with each question (02/12)
+const LIMITS_STORAGE_KEY = "momo_agent_limits_v1";
+type Limits = Record<string, Record<string, number>>;
+
+function loadLimits(): Limits {
+  try {
+    const v = JSON.parse(localStorage.getItem(LIMITS_STORAGE_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
 const WALLET_UNSUPPORTED = "Máy chủ chưa hỗ trợ Ví của tôi, thử lại sau.";
 
 function loadWallet(): WalletForm | null {
@@ -211,6 +231,15 @@ export default function Home() {
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [wallet, setWallet] = useState<WalletForm | null>(null);
+  const [limits, setLimits] = useState<Limits>(loadLimits);  // read only once the wallet modal opens or a question goes out
+  const setLimitsFor = (key: string, next: Record<string, number>) => {
+    setLimits((prev) => {
+      const all = { ...prev, [key]: next };
+      if (Object.keys(next).length === 0) delete all[key];
+      try { localStorage.setItem(LIMITS_STORAGE_KEY, JSON.stringify(all)); } catch { /* storage blocked */ }
+      return all;
+    });
+  };
   const [showCustomWallet, setShowCustomWallet] = useState(false);
   const [showThreadsModal, setShowThreadsModal] = useState(false);
   const [about, setAbout] = useState<About | null>(null);
@@ -223,6 +252,7 @@ export default function Home() {
   const [isCustomRule, setIsCustomRule] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   const [showWatchlist, setShowWatchlist] = useState(false);
+  const [railWatchOpen, setRailWatchOpen] = useState(true);  // the rail has room: the list shows unless folded
 
   const session = useRef("");
   const hydrated = useRef(false);
@@ -371,12 +401,10 @@ export default function Home() {
 
   const quickChips = useMemo(() => {
     const products = new Set<string>();
-    let lastAlts: Alternative[] = [];
     const priced = new Set<string>();  // products with a price: the only ones "So sánh" can compare
     for (const m of msgs) {
-      if (m.card?.query) { products.add(m.card.query); lastAlts = []; } // a new product: older alternatives are not its
+      if (m.card?.query) products.add(m.card.query);
       if (m.card?.query && m.card.best) priced.add(m.card.query);
-      if (m.alternatives && m.alternatives.length > 0) lastAlts = m.alternatives;
     }
     if (products.size === 0) return [];
     const chips: string[] = [];
@@ -388,11 +416,8 @@ export default function Home() {
     const last = msgs[msgs.length - 1];
     if (!(last?.alternatives && last.alternatives.length > 0)) chips.push("Tìm mẫu rẻ hơn");
     if (priced.size >= 2) chips.push("So sánh các món vừa xem");
-    // the engine's brand guess (shop.brand_of); no brand, no chip — the first word of a listing name was "Tai" (01/12).
-    // "bỏ qua" is a rejection cue the engine's rule fallback knows; a bare "bỏ" is not (it would match "bổ sung")
-    const brand = lastAlts[0]?.brand;
-    const shown = brand && (brand.length <= 3 ? brand.toUpperCase() : brand[0].toUpperCase() + brand.slice(1)); // jbl -> JBL
-    if (shown) chips.push(`Bỏ qua ${shown}, xem mẫu khác`);
+    // "Bỏ qua <hãng>" lives on each row of the alternatives box now: down here it named only the first row's brand,
+    // far from the list ("Bỏ qua Xiaomi" under an iPhone question read as a bug, 02/12)
     return chips;
   }, [msgs]);
 
@@ -411,7 +436,8 @@ export default function Home() {
     setBusyAgents(AGENT_IDS);
     try {
       const sendWallet = wallet ?? loadWallet(); // state is set only after the preview resolves; storage is the source of truth
-      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}) });
+      const own = limits[persona];
+      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}), ...(own && Object.keys(own).length > 0 ? { limits: own } : {}) });
       // [01]: Try NDJSON streaming endpoint first so multi-turn agent replies appear as they complete
       const streamRes = await fetch("/api/chat/stream", {
         method: "POST",
@@ -681,7 +707,7 @@ export default function Home() {
                 className="group relative block w-full pt-1 text-left focus-visible:rounded-[18px]"
               >
                 {/* [01]: Bank card peeking out of the wallet pocket; lifts slightly on hover */}
-                <span className="relative z-0 mx-3.5 -mb-2 flex items-center justify-between rounded-t-[10px] border border-[#dfc19e]/70 bg-gradient-to-r from-[#f8efe3] to-[#ebd6bc] px-3 py-1 text-[10px] font-semibold tracking-wide text-[#5a3a26] shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
+                <span className="relative z-0 mx-3.5 -mb-2 flex items-center justify-between rounded-t-[10px] border border-[#b8926a]/70 bg-gradient-to-r from-[#d6b991] to-[#bf9b70] px-3 py-1 text-[11px] font-semibold tracking-wide text-[#3a2416] shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
                   <span className="flex items-center gap-1.5">
                     <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-gradient-to-br from-[#e2b462] to-[#b88635]" aria-hidden />
                     THẺ VÍ
@@ -717,14 +743,6 @@ export default function Home() {
                 </span>
               </button>
             )}
-            <WatchlistPanel
-              items={watchlist}
-              open={showWatchlist}
-              onToggle={() => setShowWatchlist((prev) => !prev)}
-              busy={busy}
-              onPick={send}
-              onRemove={removeFromWatchlist}
-            />
           </section>
 
           <section aria-labelledby="threads-heading" className="hidden flex-col gap-2 md:flex">
@@ -765,6 +783,20 @@ export default function Home() {
                 </li>
               ))}
             </ul>
+          </section>
+
+          {/* always shown, even empty: the rail's lower half was blank and nobody found the feature (02/12) */}
+          <section aria-labelledby="watch-heading" className="hidden flex-col gap-2 md:flex">
+            <h2 id="watch-heading" className="text-xs font-medium text-ink-3">Chờ nguội · món để quyết sau</h2>
+            <WatchlistPanel
+              items={watchlist}
+              open={railWatchOpen}
+              onToggle={() => setRailWatchOpen((prev) => !prev)}
+              busy={busy}
+              onPick={send}
+              onRemove={removeFromWatchlist}
+              emptyHint
+            />
           </section>
         </div>
       </aside>
@@ -897,6 +929,8 @@ export default function Home() {
           hasWallet={!!wallet}
           onEditWallet={() => { setShowWalletModal(false); setShowCustomWallet(true); }}
           onClose={() => setShowWalletModal(false)}
+          limits={limits[persona] ?? {}}
+          onLimits={(next) => setLimitsFor(persona, next)}
           watchlist={
             // the rail (and its watchlist) is folded on phones, so the wallet modal carries it there
             <div className="md:hidden">
@@ -921,6 +955,7 @@ export default function Home() {
           onSaved={(w, view) => {
             try { localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(w)); } catch { /* storage blocked: kept for this page load only */ }
             setWallet(w);
+            setLimitsFor("custom", {}); // the form's own limits win over older slider values
             // selectPersona reads `personas` from this render, so give it the new view directly
             setPersonas((prev) => ({ ...prev, custom: view }));
             setPersona("custom");
@@ -962,7 +997,7 @@ export default function Home() {
                   type="button"
                   onClick={() => setShowThreadsModal(false)}
                   aria-label="Đóng"
-                  className="rounded-full px-2 py-0.5 text-lg leading-none text-ink-3 hover:bg-paper-2"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-ink"
                 >
                   ×
                 </button>
@@ -991,6 +1026,7 @@ function WatchlistPanel({
   busy,
   onPick,
   onRemove,
+  emptyHint = false,
 }: {
   items: WatchlistItem[];
   open: boolean;
@@ -998,8 +1034,16 @@ function WatchlistPanel({
   busy: boolean;
   onPick: (query: string) => void;
   onRemove: (query: string) => void;
+  emptyHint?: boolean;
 }) {
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return emptyHint ? (
+      <div className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2.5 text-xs leading-relaxed text-ink-3">
+        <p className="font-medium text-ink-2">Chưa có món nào</p>
+        <p className="mt-0.5">Bấm “Lưu chờ nguội” dưới thẻ Tài chính. Món sẽ nằm ở đây; bấm lại để bot so với tiền rảnh mới.</p>
+      </div>
+    ) : null;
+  }
   return (
     <div className="rounded-[var(--radius-input)] border border-rule bg-surface">
       <button
@@ -1028,19 +1072,47 @@ function WatchlistPanel({
                   {vnd(item.price)}{item.cooling_days > 0 ? ` · chờ ${item.cooling_days} ngày` : ` · lương ngày ${item.payday}`}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => onRemove(item.query)}
-                aria-label={`Bỏ ${item.query}`}
-                className="shrink-0 px-1 text-ink-3 hover:text-bad"
-              >
-                ×
-              </button>
+              <ConfirmX label={`Bỏ ${item.query}`} onConfirm={() => onRemove(item.query)} />
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+/** A delete that asks once: the first click turns × into a red "Xoá?", the second deletes. It turns back after 3 s or
+ * when focus leaves (02/12: one click on a 10px × removed a chat or a saved item for good). */
+function ConfirmX({ label, onConfirm, disabled = false, className = "" }: { label: string; onConfirm: () => void; disabled?: boolean; className?: string }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return armed ? (
+    <button
+      type="button"
+      autoFocus
+      disabled={disabled}
+      onClick={() => { setArmed(false); onConfirm(); }}
+      onBlur={() => setArmed(false)}
+      aria-label={`Bấm lần nữa để ${label.toLowerCase()}`}
+      className="shrink-0 rounded-full bg-bad px-2.5 py-1 text-[11px] font-semibold text-on-ink"
+    >
+      Xoá?
+    </button>
+  ) : (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => setArmed(true)}
+      aria-label={label}
+      title={label}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-bad disabled:opacity-30 ${className}`}
+    >
+      ×
+    </button>
   );
 }
 
@@ -1121,16 +1193,7 @@ function ThreadList({
                 {t.msgs.length} tin · {STRATEGY_SHORT[t.strategy] ?? t.strategy}
               </span>
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onDelete(t.id)}
-              aria-label={`Xóa ${t.title}`}
-              title="Xóa cuộc trò chuyện"
-              className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs text-ink-3 opacity-70 transition-opacity hover:text-bad group-hover:opacity-100 disabled:opacity-30"
-            >
-              ×
-            </button>
+            <ConfirmX label={`Xóa ${t.title}`} onConfirm={() => onDelete(t.id)} disabled={busy} className="mr-1 opacity-70 hover:opacity-100 group-hover:opacity-100" />
           </li>
         );
       })}
@@ -1352,7 +1415,7 @@ function CustomWalletModal({
                         type="button"
                         aria-label={`Xóa hóa đơn ${i + 1}`}
                         onClick={() => set({ bills: f.bills.filter((_, j) => j !== i) })}
-                        className="mt-5 rounded px-1.5 py-1 text-sm text-ink-3 hover:text-bad"
+                        className="mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-bad"
                       >
                         ×
                       </button>
@@ -1437,6 +1500,8 @@ function WalletModal({
   hasWallet,
   onEditWallet,
   onClose,
+  limits,
+  onLimits,
   watchlist,
 }: {
   personas: Record<string, Persona>;
@@ -1448,6 +1513,8 @@ function WalletModal({
   hasWallet: boolean;
   onEditWallet: () => void;
   onClose: () => void;
+  limits: Record<string, number>;
+  onLimits: (next: Record<string, number>) => void;
   watchlist?: ReactNode;
 }) {
   const p = personas[persona];
@@ -1472,7 +1539,7 @@ function WalletModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="rounded-full px-2 py-0.5 text-lg leading-none text-ink-3 hover:bg-paper-2 hover:text-ink"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-ink"
           >
             ×
           </button>
@@ -1617,29 +1684,62 @@ function WalletModal({
 
                 {strategy === "envelopes" && p.envelopes && (
                   <div className="mt-2.5 rounded-[var(--radius-input)] border border-rule bg-paper-2 p-3">
-                    <p className="mb-2 text-[11px] font-medium text-ink-2">Hạn mức từng nhóm còn lại</p>
-                    <ul className="flex flex-col gap-2">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-medium text-ink-2">Hạn mức từng nhóm còn lại</p>
+                      {Object.keys(limits).length > 0 && (
+                        <button type="button" onClick={() => onLimits({})} className="text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink">
+                          Về mặc định
+                        </button>
+                      )}
+                    </div>
+                    <ul className="flex flex-col gap-4">
                       {Object.entries(p.envelopes).map(([key, env]) => {
-                        const remaining = Math.max(0, env.limit - env.spent);
-                        const pct = env.limit > 0 ? Math.min(100, Math.round((remaining / env.limit) * 100)) : 0;
+                        // the user's own limit (slider or typed) replaces the profile's; what was spent stays
+                        const limit = limits[key] ?? env.limit;
+                        const remaining = Math.max(0, limit - env.spent);
+                        const pct = limit > 0 ? Math.min(100, Math.round((remaining / limit) * 100)) : 0;
+                        const max = Math.max(Math.ceil((env.limit * 3) / 100_000) * 100_000, 1_000_000, limit);
+                        const label = ENVELOPE_LABELS[key] ?? key;
+                        const set = (v: number) => onLimits({ ...limits, [key]: Math.max(0, Math.min(MAX_MONEY, v)) });
+                        const at = (v: number) => `${Math.min(100, (v / max) * 100)}%`;
                         return (
-                          <li key={key} className="text-[11px]">
-                            <div className="flex items-center justify-between gap-2 text-ink-3">
-                              <span className="truncate">{ENVELOPE_LABELS[key] ?? key}</span>
-                              <span className="tnum shrink-0 font-medium text-ink">
-                                {vnd(remaining)} <span className="font-normal text-ink-3">/ {vnd(env.limit)}</span>
-                              </span>
+                          <li key={key}>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="min-w-0 truncate text-xs font-medium text-ink">{label}</span>
+                              <label className="flex shrink-0 items-center rounded-[8px] border border-rule bg-surface pr-2 focus-within:border-ink focus-within:shadow-[0_0_0_2px_var(--hm-focus)]">
+                                <span className="sr-only">Nhập hạn mức {label}</span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={limit.toLocaleString("vi-VN")}
+                                  onChange={(e) => set(Number(digits(e.target.value) || 0))}
+                                  aria-label={`Nhập hạn mức ${label}`}
+                                  className="tnum w-[5.5rem] bg-transparent py-1 pl-2 text-right text-xs font-medium text-ink"
+                                  style={{ outline: "none" }}  // the global :focus-visible ring (unlayered) beat Tailwind; the box shows focus
+                                />
+                                <span className="pl-0.5 text-xs text-ink-3">đ</span>
+                              </label>
                             </div>
-                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-paper-3">
-                              <div
-                                className={`h-full rounded-full ${pct > 35 ? "bg-good" : "bg-wait"}`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={max}
+                              step={50_000}
+                              value={limit}
+                              onChange={(e) => set(Number(e.target.value))}
+                              aria-label={`Hạn mức ${label}`}
+                              className="limit-range mt-2.5"
+                              style={{ "--spent": at(Math.min(env.spent, limit)), "--limit": at(limit) } as React.CSSProperties}
+                            />
+                            <p className="tnum mt-1.5 flex justify-between text-[11px] text-ink-3">
+                              <span>Đã chi {vnd(env.spent)}</span>
+                              <span className={pct > 35 ? "text-good" : "text-wait"}>Còn {vnd(remaining)}</span>
+                            </p>
                           </li>
                         );
                       })}
                     </ul>
+                    <p className="mt-2.5 text-[10.5px] leading-snug text-ink-3">Hạn mức bạn chỉnh lưu trên trình duyệt này và gửi kèm từng câu hỏi; máy chủ không lưu.</p>
                   </div>
                 )}
               </section>
@@ -1714,8 +1814,8 @@ function Message({
   const a = AGENTS[m.agent];
   return (
     <div
-      className={`msg-in flex gap-3 ${
-        m.private ? "rounded-[var(--radius-card)] border border-finance/15 bg-finance-soft/45 px-3.5 py-3" : ""
+      className={`msg-in flex gap-3 rounded-[var(--radius-card)] border px-3.5 py-3 ${
+        m.agent === "finance" ? "border-finance/15 bg-finance-soft/45" : "border-advisor/15 bg-advisor-soft/35"
       }`}
     >
       <Avatar agent={m.agent} />
@@ -1743,6 +1843,8 @@ function Message({
             f={m.finance}
             isSaved={Boolean(m.finance.item_query && watchlistQueries.includes(m.finance.item_query))}
             onSaveWatchlist={onSaveWatchlist}
+            onPick={onPick}
+            disabled={disabled}
           />
         )}
         {m.alternatives && m.alternatives.length > 0 && (
@@ -1780,6 +1882,9 @@ function ListingsBox({ listings }: { listings: Listing[] }) {
   );
 }
 
+// the engine's brand guess (shop.brand_of) as a name: jbl -> JBL, xiaomi -> Xiaomi; "" when it has none
+const brandName = (b?: string) => (!b ? "" : b.length <= 3 ? b.toUpperCase() : b[0].toUpperCase() + b.slice(1));
+
 function AlternativesBox({
   alternatives,
   maxBudget,
@@ -1805,20 +1910,21 @@ function AlternativesBox({
       </p>
       <ul className="flex flex-col gap-1.5">
         {alternatives.map((alt, idx) => (
-          <li key={idx} className="flex items-center justify-between gap-2 text-ink-2">
+          // two lines on a phone (name and seller, then price and actions): one line truncated the name to nothing
+          <li key={idx} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-ink-2 sm:flex-nowrap">
             <button
               type="button"
               disabled={disabled}
               onClick={() => onPick(alt.query)}
               title={`Xem chi tiết ${alt.name}`}
-              className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left transition-colors duration-150 hover:bg-paper-3 disabled:opacity-50"
+              className="group flex min-w-0 basis-full items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left transition-colors duration-150 hover:bg-paper-3 disabled:opacity-50 sm:flex-1 sm:basis-0"
             >
               <span className="min-w-0 truncate font-medium text-ink group-hover:underline group-hover:decoration-rule group-hover:underline-offset-4">
                 {alt.label || alt.query}
               </span>
-              <span className="shrink-0 text-ink-3">· {alt.seller}</span>
+              <span className="min-w-0 max-w-[45%] shrink-0 truncate text-ink-3">· {alt.seller}</span>
             </button>
-            <span className="flex shrink-0 items-center gap-2">
+            <span className="ml-auto flex shrink-0 items-center gap-2 px-1.5 sm:px-0">
               <span className="tnum font-medium text-ink">
                 {vnd(alt.price)}
                 {alt.price_is_reference && <span className="text-ink-3" title="giá thấy qua trang so sánh, chưa xác nhận trên trang người bán">*</span>}
@@ -1832,6 +1938,19 @@ function AlternativesBox({
                 >
                   Xem
                 </a>
+              )}
+              {/* "bỏ qua" is a rejection cue the engine's rules know; a bare "bỏ" is not (it would match "bổ sung") */}
+              {brandName(alt.brand) && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onPick(`Bỏ qua ${brandName(alt.brand)}, xem mẫu khác`)}
+                  aria-label={`Bỏ qua ${brandName(alt.brand)}, xem mẫu khác`}
+                  title={`Bỏ qua ${brandName(alt.brand)}, xem mẫu khác`}
+                  className="rounded-full border border-rule px-2 py-0.5 text-[11px] text-ink-2 transition-colors duration-150 hover:border-ink-3 hover:bg-paper-3 disabled:opacity-50"
+                >
+                  Bỏ qua
+                </button>
               )}
             </span>
           </li>
@@ -1850,12 +1969,22 @@ function DecisionCard({ c }: { c: Card }) {
   const labels = rv.labels ?? {};
   const total = (labels.TRUSTED_INFORMATIVE ?? 0) + (labels.LOW_INFO ?? 0) + (labels.SUSPICIOUS ?? 0);
   const quotes = [...(rv.complaints ?? []), ...(rv.praise ?? [])].slice(0, 3);
-  const reasons = c.reasons.filter((r) => !r.startsWith("Cần kiểm thêm"));
+  // "Cần kiểm thêm: ..." is the yellow box; "Giá tốt nhất ...: <price> tại <seller>" is the price row above (02/12)
+  const reasons = c.reasons.filter((r) => !r.startsWith("Cần kiểm thêm") && !r.startsWith("Giá tốt nhất"));
   // one reason on show; the rest, the sources and the steps are a tap away (Khoa 01/12: nobody reads it all)
   const topReasons = reasons.slice(0, 1);
   const extraReasons = reasons.slice(1);
   const missing = c.missing ?? [];
   const noData = c.final_verdict === "CHUA_DU_DU_LIEU";
+  // the numbers of what is folded, so "Chi tiết" says what it holds (Khoa 02/12: "5/7 bước · 8 nơi bán · 4,5★")
+  const ran = (c.steps ?? []).filter((s) => s.status !== "skip");
+  const passed = ran.filter((s) => s.status === "pass").length;
+  const stats = [
+    ran.length > 0 && `${passed}/${ran.length} bước`,
+    c.offers.length > 0 && `${c.offers.length} nơi bán`,
+    rv.n > 0 && star(rv.weighted_avg ?? rv.raw_avg),
+    c.caveats.length > 0 && `${c.caveats.length} lưu ý`,
+  ].filter(Boolean).join(" · ");
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
@@ -1864,27 +1993,16 @@ function DecisionCard({ c }: { c: Card }) {
         <p className="ml-auto max-w-full truncate text-xs text-ink-3">{c.display ?? c.query}</p>
       </header>
 
-      {missing.length > 0 && (
-        <div className="border-b border-rule bg-wait-soft/40 px-4 py-2.5 text-sm text-ink-2">
-          <p className="text-xs font-medium text-ink">Bot chưa kết luận chắc vì còn thiếu:</p>
-          <ul className="mt-1 flex flex-col gap-0.5">
-            {missing.map((m) => <li key={m} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-wait" />{m}</li>)}
-          </ul>
-          {(c.next_checks ?? []).length > 0 && (
-            <details className="mt-2">
-              <summary className="cursor-pointer list-none text-xs font-medium text-ink underline decoration-rule underline-offset-4">
-                Bạn có thể tự kiểm trước khi trả tiền ({(c.next_checks ?? []).length})
-              </summary>
-              <ol className="mt-1 flex list-decimal flex-col gap-0.5 pl-5">
-                {(c.next_checks ?? []).map((n) => <li key={n}>{n}.</li>)}
-              </ol>
-            </details>
-          )}
-        </div>
-      )}
+      {/* one line of why: the first missing piece, else the first reason; the full list is under "Chi tiết" */}
+      {missing.length > 0 ? (
+        <p className="flex gap-2 border-b border-rule bg-wait-soft/40 px-4 py-2.5 text-sm text-ink-2">
+          <span className="text-wait" aria-hidden><AlertIcon /></span>
+          <span>Còn thiếu: {missing[0]}{missing.length > 1 && <span className="text-ink-3"> (và {missing.length - 1} điều khác)</span>}</span>
+        </p>
+      ) : null}
 
       {c.best && (
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule px-4 py-4">
+        <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-4">
           <div className="min-w-0">
             <p className="text-xs text-ink-3">{c.final_verdict === "MUA_NGAY" ? "Nơi nên mua" : "Nơi rẻ nhất trong nhóm đáng tin nhất"}</p>
             <p className="truncate font-semibold">{c.best.seller}</p>
@@ -1892,15 +2010,33 @@ function DecisionCard({ c }: { c: Card }) {
           </div>
           <div className="text-right">
             <p className="tnum text-2xl font-semibold tracking-tight">{vnd(c.best.price)}</p>
-            {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap text-xs text-ink-2 underline decoration-rule underline-offset-4 hover:decoration-ink-2">Mở trang bán</a>}
+            {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">Mở trang bán <span aria-hidden>↗</span></a>}
           </div>
         </div>
       )}
 
+      {missing.length === 0 && topReasons.length > 0 && (
+        <p className="border-t border-rule px-4 py-2.5 text-sm text-ink-2">{topReasons[0]}</p>
+      )}
+      <Disclosure title={`Chi tiết${stats ? ` · ${stats}` : ""}`}>
+      <div className="-mx-4 -mb-4">
+      {missing.length > 0 && (
+        <div className="border-t border-rule px-4 py-3 text-sm text-ink-2">
+          <p className="text-xs font-medium text-ink">Bot chưa kết luận chắc vì còn thiếu:</p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {missing.map((m) => <li key={m} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-wait" />{m}</li>)}
+          </ul>
+          {(c.next_checks ?? []).length > 0 && (
+            <>
+              <p className="mt-2 text-xs font-medium text-ink">Bạn có thể tự kiểm trước khi trả tiền:</p>
+              <ol className="mt-1 flex list-decimal flex-col gap-0.5 pl-5">
+                {(c.next_checks ?? []).map((n) => <li key={n}>{n}.</li>)}
+              </ol>
+            </>
+          )}
+        </div>
+      )}
       {!(c.steps && c.steps.length > 0) && <Sources coverage={c.coverage} at={c.fetched_at} />}
-      <ul className="flex flex-col gap-1.5 px-4 py-3 text-sm text-ink-2">
-        {topReasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{r}</li>)}
-      </ul>
       {c.steps && c.steps.length > 0 && <EvidenceTrail steps={c.steps} sources={<Sources coverage={c.coverage} at={c.fetched_at} inline />} />}
       {(extraReasons.length > 0 || c.caveats.length > 0) && (
         <Disclosure
@@ -1987,6 +2123,8 @@ function DecisionCard({ c }: { c: Card }) {
           ))}
         </Disclosure>
       )}
+      </div>
+      </Disclosure>
     </article>
   );
 }
@@ -2143,15 +2281,25 @@ function FinancePanel({
   f,
   isSaved,
   onSaveWatchlist,
+  onPick,
+  disabled,
 }: {
   f: Finance;
   isSaved: boolean;
   onSaveWatchlist: (f: Finance) => void;
+  onPick: (t: string) => void;
+  disabled: boolean;
 }) {
   const tone = VERDICT_TONE[f.verdict] ?? VERDICT_TONE.CAN_NHAC;
   const canWatchlist = Boolean(f.item_query && (f.verdict !== "MUA_DUOC" || (f.cooling_days ?? 0) > 0));
-  const primaryChecks = f.checks.filter((c) => !c.ok || c.key === "safe_to_spend");
-  const secondaryChecks = f.checks.filter((c) => c.ok && c.key !== "safe_to_spend");
+  const failing = f.checks.filter((c) => !c.ok);
+  const safe = Math.max(0, f.safe_to_spend ?? 0);
+  // one line of why (Khoa 02/12): free cash short of what leaves today, else the first check that failed
+  const why = failing[0]?.key === "safe_to_spend" && (f.pay_now ?? 0) > safe
+    ? `Tiền rảnh đến ngày lương ${vnd(safe)}, thiếu ${vnd((f.pay_now ?? 0) - safe)} cho khoản trả hôm nay`
+    : failing[0] ? `${CHECK_VI[failing[0].key] ?? failing[0].key}: ${failing[0].value}`
+    : `Đạt cả ${f.checks.length} phép kiểm · tiền rảnh đến ngày lương ${vnd(safe)}`;
+  const ordered = [...failing, ...f.checks.filter((c) => c.ok)];
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
       <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
@@ -2161,36 +2309,52 @@ function FinancePanel({
           {f.strategy_vi ? `${f.strategy_vi} · ` : ""}{f.persona}
         </p>
       </header>
-      <ul className="divide-y divide-rule">
-        {primaryChecks.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
-      </ul>
-      {secondaryChecks.length > 0 && (
-        <Disclosure title={`Xem thêm ${secondaryChecks.length} phép kiểm đã đạt`}>
-          <ul className="-mx-4 -mb-4 divide-y divide-rule border-t border-rule">
-            {secondaryChecks.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
-          </ul>
-        </Disclosure>
-      )}
-      {f.actions.length > 0 && (
-        <div className="border-t border-rule px-4 py-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink">Nên làm</p>
-            {canWatchlist && (
-              <button
-                type="button"
-                disabled={isSaved}
-                onClick={() => onSaveWatchlist(f)}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
-                  isSaved
-                    ? "bg-paper-2 text-ink-3"
-                    : "border border-rule bg-paper-2 text-ink hover:bg-paper-3"
-                }`}
-              >
-                {isSaved ? "Đã lưu chờ nguội" : "Lưu chờ nguội"}
-              </button>
-            )}
+      <p className="flex gap-2 px-4 py-2.5 text-sm text-ink-2">
+        <span className={failing.length ? "text-wait" : "text-good"} aria-hidden>{failing.length ? <AlertIcon /> : <CheckIcon />}</span>
+        <span>
+          {why}
+          {failing.length > 1 && (
+            <span className="text-ink-3"> · cũng chưa đạt: {failing.slice(1).map((c) => CHECK_SHORT[c.key] ?? c.key).join(", ")}</span>
+          )}
+        </span>
+      </p>
+      <Disclosure title={`Xem ${f.checks.length} phép kiểm${failing.length ? ` · ${failing.length} cần cân nhắc` : ""}${f.actions.length ? " · nên làm" : ""}`}>
+        <ul className="-mx-4 divide-y divide-rule border-t border-rule">
+          {ordered.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
+        </ul>
+        {f.actions.length > 0 && (
+          <div className="-mx-4 -mb-4 border-t border-rule px-4 py-3">
+            <p className="mb-1.5 text-xs font-medium text-ink">Nên làm</p>
+            <ul className="flex flex-col gap-1 text-sm text-ink-2">{f.actions.map((a) => <li key={a} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-finance" />{a}</li>)}</ul>
           </div>
-          <ul className="flex flex-col gap-1 text-sm text-ink-2">{f.actions.map((a) => <li key={a} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-finance" />{a}</li>)}</ul>
+        )}
+      </Disclosure>
+      {/* what to do next, where the eye ends up after reading the panel (02/12: the save button was an 11px pill
+          next to "Nên làm" and "Tìm mẫu rẻ hơn" sat under the input) */}
+      {(canWatchlist || f.verdict !== "MUA_DUOC") && (
+        <div className="flex flex-wrap gap-2 border-t border-rule px-4 py-3">
+          {canWatchlist && (
+            <button
+              type="button"
+              disabled={isSaved}
+              onClick={() => onSaveWatchlist(f)}
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-150 ${
+                isSaved ? "border border-rule text-ink-3" : "bg-finance text-on-ink hover:opacity-90"
+              }`}
+            >
+              {isSaved ? "Đã lưu chờ nguội ✓" : "Lưu chờ nguội"}
+            </button>
+          )}
+          {f.verdict !== "MUA_DUOC" && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick("Tìm mẫu rẻ hơn")}
+              className="rounded-full border border-ink-3/60 px-3.5 py-1.5 text-sm font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2 disabled:opacity-50"
+            >
+              Tìm mẫu vừa ví hơn
+            </button>
+          )}
         </div>
       )}
     </article>
@@ -2200,11 +2364,13 @@ function FinancePanel({
 function AboutModal({ about, onClose }: { about: About | null; onClose: () => void }) {
   const section = "border-t border-rule px-5 py-4";
   const h = "mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3";
+  const sub = "mb-1 mt-3 text-sm font-medium text-ink first:mt-0";
   const bullets = (items: string[]) => (
     <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
       {items.map((t) => <li key={t} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{t}</li>)}
     </ul>
   );
+  const groups = (gs: AboutGroup[]) => gs.map((g) => <div key={g.title}><p className={sub}>{g.title}</p>{bullets(g.items)}</div>);
   return (
     <Modal labelledBy="about-title" onClose={onClose} className="max-h-[86dvh] max-w-2xl">
       <div className="flex max-h-[86dvh] flex-col">
@@ -2217,28 +2383,15 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
         </header>
         {about && (
           <div className="min-h-0 overflow-y-auto overscroll-contain">
+            {/* layer 1: what most people read */}
             <section className={section}><p className={h}>Vì sao nên dùng</p>{bullets(about.why_use)}</section>
             <section className={section}>
-              <p className={h}>Dữ liệu lấy từ đâu</p>
-              <p className="text-sm text-ink">{about.data.summary}</p>
-              <p className="tnum mt-1 text-xs text-ink-3">{Object.entries(about.data.per_source).map(([k, n]) => `${k} ${n.toLocaleString("vi-VN")}`).join(" · ")}</p>
-              <div className="mt-2">{bullets(about.data.notes)}</div>
-            </section>
-            <section className={section}>
-              <p className={h}>Bot quyết định thế nào</p>
-              <ul className="flex flex-col gap-2 text-sm">
-                {about.rules.map((r, i) => (
-                  <li key={i} className="leading-relaxed">
-                    <span className="font-medium text-ink">{r.step}.</span> <span className="text-ink-2">{r.rule}</span>{" "}
-                    <span className="text-xs text-ink-3">({r.origin})</span>
-                  </li>
-                ))}
-              </ul>
-              <table className="mt-3 w-full text-sm">
+              <p className={h}>Ý nghĩa 6 nhãn kết luận</p>
+              <table className="w-full text-sm">
                 <tbody>
                   {about.verdicts.map((v) => (
-                    <tr key={v.verdict} className="border-t border-rule">
-                      <td className="w-40 py-1.5 pr-3 font-medium text-ink">{v.verdict}</td>
+                    <tr key={v.verdict} className="border-t border-rule first:border-t-0">
+                      <td className="w-36 py-1.5 pr-3 align-top font-medium text-ink">{v.verdict}</td>
                       <td className="py-1.5 text-ink-2">{v.meaning}</td>
                     </tr>
                   ))}
@@ -2246,21 +2399,36 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
               </table>
             </section>
             <section className={section}>
-              <p className={h}>Vai trò của AI</p>
-              <p className="text-sm text-ink-2"><span className="font-medium text-ink">{about.ai.on ? `Đang bật (${about.ai.model}).` : "Đang tắt: lời trả lời là câu mẫu."}</span> {about.ai.does}</p>
-              <p className="mt-1 text-sm text-ink-2">{about.ai.does_not}</p>
+              <p className={h}>Vai trò của AI và giới hạn chính</p>
+              <p className="mb-1.5 text-sm font-medium text-ink">{about.ai.on ? `AI đang bật (${about.ai.model}).` : "AI đang tắt: lời trả lời là câu mẫu."}</p>
+              {bullets(about.ai.points)}
+              <p className={sub}>Giới hạn</p>
+              {bullets(about.limits)}
             </section>
-            <section className={section}><p className={h}>Giới hạn</p>{bullets(about.limits)}</section>
-            <section className={section}>
-              <p className={h}>Dữ liệu của bạn đi đâu</p>
-              {about.privacy.sent.length > 0 ? (
-                <ul className="flex flex-col gap-1.5 text-sm text-ink-2">
-                  {about.privacy.sent.map((s) => <li key={s.to}><span className="font-medium text-ink">{s.to}</span> ({s.why}): {s.what}</li>)}
-                </ul>
-              ) : <p className="text-sm text-ink-2">{about.privacy.nothing_sent}</p>}
-              <div className="mt-2">{bullets(about.privacy.stored)}</div>
-              <p className="mt-2 text-sm font-medium text-ink">{about.privacy.advice}</p>
-            </section>
+            {/* layer 2: the sources, every rule and threshold, and the data trail, folded */}
+            <details className="group border-t border-rule">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-medium text-ink transition-colors duration-150 hover:bg-paper-2">
+                <span>Xem chi tiết nguồn dữ liệu, thuật toán và quyền riêng tư</span>
+                <span className="shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90"><ArrowIcon /></span>
+              </summary>
+              <section className={section}><p className={h}>Dữ liệu lấy từ đâu</p>{groups(about.data.groups)}</section>
+              <section className={section}>
+                <p className={h}>Bot quyết định thế nào</p>
+                {groups(about.rules.map((r) => ({ title: r.step, items: r.items })))}
+              </section>
+              <section className={section}>
+                <p className={h}>Dữ liệu của bạn đi đâu</p>
+                <p className={sub}>Gửi ra ngoài</p>
+                {about.privacy.sent.length > 0 ? (
+                  <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
+                    {about.privacy.sent.map((x) => <li key={x.to} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" /><span><span className="font-medium text-ink">{x.to}</span> ({x.why}): {x.what}</span></li>)}
+                  </ul>
+                ) : <p className="text-sm text-ink-2">{about.privacy.nothing_sent}</p>}
+                <p className={sub}>Lưu trữ</p>
+                {bullets(about.privacy.stored)}
+                <p className="mt-3 text-sm font-medium text-ink">{about.privacy.advice}</p>
+              </section>
+            </details>
           </div>
         )}
       </div>

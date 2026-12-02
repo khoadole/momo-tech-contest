@@ -24,13 +24,16 @@ with sync_playwright() as p:
         pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
 
         pg.get_by_role("button", name="iphone 15 128gb").click()
-        pg.wait_for_selector("text=Bước đã kiểm", timeout=60000)  # the evidence trail of the decision card
-        pg.get_by_text("Bước đã kiểm").first.click()
+        pg.locator("summary", has_text="Chi tiết").first.wait_for(timeout=60000)  # the card's details, folded (02/12)
+        pg.locator("summary", has_text="Chi tiết").first.click()
+        pg.get_by_text("Bước đã kiểm").first.click()  # the evidence trail of the decision card
         pg.get_by_text("Xem bằng chứng").nth(3).click()  # the price step's evidence and rule
         pg.get_by_text("Bước đã kiểm").first.scroll_into_view_if_needed()
         pg.screenshot(path=f"{out}/{name}-trail.png")
         pg.get_by_role("button", name="Minh bạch").click()
-        pg.wait_for_selector("text=Bot quyết định thế nào", timeout=30000)
+        pg.wait_for_selector("text=Ý nghĩa 6 nhãn kết luận", timeout=30000)
+        pg.get_by_text("Xem chi tiết nguồn dữ liệu").click()  # the sources and rules are folded (02/12)
+        pg.wait_for_selector("text=Bot quyết định thế nào")
         pg.screenshot(path=f"{out}/{name}-minh-bach.png")
         pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
 

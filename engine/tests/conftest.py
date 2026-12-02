@@ -1,9 +1,25 @@
 """Opt-in fixtures for the link-check tests, plus one autouse fixture: no test reads the real saved retailer link
 lists (dataset/retail_catalog/), so an off-list product never reaches a real retailer page by accident."""
+from datetime import datetime
+
 import pytest
 
 import linkcheck_world
+from momo_agent import finance
 from momo_agent.retail import catalog, websearch
+
+
+class _Dec1(datetime):
+    """finance's clock on the day the chat tests were written (01/12/2026, 10:00): days to payday, and so every wallet
+    verdict, no longer change with the day the suite runs (02/12: three chat tests failed overnight)."""
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 1, 10, 0, tzinfo=tz)
+
+
+@pytest.fixture(autouse=True)
+def fixed_wallet_day(monkeypatch):
+    monkeypatch.setattr(finance, "datetime", _Dec1)
 
 
 @pytest.fixture(autouse=True)

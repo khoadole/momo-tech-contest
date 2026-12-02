@@ -118,4 +118,4 @@ def test_the_minh_bach_page_says_what_the_database_keeps(monkeypatch):
     notes = " ".join(about._retail_notes())
     assert "lưu vào cơ sở dữ liệu" in notes and "không tìm lại" in notes
     stored = " ".join(about._privacy()["stored"])
-    assert "retail.db" in stored and "câu tìm" in stored
+    assert "kho riêng" in stored and "câu tìm" in stored and ".db" not in stored

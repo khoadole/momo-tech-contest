@@ -123,7 +123,8 @@ def test_brand_of_names_a_brand_or_nothing():
     assert shop.brand_of("Máy đo huyết áp bắp tay tự động") == ""
     assert shop.brand_of("Tai nghe bluetooth GOOJODOQ J237 TWS") in ("Goojodoq", "GOOJODOQ")
     assert shop.brand_of("Sữa rửa mặt CeraVe 236ml").lower() == "cerave"
-    assert shop.brand_of("Tai nghe chụp tai", brand="Sony") == "Sony"
+    assert shop.brand_of("Tai nghe Sony chụp tai", brand="Sony") == "Sony"
+    assert shop.brand_of("Tai nghe chụp tai", brand="Sony") == ""  # a brand the name does not show is no chip
     assert shop.brand_of("Tai nghe chụp tai", brand="OEM") == ""
 
 

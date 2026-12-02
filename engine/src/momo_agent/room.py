@@ -69,9 +69,12 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
     else:
         failed = any(not c.get("passed") for c in facts.get("checks", []))
         before = next((c["value"] for c in facts.get("checks", []) if c["name"] == CHECK_VI["safe_to_spend"]), None)
-        spent = before if facts.get("pays_now") else None
+        # only when the purchase fits: then "còn <free cash before it>" is false. When it does not fit, nothing is
+        # paid and "tiền rảnh chỉ còn 602.000đ" is true (Claude's text replaced on 8211, 02/12)
+        spent = before if facts.get("pays_now") and facts.get("free_cash_after_purchase") else None
         buy = bool(facts.get("shopping_says_buy"))
-        check = lambda m: _finance_text_ok(m, facts_json, failed, spent, buy)  # noqa: E731
+        asks = bool(facts.get("needs_alternatives"))  # only then does @muasam answer in the next turn
+        check = lambda m: _finance_text_ok(m, facts_json, failed, spent, buy, may_ask_muasam=asks)  # noqa: E731
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
                    session_memory=_session_memory_view(ctx.session), check=check)
 
@@ -214,9 +217,9 @@ def _advisor_fallback(card: shop.Card, final: str) -> str:
         head = f"{VERDICT_VI[card.verdict]}."
     if final != card.verdict:  # @taichinh's wallet check changed the final verdict (e.g. wait for payday)
         head = f"{VERDICT_VI[final]} (theo ví của bạn). Về món hàng: {head[:1].lower() + head[1:]}"
-    # what the user can do next beats repeating the card's reasons (they are right under the message)
-    rest = [f"Bạn có thể tự kiểm: {c[:1].lower() + c[1:]}." for c in card.next_checks[:2]] or \
-        [r for r in card.reasons if not r.startswith("Cần kiểm thêm")][:2]
+    # the card right under the message lists what is missing and what to check (02/12: the same "giá qua websosanh"
+    # sentence read four times on one screen), so the rule text adds a reason only when nothing is missing
+    rest = [] if card.missing else [r for r in card.reasons if not r.startswith(("Cần kiểm thêm", "Giá tốt nhất"))][:1]
     return " ".join([head, *rest])
 
 
@@ -256,8 +259,25 @@ FIN_GO_AHEAD = re.compile(rf"yen tam (chot|mua|xuong tien)|{_NOT}\bchot (don|luo
                           rf"|{_NOT}(?<!co )\bnen chot\b(?! hay khong)|^chot thoi\b|xuong tien (duoc|thoi|luon|di)")
 
 
+# "@muasam hãy tìm giúp mình mẫu rẻ hơn" with no @muasam turn after it: the chat looked stuck (Khoa 02/12)
+FIN_ASKS_MUASAM = re.compile(r"@muasam[^.!?]{0,30}\b(hay|giup|tim|xac nhan|kiem|goi y|vui long|danh gia|xem them)\b"
+                             r"|\bnho @muasam\b")
+
+
+def _go_ahead(text: str) -> bool:
+    """FIN_GO_AHEAD outside a negated clause: "chưa đủ tiền rảnh để mua ngay" is the opposite of a go-ahead, but its
+    "mua ngay" follows "để", not "chưa" (Claude's text replaced by the rule text on 8211, 02/12)."""
+    for m in FIN_GO_AHEAD.finditer(text):
+        # the clause the phrase sits in: "chưa có dấu hiệu mua bốc đồng nên bạn có thể yên tâm chốt" negates the
+        # impulse sign, not the go-ahead after "nên"
+        clause = re.split(r"[.,;:!?]|\b(?:nen|thi|va|nhung|vi vay|do do)\b", text[:m.start()])[-1]
+        if not re.search(r"\b(chua|khong|dung|truoc khi)\b", clause):
+            return True
+    return False
+
+
 def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
-                     shop_says_buy: bool = True) -> bool:
+                     shop_says_buy: bool = True, may_ask_muasam: bool = True) -> bool:
     """@taichinh's text: every money amount copied from the facts (real retest 01/12: "vượt tiền rảnh khoảng 14,9 triệu"
     was a sum Claude made up; an earlier one said "bạn sẽ đủ tiền mà không ảnh hưởng quỹ khẩn cấp" while the goal-delay
     check had failed), and no "won't affect" promise when any wallet check failed."""
@@ -266,7 +286,9 @@ def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_f
     text = shop.fold(" ".join([msg.get("headline", ""), *msg.get("points", [])]))
     if any_check_failed and FIN_NO_HARM.search(text):
         return False
-    if not shop_says_buy and FIN_GO_AHEAD.search(text):
+    if not shop_says_buy and _go_ahead(text):
+        return False
+    if not may_ask_muasam and FIN_ASKS_MUASAM.search(text):
         return False
     # spent_from: free cash BEFORE a purchase paid today ("546.000đ"); stating it as what is still left is false
     if spent_from and (FIN_NO_CASH_HARM.search(text)
@@ -400,17 +422,24 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
         "url": item.get("url"),
     }
     verifying_item = _alt_label(item) if verifying else None
-    flagged = [x.detail for x in fin.checks if not x.ok]
-    prefix = f"Kiểm tra mẫu thay thế {verifying_item}: " if verifying else f"[{fin_dict['strategy_vi']}] "
-    # without @muasam's "Mua ngay" the rule text says it is about the wallet only (it replaces Claude's text whenever
-    # that text fails a check, so it must not read as a go-ahead either; review of 01/12 evening)
-    said = FIN_VI[fin.verdict] if shop_verdict == "MUA_NGAY" else f"Về ví: {FIN_VI[fin.verdict].lower()}"
-    # what to do first: only the headline and one more sentence are shown (llm._split), the panel has the checks
-    fallback = (
-        f"{prefix}{said} với giá {_vnd(price)}. "
-        + ("Nên làm: " + " ".join(fin.actions) + " " if fin.actions else "")
-        + (" ".join(flagged[:2]) if flagged else "Cả 5 phép kiểm đều qua.")
-    )
+    safe = max(0, fin.safe_to_spend)
+    short_today = _vnd(fin.pay_now - safe) if fin.pay_now > safe else None  # what today's payment is missing
+    failed = [x for x in fin.checks if not x.ok]
+    # the rule text says what, why and what to do (Khoa 02/12 on "Kiểm tra mẫu thay thế <a 70-character listing
+    # name>: Về ví: nên chờ với giá 7.490.000đ.": not informative). Without @muasam's "Mua ngay" it is about the
+    # wallet only, so it never reads as a go-ahead (review of 01/12 evening)
+    name = (item.get("name") or item["query"]).split(",")[0]  # "Galaxy A17 , Kính Cường Lực ...": the model only
+    who = f"{shop.display_name(name, width=40)} ({_vnd(price)}): " if verifying else ""
+    said = FIN_VI[fin.verdict] if shop_verdict == "MUA_NGAY" else f"về ví thì {FIN_VI[fin.verdict].lower()}"
+    if failed and failed[0].key == "safe_to_spend" and short_today:
+        why = f", vì tiền rảnh đến ngày lương còn {_vnd(safe)}, thiếu {short_today}"
+    elif failed:
+        why = f", vì {CHECK_VI[failed[0].key].lower()}: {failed[0].value}"
+    else:
+        why = f": đạt cả {len(fin.checks)} phép kiểm"
+    head = f"{who}{said}{why}."
+    # only the headline and one more sentence are shown (llm._split), the panel has the checks
+    fallback = head[:1].upper() + head[1:] + (f" Nên làm: {fin.actions[0]}" if fin.actions else "")
     facts = {
         "target_item": verifying_item or "requested_product",
         "is_verifying_alternative": verifying,
@@ -424,6 +453,9 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict, ne
         "cooling_days": fin.cooling_days,
         # what is left until payday AFTER paying today; safe_to_spend in checks is BEFORE this purchase
         "free_cash_after_purchase": _vnd(fin.safe_to_spend - fin.pay_now) if 0 < fin.pay_now <= fin.safe_to_spend else None,
+        # the shortfall, so Claude can say it: a sum it worked out itself failed the money check (7 of them on 8200,
+        # 02/12) and the rule text replaced its words
+        "missing_for_today": short_today,
         "pays_now": fin.pay_now > 0,
         "max_budget": _vnd(fin.max_budget) if fin.max_budget is not None else None,
         "envelope": fin.envelope_info,
@@ -622,8 +654,12 @@ def _find_candidate_alternatives(
     ref_name = card.best["name"] if card.best else ""
     category = crawl_data.get("category")
 
+    # Nothing under ALT_WIDE_MIN_SHARE of the current price: only parts and junk sell that low (3200, 02/12: a
+    # 200.000đ "Cáp nguồn volum Oppo A5 Pro" was the alternative to a 15.490.000đ iPhone 15 within 602.000đ free cash)
+    floor = ALT_WIDE_MIN_SHARE * price
+
     # [01]: Strict ceiling from 50/30/20 or Envelopes
-    if fin.max_budget is not None and price > fin.max_budget and fin.max_budget > 0:
+    if fin.max_budget is not None and price > fin.max_budget > floor:
         cap = fin.max_budget
         return (
             shop.find_alternatives(
@@ -631,6 +667,7 @@ def _find_candidate_alternatives(
                 max_budget=cap,
                 current_product=query,
                 reference_name=ref_name,
+                min_budget_ratio=max(0.5, floor / cap),
                 exclude_queries=exclude_queries,
             ),
             cap,
@@ -643,9 +680,9 @@ def _find_candidate_alternatives(
             max_budget=fin.safe_to_spend,
             current_product=query,
             reference_name=ref_name,
-            min_budget_ratio=ALT_MIN_SHARE_OF_SAFE,
+            min_budget_ratio=max(ALT_MIN_SHARE_OF_SAFE, floor / fin.safe_to_spend),
             exclude_queries=exclude_queries,
-        )
+        ) if fin.safe_to_spend > floor else []
         if affordable:
             return affordable, fin.safe_to_spend
         return (
@@ -654,7 +691,7 @@ def _find_candidate_alternatives(
                 max_budget=int(ALT_FALLBACK_CAP_SHARE * price),
                 current_product=query,
                 reference_name=ref_name,
-                min_budget_ratio=ALT_WIDE_MIN_SHARE,
+                min_budget_ratio=ALT_WIDE_MIN_SHARE / ALT_FALLBACK_CAP_SHARE,  # the same floor: 10% of the price
                 prefer_cheapest=True,
                 exclude_queries=exclude_queries,
             ),

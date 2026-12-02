@@ -2,7 +2,7 @@
 Run: uv run uvicorn momo_agent.api:app --port 8200"""
 import json
 from collections.abc import Iterator
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, Query
 from fastapi.responses import StreamingResponse
@@ -67,6 +67,8 @@ class ChatIn(BaseModel):
     message: str
     persona: str = "nhanvien"
     user_id: str = UserId
+    # envelope limits the user set with the sliders (web, 02/12), {group: limit}; never stored on the server
+    limits: dict[str, Annotated[int, Field(ge=0, le=10**10)]] | None = Field(None, max_length=10)
     strategy: str | None = None
     wallet: WalletIn | None = None
 
@@ -161,6 +163,8 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
         persona = _profile(body.wallet)
     else:
         persona = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
+    if body.limits:
+        persona = finance.with_limits(persona, body.limits)
     active_strategy = body.strategy if body.strategy in finance.STRATEGIES else persona.default_strategy
     known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
     intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)))

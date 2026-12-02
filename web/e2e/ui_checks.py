@@ -66,7 +66,7 @@ def modal_and_watchlist(b, name, vp):
         pg.locator("dialog").get_by_role("button", name="sony wh-1000xm5").first.click()  # picks it, closes the modal
         pg.wait_for_selector("dialog", state="detached")
     else:
-        assert pg.get_by_role("button", name="Đang chờ nguội (1)").is_visible(), "watchlist not in the desktop rail"
+        pg.get_by_role("button", name="Đang chờ nguội (1)").wait_for(timeout=10000)  # refetched after the turn ends
     assert not errors, errors
     print(name, "modal + watchlist ok")
 
@@ -78,6 +78,15 @@ def about_modal(b):
     button.click()
     pg.wait_for_selector("dialog[open]")
     assert pg.evaluate(FOCUS_INSIDE), "focus not in Minh bạch"
+    dialog = pg.get_by_role("dialog")
+    dialog.get_by_text("Ý nghĩa 6 nhãn kết luận").wait_for()
+    assert not dialog.get_by_text("Bot quyết định thế nào").is_visible(), "details should start folded"
+    dialog.get_by_text("Xem chi tiết nguồn dữ liệu").click()
+    dialog.get_by_text("Bot quyết định thế nào").wait_for()
+    text = dialog.inner_text()
+    for internal in ("Khuy", "Claude đề xuất", "Quy tắc của nhóm", "memory.db", "retail.db", "localStorage"):
+        assert internal not in text, internal
+    pg.get_by_text("Xem chi tiết nguồn dữ liệu").click()  # fold it again; Esc must still close the dialog
     pg.keyboard.press("Escape")
     pg.wait_for_selector("dialog", state="detached")
     assert button.evaluate("el => el === document.activeElement"), "focus not restored after Minh bạch"
@@ -137,7 +146,8 @@ def custom_wallet(b):
     pg.reload()
     pg.locator("aside").get_by_text("20.000.000đ").filter(visible=True).first.wait_for(timeout=10000)
     chat(pg, "tai nghe sony wh-1000xm5")
-    pg.get_by_text("Cách tính", exact=True).first.click()  # the calculation is folded under each check
+    pg.locator("summary", has_text="phép kiểm").first.click()  # the checks are folded (02/12)
+    pg.locator("li", has_text="Tiền rảnh đến ngày lương").get_by_text("Cách tính", exact=True).first.click()
     assert "Số dư 20.000.000đ" in pg.locator("main").inner_text(), "finance panel ignores the typed balance"
     assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"), "wallet not in localStorage"
     for pat in ("**/api/chat/stream", "**/api/chat"):  # the engine rejects the stored wallet
@@ -244,13 +254,65 @@ def quick_chips(b):
     chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
     assert "Trả sau 3 tháng" not in chips, chips
     assert "Tìm mẫu rẻ hơn" not in chips, chips
-    reject = [c for c in chips if c.startswith("Bỏ qua ")]
-    assert all(not c.lower().startswith(("bỏ qua tai", "bỏ qua sữa", "bỏ qua nồi")) for c in reject), reject
-    chat(pg, "sữa rửa mặt cerave 236ml")  # a new product with no alternatives: the headphone brand chip must go
-    chips = [t.strip() for t in pg.locator("form button").all_inner_texts()]
-    assert not [c for c in chips if c.startswith("Bỏ qua ")], chips
+    assert not [c for c in chips if c.startswith("Bỏ qua ")], chips  # skipping a brand is on each alternative now
+    skip = pg.get_by_role("button", name="Bỏ qua ").first  # aria-label "Bỏ qua <hãng>, xem mẫu khác"
+    label = skip.get_attribute("aria-label")
+    assert label and not label.lower().startswith(("bỏ qua tai", "bỏ qua sữa", "bỏ qua nồi")), label
+    skip.click()
+    pg.get_by_text(label, exact=True).first.wait_for()  # sent as the user's message
     assert not errors, errors
     print("quick chips ok")
+
+
+def finance_actions(b):
+    """The wallet panel ends with what to do next, and the rail always shows the cooling-off list (02/12: the save
+    button was an 11px pill, "Tìm mẫu rẻ hơn" sat under the input, and an empty list left the rail half blank)."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    rail = pg.get_by_role("complementary")
+    rail.get_by_text("Chưa có món nào").wait_for()
+    chat(pg, "tai nghe sony wh-1000xm5")  # nhanvien: "Nên chờ"
+    save = pg.get_by_role("button", name="Lưu chờ nguội", exact=True).first
+    save.click()
+    pg.get_by_role("button", name="Đang chờ nguội (1)").wait_for()
+    assert pg.get_by_role("button", name="Đã lưu chờ nguội ✓").first.is_disabled()
+    pg.get_by_role("button", name="Tìm mẫu vừa ví hơn").first.click()
+    pg.get_by_text("Tìm mẫu rẻ hơn", exact=True).last.wait_for()  # sent as the user's message
+    pg.wait_for_timeout(500)
+    # removing asks once (02/12): the first click only arms the button
+    rail.get_by_role("button", name="Bỏ sony wh-1000xm5").click()
+    confirm = rail.get_by_role("button", name="Bấm lần nữa để bỏ sony wh-1000xm5")  # shows "Xoá?"
+    confirm.wait_for()
+    assert rail.get_by_text("sony wh-1000xm5").count() > 0, "removed on the first click"
+    confirm.click()
+    rail.get_by_text("Chưa có món nào").wait_for()
+    assert not errors, errors
+    print("finance actions ok")
+
+
+def wallet_limits(b):
+    """Each envelope limit has a slider and a typed field that follow each other; the value is kept in this browser
+    and sent with the next question (Khoa 02/12: "cho người dùng tinh chỉnh")."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    sent = []
+    pg.on("request", lambda r: sent.append(r.post_data or "") if "/api/chat" in r.url else None)
+    pg.get_by_role("button", name="Đổi hồ sơ").first.click()
+    dialog = pg.locator("dialog")
+    dialog.get_by_role("radio", name="Khóa hạn mức từng nhóm").click()
+    typed = dialog.get_by_role("textbox", name="Nhập hạn mức Đồ công nghệ")
+    typed.fill("5000000")
+    slider = dialog.get_by_role("slider", name="Hạn mức Đồ công nghệ")
+    assert slider.input_value() == "5000000", slider.input_value()
+    slider.fill("1500000")  # moving the slider rewrites the typed field
+    assert typed.input_value() == "1.500.000", typed.input_value()
+    assert "1500000" in (pg.evaluate("localStorage.getItem('momo_agent_limits_v1')") or "")
+    pg.get_by_role("button", name="Xong").click()
+    chat(pg, "airpods 4")
+    assert any('"limits"' in d and "1500000" in d for d in sent), sent[-1:]
+    pg.get_by_role("button", name="Đổi hồ sơ").first.click()
+    dialog.get_by_role("button", name="Về mặc định").click()
+    assert typed.input_value() != "1.500.000"
+    assert not errors, errors
+    print("wallet limits ok")
 
 
 def review_list(b):
@@ -258,6 +320,9 @@ def review_list(b):
     "Xem thêm" for the rest (Khoa 01/12: "lỡ nó bịa thì sao, lỡ người dùng muốn xem các đánh giá 1*")."""
     pg, errors = open_page(b.new_context(viewport=PHONE))
     chat(pg, "airpods 4")
+    summary = pg.locator("summary", has_text="Chi tiết").last
+    assert "nơi bán" in summary.inner_text() and "★" in summary.inner_text(), summary.inner_text()  # the numbers stay
+    summary.click()
     pg.locator("summary", has_text="Review").last.click()
     group = pg.get_by_role("group", name="Lọc đánh giá").last
     one = group.get_by_role("button", name="1★")
@@ -290,4 +355,6 @@ with sync_playwright() as p:
     wallet_three_fields(browser)
     quick_chips(browser)
     review_list(browser)
+    finance_actions(browser)
+    wallet_limits(browser)
     browser.close()

@@ -22,5 +22,5 @@ def test_about_names_the_search_model_and_the_reviewed_list(monkeypatch):
     _on(monkeypatch, "cellphones")
     monkeypatch.delenv("WEB_SEARCH_MODEL", raising=False)
     notes = " ".join(about._retail_notes())
-    assert "claude-haiku-5-5" in notes and "dataset/seller_review" in notes
+    assert "claude-haiku-5-5" in notes and "Claude kiểm trước" in notes and "dataset/" not in notes
     assert "mỹ phẩm, sức khoẻ, tạp hoá, thời trang" in notes

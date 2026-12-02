@@ -40,18 +40,18 @@
     --hm-surface: oklch(20% 0.008 60);
     --hm-ink: oklch(93% 0.006 70);
     --hm-ink-2: oklch(76% 0.008 70);
-    --hm-ink-3: oklch(62% 0.008 70);
-    --hm-rule: oklch(30% 0.01 60);
+    --hm-ink-3: oklch(66% 0.008 70);  /* secondary text read as sunk (02/12) */
+    --hm-rule: oklch(33% 0.012 60);
     --hm-accent: oklch(72% 0.14 35);
     --hm-accent-soft: oklch(28% 0.04 35);
     --hm-on-ink: oklch(18% 0.008 60);
     --hm-focus: oklch(74% 0.14 35);
     --hm-good: oklch(74% 0.12 155);
-    --hm-good-soft: oklch(27% 0.04 155);
+    --hm-good-soft: oklch(31% 0.065 155);  /* verdict bands one step brighter */
     --hm-wait: oklch(80% 0.12 80);
-    --hm-wait-soft: oklch(29% 0.05 75);
+    --hm-wait-soft: oklch(33% 0.075 75);
     --hm-bad: oklch(72% 0.15 25);
-    --hm-bad-soft: oklch(28% 0.05 25);
+    --hm-bad-soft: oklch(32% 0.075 25);
     --hm-agent-advisor: oklch(74% 0.12 35);
     --hm-agent-advisor-soft: oklch(28% 0.04 35);
     --hm-agent-finance: oklch(76% 0.08 295);
@@ -125,6 +125,35 @@ body {
 @keyframes dot {
   0%, 100% { opacity: 0.25; }
   40% { opacity: 1; }
+}
+
+/* envelope limit slider (wallet modal, 02/12): one track that shows spent (grey), what is left (green) and, at the
+   thumb, the limit; --spent and --limit are percentages of the slider's range */
+.limit-range {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right,
+    var(--hm-ink-3) 0 var(--spent), var(--hm-good) var(--spent) var(--limit), var(--hm-paper-3) var(--limit) 100%);
+  cursor: pointer;
+}
+.limit-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--hm-ink);
+  border: 3px solid var(--hm-surface);
+  box-shadow: 0 0 0 1px var(--hm-rule);
+}
+.limit-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--hm-ink);
+  border: 3px solid var(--hm-surface);
+  box-shadow: 0 0 0 1px var(--hm-rule);
 }
 
 @media (prefers-reduced-motion: reduce) {

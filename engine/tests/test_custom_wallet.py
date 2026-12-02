@@ -100,3 +100,20 @@ def test_wallet_figures_never_reach_the_server_store(monkeypatch, tmp_path):
     for n in (9_123_000, 23_456_000, safe):
         for form in (str(n), f"{n:,}".replace(",", ".")):
             assert form.encode() not in blob, form
+
+
+def test_limits_set_with_the_sliders_change_the_envelope_check(monkeypatch):
+    """02/12: the user sets a group's limit in the wallet modal; the engine checks against it, the persona is untouched."""
+    from fastapi.testclient import TestClient
+    from momo_agent import api, finance
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    sv = finance.PERSONAS["sinhvien"]
+    key = next(iter(sv.envelopes))
+    p = finance.with_limits(sv, {key: 123_000, "khong_co": 5})
+    assert p.envelopes[key]["limit"] == 123_000 and "khong_co" not in p.envelopes
+    assert p.envelopes[key]["spent"] == sv.envelopes[key]["spent"] and sv.envelopes[key]["limit"] != 123_000
+    c = TestClient(api.app)
+    bad = c.post("/api/chat", json={"session_id": "lim", "message": "hi", "persona": "sinhvien", "limits": {key: -1}})
+    assert bad.status_code == 422
+    ok = c.post("/api/chat", json={"session_id": "lim", "message": "hi", "persona": "sinhvien", "limits": {key: 1}})
+    assert ok.status_code == 200
