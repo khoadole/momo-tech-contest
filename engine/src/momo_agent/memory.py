@@ -53,10 +53,14 @@ class MemoryStore:
                     rejected_items TEXT NOT NULL DEFAULT '[]',
                     recent_turns TEXT NOT NULL DEFAULT '[]',
                     last_alternatives TEXT NOT NULL DEFAULT '[]',
+                    brief TEXT NOT NULL DEFAULT '{}',
                     updated_at TEXT NOT NULL
                 )
                 """
             )
+            # databases made before the shopping brief (02/12) get the column; their sessions start with an empty brief
+            if "brief" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
+                conn.execute("ALTER TABLE sessions ADD COLUMN brief TEXT NOT NULL DEFAULT '{}'")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS watchlist_user (
@@ -94,6 +98,7 @@ class MemoryStore:
             "rejected_items": json.loads(row["rejected_items"] or "[]"),
             "recent_turns": json.loads(row["recent_turns"] or "[]"),
             "last_alternatives": json.loads(row["last_alternatives"] or "[]"),
+            "brief": json.loads(row["brief"] or "{}"),
         }
 
     def save_session(self, session_id: str, state: dict) -> None:
@@ -103,8 +108,8 @@ class MemoryStore:
                 """
                 INSERT INTO sessions (
                     session_id, query, url, payment, months,
-                    recent_products, rejected_items, recent_turns, last_alternatives, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    recent_products, rejected_items, recent_turns, last_alternatives, brief, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     query = excluded.query,
                     url = excluded.url,
@@ -114,6 +119,7 @@ class MemoryStore:
                     rejected_items = excluded.rejected_items,
                     recent_turns = excluded.recent_turns,
                     last_alternatives = excluded.last_alternatives,
+                    brief = excluded.brief,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -126,6 +132,7 @@ class MemoryStore:
                     json.dumps(state.get("rejected_items", []), ensure_ascii=False),
                     json.dumps(state.get("recent_turns", [])[-MAX_RECENT_TURNS:], ensure_ascii=False),
                     json.dumps(state.get("last_alternatives", []), ensure_ascii=False),
+                    json.dumps(state.get("brief") or {}, ensure_ascii=False),
                     _now_iso(),
                 ),
             )

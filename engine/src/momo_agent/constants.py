@@ -118,3 +118,13 @@ REJECT_STOPWORDS = frozenset({
     "tai", "nghe", "loa", "may", "dien", "thoai", "dong", "ho", "noi", "chien",
     "khong", "dau", "sua", "rua", "mat", "cho", "nguoi", "pro", "life", "tune", "plus", "mini",
 })
+
+# ---------- shopping brief (brief.py): how a budget the user says becomes a price band ----------
+# Team defaults, not measured anywhere (no study gives a band width): "tầm X" searches 0.6X..1.2X, "dưới X" 0.3X..X
+# (the floor keeps out junk), "rẻ hơn chút" lowers the top by 20%, "mắc hơn" looks at 1.05x..3x the reference price.
+BUDGET_ABOUT_LO = 0.6
+BUDGET_ABOUT_HI = 1.2
+BUDGET_MAX_FLOOR = 0.3
+BUDGET_LOWER = 0.8
+PRICIER_MIN = 1.05
+PRICIER_MAX = 3.0

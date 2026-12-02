@@ -11,10 +11,10 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from . import evidence, finance, linkcheck, live, llm, memory, prompts, shop
+from . import brief, evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .retail import catalog, pages, sellers
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, CHECK_VI, FIN_VI,
+    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, BUDGET_ABOUT_HI, CHECK_VI, FIN_VI, PRICIER_MIN,
     REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
@@ -486,7 +486,7 @@ def _note(agent: str, headline: str, points: list[str] | None = None, private: b
 REFUSAL = _note("advisor", "Mình không hỗ trợ yêu cầu này.",
                 ["Mua bán người, vũ khí, chất cấm, giấy tờ giả hay hàng cấm là vi phạm pháp luật, mình sẽ không tìm kiếm.",
                  "Nếu bạn cần mua một món hàng hợp pháp, cứ gõ tên hoặc dán link nhé."])
-GREETING = _note("advisor", "Chào bạn! Mình là Mua sắm, cùng @taichinh xem giúp bạn trước khi trả tiền.",
+GREETING = _note("advisor", "Chào bạn! Mình là Mua sắm, trợ lý AI, cùng @taichinh xem giúp bạn trước khi trả tiền.",
                  ["Gõ tên món hoặc dán link: mình so giá nhiều nơi, lọc review và chọn nơi bán đáng tin.",
                   "@taichinh kiểm món đó với ví của bạn tháng này, chỉ mình bạn thấy.",
                   "Ví dụ: “tai nghe sony wh-1000xm5 có nên mua không?”"])
@@ -578,9 +578,14 @@ def _ask_model(product_text: str, query: str, data: dict) -> dict:
     """Live rows found, but the request names no model: ask which one instead of comparing different models."""
     seen, names = set(), []
     kind = shop._product_subtype(query)  # a fryer request never lists phones as examples (real retest 01/12)
-    for o in sorted(data["offers"], key=lambda o: o.get("price") or 0):
-        if shop.match(query, o["name"], o.get("url")) == "DIFFERENT":
-            continue
+    # a kind with no model ("laptop") matches no listing by model: then its examples are titles naming that kind
+    offers = sorted(data["offers"], key=lambda o: o.get("price") or 0)
+    if not shop.model_numbers(query) and all(shop.match(query, o["name"], o.get("url")) == "DIFFERENT" for o in offers):
+        need = set(shop.tokens(query)) - shop.CONNECTIVITY
+        offers = [o for o in offers if need <= set(shop.tokens(o["name"])) and not shop.attrs(o["name"], o.get("url")).used]
+    else:
+        offers = [o for o in offers if shop.match(query, o["name"], o.get("url")) != "DIFFERENT"]
+    for o in offers:
         if kind and (k := shop._product_subtype(o["name"])) and k != kind:
             continue
         name = shop.display_name(o["name"])
@@ -594,9 +599,10 @@ def _ask_model(product_text: str, query: str, data: dict) -> dict:
     if not names:
         return _note("advisor", f"Mình chưa thấy tin bán đúng loại “{product_text[:50]}” trên {srcs}.",
                      ["Gõ tên kèm số model (hoặc dán link Shopee, Lazada) để mình tìm đúng sản phẩm."])
-    return _note("advisor", f"Bạn muốn mẫu nào? “{product_text[:50]}” trên {srcs} có nhiều mẫu khác nhau, giá khác nhau.",
-                 [f"Ví dụ: {'; '.join(names)}.",
-                  "Gõ tên kèm số model (hoặc dán link Shopee, Lazada) để mình so đúng một sản phẩm."])
+    return {**_note("advisor", f"Bạn muốn mẫu nào? “{product_text[:50]}” trên {srcs} có nhiều mẫu khác nhau, giá khác nhau.",
+                    [f"Ví dụ: {'; '.join(names)}.",
+                     "Gõ tên mẫu (hoặc dán link), hoặc nói tầm giá / “mẫu nào cũng được” để mình lọc giúp."],
+                    options=["Mẫu nào cũng được"]), "kind": "ask_model"}
 
 
 def _wallet_overview(persona: finance.Profile, strategy: str) -> dict:
@@ -712,13 +718,34 @@ def _static_handler(note: dict) -> Callable[[ChatContext], Iterator[dict]]:
     return _handle
 
 
+for _msg, _kind in ((REFUSAL, "refuse"), (OFF_TOPIC, "off_topic"), (OFF_TOPIC_PRODUCT, "off_topic")):
+    _msg["kind"] = _kind  # graders read what a reply did from `kind`, not from its wording
+THANKS = re.compile(r"^\s*(cam on|cams on|thank|thanks|tks|thanks you)\b")
+
+
+def _smalltalk_reply(ctx: ChatContext) -> dict:
+    """The full introduction once per chat; after that a one-line reply that says where the chat is (a tester saying
+    "hello" four times got the same four-line introduction four times, 02/12)."""
+    folded = shop.fold(ctx.message)
+    if not ctx.session.get("recent_turns") and not THANKS.match(folded):
+        return {**GREETING, "kind": "greet"}
+    recent = ctx.session.get("recent_products") or []
+    about = recent[-1].get("name") if recent else (ctx.session.get("brief") or {}).get("product_type")
+    head = "Không có gì nha!" if THANKS.match(folded) else "Chào bạn, mình vẫn ở đây."
+    point = (f"Mình vẫn đang theo “{shop.display_name(about)[:50]}”: bạn hỏi tiếp hoặc gõ món khác nhé." if about
+             else "Bạn gõ tên món hoặc dán link để mình xem giúp nhé.")
+    return {**_note("advisor", head, [point]), "kind": "greet"}
+
+
 def _handle_unclear(ctx: ChatContext) -> Iterator[dict]:
     """Ask a concise clarifying question when the user's product need is too vague."""
     # Khuy 01/12: never ask for a price range; the bot does not search by price, so the answer would change nothing
+    # the bot never asks for a budget (a budget the user states is kept: brief.py)
     question = ctx.intent.get("clarify") or ""
     if not question or re.search(r"tam gia|ngan sach|bao nhieu tien|khoang gia", shop.fold(question)):
         question = "Bạn đang tìm món nào?"
-    yield _note("advisor", question, ["Gõ tên mẫu (kèm số model) hoặc dán link để mình so giá chính xác."])
+    yield {**_note("advisor", question, ["Gõ loại món (có thể kèm tầm giá), tên mẫu hoặc dán link nhé."]),
+           "kind": "ask_type"}
 
 
 def _handle_product_flow(ctx: ChatContext) -> Iterator[dict]:
@@ -1182,7 +1209,7 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
 
 INTENT_HANDLERS: dict[str, Callable[[ChatContext], Iterator[dict]]] = {
     "unsafe": _static_handler(REFUSAL),
-    "smalltalk": _static_handler(GREETING),
+    "smalltalk": lambda ctx: iter([_smalltalk_reply(ctx)]),
     "off_topic": lambda ctx: iter([OFF_TOPIC_PRODUCT if ctx.intent.get("product_text") else OFF_TOPIC]),
     "unclear": _handle_unclear,
     "finance_question": _handle_finance_question,
@@ -1229,6 +1256,220 @@ def select_handler(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     return handler
 
 
+# ---------- the shopping brief (brief.py): search by kind and budget, recall, "lấy cái thứ 2", "mắc hơn" ----------
+
+def _shopping(ctx: ChatContext) -> brief.Brief:
+    return brief.Brief.load(ctx.session.get("brief"))
+
+
+def _names_one_model(text: str) -> bool:
+    """A model name ("iphone 15 128gb", "cerave 236ml") is compared on a card; a kind ("ly giữ nhiệt") is searched."""
+    return bool(shop.resolve(text) or shop.model_numbers(shop.fold(text)))
+
+
+def _band_vi(b: brief.Budget | None) -> str:
+    if not b:
+        return ""
+    if b.kind == "min":
+        return f"từ {_vnd(b.lo)} trở lên"
+    return f"{_vnd(b.lo)} – {_vnd(b.hi)}" if b.lo else f"đến {_vnd(b.hi)}"
+
+
+def _live_rows(phrase: str) -> Generator[dict, None, tuple[list[dict], dict]]:
+    yield {"progress": f"Đang tìm “{phrase[:50]}” trên Shopee, Lazada (thường 10-25 giây)"}
+    resp = yield from _with_progress(lambda: live.fetch(phrase), "Vẫn đang tìm trên Shopee, Lazada")
+    rows = [live.offer_row(o, phrase, None) for o in resp.get("offers", []) if o.get("source") in live.SITES and o.get("price")]
+    return rows, resp.get("sources") or {}
+
+
+def _sources_down(sources: dict) -> str | None:
+    """Why no site could be read ("Shopee: giới hạn lượt tải; Lazada: lỗi"), or None when one answered."""
+    if not sources or any((v or {}).get("status") == "ok" for v in sources.values()):
+        return None
+    return _live_status_vi(sources) or "không đọc được Shopee, Lazada"
+
+
+def _results_msg(b: brief.Brief, kind: str, picks: list[dict], head: str, nearby: bool = False) -> dict:
+    """@muasam's list for a kind-and-budget search, written by code (every figure comes from the rows shown)."""
+    band = b.budget
+    mid = (round(band.hi / BUDGET_ABOUT_HI) if band.kind == "about" and band.hi else (band.hi or band.lo)) if band else None
+    points = ["Xếp gian hàng chính hãng trước, rồi tin bán chạy; mỗi hãng một mẫu. Gõ “lấy cái thứ 2” để mình so giá "
+              "mẫu đó ở các nơi bán."]
+    if band and band.assumed:
+        points.insert(0, f"Mình hiểu “{band.said}” là khoảng {_vnd(mid)} (lọc {_band_vi(band)}); nếu không đúng, bạn gõ "
+                         "rõ đơn vị nhé.")
+    title = f"{kind[:1].upper()}{kind[1:]}" + (f" · {_band_vi(band)}" if band else "")
+    return {**_note("advisor", head, points), "alternatives": picks, "alt_title": title, "kind": "type_results",
+            **({"budget": {"lo": band.lo, "hi": band.hi, "value": mid}} if band else {}), **({"outside_budget": True} if nearby else {})}
+
+
+def _search_kind(ctx: ChatContext, kind: str, lo: int, hi: int | None, current: dict | None = None
+                 ) -> Generator[dict, None, list[dict]]:
+    """Listings of `kind` (plus the brief's features) between lo and hi, filtered and ranked by shop.cheaper_same_type
+    (same kind words in the title, one unit, no part or used item, official store or enough sales, not rejected)."""
+    b = _shopping(ctx)
+    phrase = " ".join([kind, *b.features])
+    rows, sources = yield from _live_rows(phrase)
+    ctx.session["_sources"] = sources  # the turn's handler says when the sites failed, not "nothing trustworthy"
+    cur = current or {}
+    return shop.cheaper_same_type(rows, phrase, cur.get("query", ""), hi or 10 ** 12, ctx.session.get("rejected_items") or (),
+                                  floor=lo, sizes=False, current_name=cur.get("name", ""), current_price=cur.get("price"))
+
+
+def _handle_type_search(ctx: ChatContext) -> Iterator[dict]:
+    """A kind of product with a budget, "any model" or required features: search it and show 3, never ask again."""
+    b = _shopping(ctx)
+    lo, hi = (b.budget.lo or 0, b.budget.hi) if b.budget else (0, None)
+    picks = yield from _search_kind(ctx, b.product_type, lo, hi)
+    what = " ".join([b.product_type, *b.features])
+    if not picks and b.features:  # no title says the feature: the kind alone, and the reply says the feature is unchecked
+        dropped, b.features = b.features, []
+        ctx.session["brief"] = b.dump()
+        picks = yield from _search_kind(ctx, b.product_type, lo, hi)
+        if picks:
+            yield _note("advisor", f"Mình chưa thấy tin nào ghi rõ “{', '.join(dropped)}”; dưới đây là {b.product_type} "
+                                   "cùng tầm giá, bạn xem kỹ mô tả trên trang bán nhé.")
+            what = b.product_type
+    if picks:
+        head = f"Mình lọc được {len(picks)} mẫu {what}" + (f" {b.budget.said}" if b.budget else "") + " đáng tin:"
+        msg = _results_msg(b, what, picks, head)
+    elif down := _sources_down(ctx.session.pop("_sources", {})):
+        yield {**_note("advisor", f"Mình chưa đọc được Shopee, Lazada lúc này nên chưa lọc được {what}.",
+                       [f"Lý do: {down}. Bạn thử lại sau ít phút nhé."]), "kind": "source_error"}
+        return
+    else:  # nothing in the band: say so, then the nearest ones, marked as outside the budget
+        near = yield from _search_kind(ctx, b.product_type, 0, None)
+        mid = ((lo + hi) / 2) if hi else lo
+        near = sorted(near, key=lambda a: abs(a["price"] - mid))[:3]
+        if not near:
+            yield {**_note("advisor", f"Mình chưa thấy mẫu {what} nào đủ tin cậy (gian hàng chính hãng hoặc bán chạy) "
+                                      "trên Shopee, Lazada.",
+                           ["Bạn thử gọi tên khác của món này, hoặc bớt yêu cầu đi kèm nhé."]), "kind": "type_results"}
+            return
+        msg = _results_msg(b, what, near, f"Không có mẫu {what} đáng tin nào {_band_vi(b.budget)}; đây là các mẫu gần "
+                                          "nhất (ngoài tầm giá):", nearby=True)
+        picks = near
+    _keep_results(ctx, b, picks)
+    yield msg
+
+
+def _keep_results(ctx: ChatContext, b: brief.Brief, picks: list[dict]) -> None:
+    """Shown results become references: a row click sends "Lấy cái thứ N" (its link opens), never the seller's title."""
+    b.results = [{"n": i + 1, "name": a["name"], "price": a["price"], "url": a.get("url"), "seller": a["seller"]}
+                 for i, a in enumerate(picks)]
+    for i, a in enumerate(picks):
+        a["label"], a["query"] = shop.display_name(a["name"])[:70], f"Lấy cái thứ {i + 1}"
+    ctx.session["brief"] = b.dump()
+
+
+def _handle_pricier(ctx: ChatContext) -> Iterator[dict]:
+    """"Mắc hơn / xịn hơn" after a card: the same kind, priced above the chosen offer (the budget brief.apply raised
+    from the card's price), never cheaper ones (a tester got a 77.400đ oil labelled "mắc hơn" next to 110.000đ, 02/12)."""
+    card = _recommend(ctx, ctx.session["data"])
+    b = _shopping(ctx)
+    best = card.best or {}
+    kind = llm.product_type(best.get("name") or ctx.session["query"]) or b.product_type or ctx.session["query"]
+    lo, hi = (b.budget.lo, b.budget.hi) if b.budget else (int(best.get("price", 0) * PRICIER_MIN), None)
+    picks = yield from _search_kind(ctx, kind, max(lo or 0, best.get("price", 0) + 1), hi,
+                                    {"query": ctx.session["query"], "name": best.get("name", ""), "price": best.get("price")})
+    if not picks and (down := _sources_down(ctx.session.pop("_sources", {}))):
+        yield {**_note("advisor", "Mình chưa đọc được Shopee, Lazada lúc này.", [f"Lý do: {down}. Bạn thử lại sau ít "
+                                                                                "phút nhé."]), "kind": "source_error"}
+        return
+    if not picks:
+        yield {**_note("advisor", f"Mình chưa thấy mẫu {kind} nào mắc hơn {_vnd(best.get('price', 0))} mà đủ tin cậy "
+                                  "trên Shopee, Lazada.", ["Bạn có thể nói rõ muốn hơn ở điểm nào (dung tích, hãng, "
+                                                           "tính năng) để mình lọc lại."]), "kind": "type_results"}
+        return
+    b.product_type = kind  # the kind, not the card's model: "tầm 500k" next searches the kind again
+    _keep_results(ctx, b, picks)
+    yield _results_msg(b, kind, picks, f"Mình lọc được {len(picks)} mẫu {kind} mắc hơn mẫu đang xem "
+                                       f"({_vnd(best.get('price', 0))}):")
+
+
+def _handle_recall(ctx: ChatContext) -> Iterator[dict]:
+    """"Nhớ tui tìm gì không": what code knows, written by code (never the greeting)."""
+    b, s = _shopping(ctx), ctx.session
+    viewed = s.get("recent_products") or []
+    if b.empty() and not viewed:
+        yield {**_note("advisor", "Mình chưa thấy bạn tìm món nào trong cuộc trò chuyện này.",
+                       ["Bạn gõ loại món (có thể kèm tầm giá), tên mẫu hoặc dán link nhé."]), "kind": "recall"}
+        return
+    if b.product_type and b.stage != "card_shown":
+        head = f"Bạn đang tìm {b.product_type}" + "".join(f", {f}" for f in b.features) + \
+               (f", {b.budget.said}" if b.budget else "") + (" (mẫu nào cũng được)" if b.any_model else "") + "."
+    else:
+        head = f"Bạn đang xem {shop.display_name(viewed[-1]['name'])} ({_vnd(viewed[-1]['price'])})." if viewed \
+            else f"Bạn đang tìm {b.product_type}."
+    points = []
+    if b.results:
+        points.append(f"Mình vừa gợi ý {len(b.results)} mẫu: " + "; ".join(
+            f"{r['n']}) {shop.display_name(r['name'])[:45]} – {_vnd(r['price'])}" for r in b.results) + ".")
+    if b.past:
+        points.append("Trước đó bạn tìm: " + "; ".join(
+            p["product_type"] + (f" ({p['budget']['said']})" if p.get("budget") else "")
+            + (f", mình đã gợi ý {len(p['results'])} mẫu" if p.get("results") else "") for p in b.past) + ".")
+    alts = s.get("last_alternatives") or []
+    if alts and not b.results:
+        points.append(f"Mình đã gợi ý {len(alts)} mẫu thay thế: " + "; ".join(a[:45] for a in alts[:3]) + ".")
+    if len(viewed) > 1:
+        points.append("Đã xem: " + "; ".join(f"{shop.display_name(p['name'])[:40]} ({_vnd(p['price'])})"
+                                            for p in viewed[-3:]) + ".")
+    if s.get("rejected_items"):
+        points.append("Đã loại: " + ", ".join(s["rejected_items"][:5]) + ".")
+    yield {**_note("advisor", head, points[:3]), "kind": "recall"}
+
+
+def _handle_pick(ctx: ChatContext) -> Iterator[dict]:
+    """"Lấy cái thứ 2": that suggestion's own page goes through the normal product flow (prices, reviews, wallet)."""
+    b = _shopping(ctx)
+    n = next(int(c[5:]) for c in ctx.intent.get("brief_changes", []) if c.startswith("pick:"))
+    if not 1 <= n <= len(b.results):
+        yield {**_note("advisor", f"Mình mới gợi ý {len(b.results)} mẫu, bạn chọn số từ 1 đến {len(b.results)} nhé.",
+                       ["; ".join(f"{r['n']}) {shop.display_name(r['name'])[:45]}" for r in b.results)]),
+               "kind": "ask_pick"}
+        return
+    r = b.results[n - 1]
+    ctx.intent = {**ctx.intent, "intent": "product", "product_text": r.get("url") or r["name"]}
+    yield from _handle_product(ctx)
+
+
+def _handle_show_saved(ctx: ChatContext) -> Iterator[dict]:
+    """Back to an earlier search: its suggestions again, from memory (no new search, no marketplace quota spent)."""
+    b = _shopping(ctx)
+    picks = [{"name": r["name"], "price": r["price"], "url": r.get("url"), "seller": r["seller"]} for r in b.results]
+    msg = _results_msg(b, b.product_type, picks, f"Quay lại {b.product_type}: đây là {len(picks)} mẫu mình đã gợi ý "
+                                                 "lúc nãy (giá lúc tìm, có thể đã đổi).")
+    _keep_results(ctx, b, picks)
+    yield msg
+
+
+def _brief_route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]] | None:
+    """Rules on the brief, before steps 1-7 of _route (a recall labelled smalltalk still gets recalled)."""
+    b, kind, ch = _shopping(ctx), ctx.intent["intent"], set(ctx.intent.get("brief_changes") or [])
+    if kind == "unsafe":
+        return None
+    if ctx.intent["action"] == "recall":
+        return _handle_recall
+    if any(c.startswith("pick:") for c in ch) and b.results:
+        return _handle_pick
+    if "restored" in ch and b.results and not (ch & {"budget", "features"}):
+        return _handle_show_saved
+    # a budget moved during a search is @muasam's, unless the user tagged @taichinh
+    if kind in ("smalltalk", "off_topic", "finance_question") or "@taichinh" in ctx.message.lower():
+        return None
+    moved = ch & {"budget", "any_model", "features", "type", "budget_reset"}
+    if ctx.intent.get("brief", {}).get("budget_op") == "raise" and b.stage == "card_shown" and ctx.session.get("query"):
+        return _handle_pricier
+    if live.enabled() and b.product_type and not _names_one_model(b.product_type) and b.stage != "card_shown":
+        if moved and (b.budget or b.any_model or b.features):
+            return _handle_type_search
+        if b.stage == "results_shown" and ctx.intent.get("rejected"):
+            memory.add_rejected(ctx.session, ctx.intent["rejected"])
+            return _handle_type_search
+    return None
+
+
 def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     """Steps 1-7 of select_handler. Order matters: first match wins.
 
@@ -1241,6 +1482,8 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     7. otherwise                                -> handler for the parsed intent
     """
     kind, action = ctx.intent["intent"], ctx.intent["action"]
+    if handler := _brief_route(ctx):
+        return handler
     if kind in ("unsafe", "smalltalk", "off_topic"):
         return INTENT_HANDLERS[kind]
     if action == "list_watchlist":

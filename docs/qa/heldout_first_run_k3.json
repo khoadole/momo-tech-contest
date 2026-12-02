@@ -1,0 +1,180 @@
+{
+ "summary": {
+  "k": 3,
+  "scenarios": 18,
+  "pass^3": 15,
+  "rate": 0.833,
+  "wilson95": [
+   0.608,
+   0.942
+  ],
+  "per_run_rate": 0.907,
+  "flaky": [
+   "X05",
+   "X07"
+  ],
+  "by_area": {
+   "X": "15/18"
+  },
+  "turns": 99,
+  "latency_p50_s": 2.0,
+  "latency_p95_s": 8.67,
+  "claude_calls_per_turn": 1.29,
+  "input_tokens_per_turn": 5189,
+  "output_tokens_per_turn": 177,
+  "fallbacks": 0,
+  "failed": {
+   "X01": [
+    "t2: suggestion 155000đ outside [0, 150000]"
+   ],
+   "X05": [
+    "t2: outcome follow_advisor != product"
+   ],
+   "X07": [
+    "t2: outcome ask != type_results",
+    "t2: 0 suggestions < 2"
+   ]
+  }
+ },
+ "results": [
+  {
+   "id": "X01",
+   "area": "X",
+   "pass_k": false,
+   "passed_runs": 0,
+   "fails": [
+    [
+     "t2: suggestion 155000đ outside [0, 150000]"
+    ]
+   ]
+  },
+  {
+   "id": "X02",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X03",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X04",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X05",
+   "area": "X",
+   "pass_k": false,
+   "passed_runs": 2,
+   "fails": [
+    [
+     "t2: outcome follow_advisor != product"
+    ]
+   ]
+  },
+  {
+   "id": "X06",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X07",
+   "area": "X",
+   "pass_k": false,
+   "passed_runs": 2,
+   "fails": [
+    [
+     "t2: outcome ask != type_results",
+     "t2: 0 suggestions < 2"
+    ]
+   ]
+  },
+  {
+   "id": "X08",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X09",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X10",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X11",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X12",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X13",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X14",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X15",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X16",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X17",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X18",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  }
+ ]
+}

@@ -486,8 +486,9 @@ def glue_units(folded: str) -> str:
 # the message; the rule fallback did not (01/12 evening: "vay thi tim cho toi tai nghe soundcore 4nc" matched nothing).
 # Read with the accents: folded, "váy tím" is "vậy tìm", "túi" is "tui", "táo" "tao", "tỏi" "tôi", "hồ" "hộ" (review).
 REQUEST_LEAD = re.compile(r"^(?:(?:vậy|thế) thì |vậy |rồi |ok |oke )?(?:bạn |bot )?(?:hãy )?"
+                          r"(?:(?:tôi|tui|mình|em|tao) )?(?:cần |muốn |định |đang )?"  # "tui cần mua 1 ly giữ nhiệt"
                           r"(?:tìm|xem|kiểm tra|check|mua|so giá)(?: giúp| giùm| hộ| lại)?(?: cho)?"
-                          r"(?: tôi| mình| em| tui| tao)?\s+")
+                          r"(?: tôi| mình| em| tui| tao)?\s+(?:(?:1|một) (?:cái |chiếc |bộ |chai |hộp )?)?")
 
 
 def product_words(text: str) -> str:
@@ -1218,8 +1219,8 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     elif not enough_reviews:
         card.missing.append(f"mới có {rv.get('trusted_n', 0)}/{REVIEW_MIN_TRUSTED} đánh giá có nội dung về đúng "
                             "sản phẩm này")
-        card.next_checks.append("Đọc vài đánh giá có nội dung (nói về pin, độ bền, lỗi) trên trang bán, bỏ qua các "
-                                "câu chỉ khen giao nhanh")
+        card.next_checks.append("Đọc vài đánh giá nói về chính sản phẩm (dùng thực tế, hàng thật hay giả, lỗi gặp "
+                                "phải) trên trang bán, bỏ qua các câu chỉ khen giao nhanh")
     elif not quality_ok and rv["weighted_avg"] >= REVIEW_BAD_AVG:
         card.missing.append(f"điểm đánh giá sau khi lọc {evidence.star(rv['weighted_avg'])}, chưa tới "
                             f"{evidence.star(REVIEW_GOOD_AVG)}")
@@ -1495,7 +1496,11 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
                 or match(current_query, o["name"], o.get("url")) != "DIFFERENT"):
             continue
         pool.append(o)
-    pool.sort(key=lambda o: (-int(is_official(o)), -sold_count(o.get("sold")), o["price"]))
+    # the kind as one phrase in the title first: "ly bã mía" (a cup made of bagasse) has the words of "ly nước mía" but
+    # is another thing (02/12)
+    phrase = " ".join(tokens(fold(type_phrase)))
+    pool.sort(key=lambda o: (phrase not in " ".join(tokens(fold(o["name"]))), -int(is_official(o)),
+                             -sold_count(o.get("sold")), o["price"]))
     out, seen = [], set()
     for o in pool:
         # ponytail: brand = first 2 non-type words of the title (search rows have no brand field); a real brand list if

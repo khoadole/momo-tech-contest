@@ -40,6 +40,10 @@ def _outcome(msgs: list[dict], had_context: bool) -> str:
     """Name what the chat did, in the same vocabulary as dataset/chat_eval.jsonl."""
     head = (msgs[0].get("headline") or msgs[0].get("text", "")) if msgs else ""
     agents = [m["agent"] for m in msgs]
+    if msgs and msgs[0].get("kind") in ("greet", "refuse", "off_topic", "recall", "type_results"):
+        return msgs[0]["kind"]  # handlers that name what they did
+    if msgs and msgs[0].get("kind") in ("ask_model", "ask_type", "ask_pick"):
+        return "ask"
     if "không hỗ trợ" in head:
         return "refuse"
     if head.startswith("Chào bạn"):
@@ -70,16 +74,24 @@ def chat(workers: int = 6) -> dict:
     """Replay dataset/chat_eval.jsonl through the API (uses Claude when a key is set) and score the routing."""
     from concurrent.futures import ThreadPoolExecutor
 
+    import os
+    import tempfile
+    import uuid
+
     from fastapi.testclient import TestClient
 
+    # every case starts from an empty session: a throwaway memory DB and run-unique ids. Before 02/12 the ids were
+    # "eval-{i}" in the real engine/data/memory.db, so a rerun loaded the previous run's product into a one-turn case.
+    os.environ.setdefault("MOMO_MEMORY_DB", os.path.join(tempfile.mkdtemp(prefix="momo-eval-"), "memory.db"))
     from .api import app
+    run_id = uuid.uuid4().hex[:6]
 
     cases = [json.loads(l) for l in open(DATASET / "chat_eval.jsonl", encoding="utf-8")]
 
     def run(i_case):
         i, case = i_case
         c = TestClient(app)
-        sid = f"eval-{i}"
+        sid = f"eval-{run_id}-{i}"
         if case.get("after"):
             c.post("/api/chat", json={"session_id": sid, "message": case["after"], "persona": "nhanvien"})
         msgs = c.post("/api/chat", json={"session_id": sid, "message": case["msg"], "persona": "nhanvien"}).json()["messages"]

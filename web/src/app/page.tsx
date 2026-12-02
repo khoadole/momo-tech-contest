@@ -53,6 +53,8 @@ type Msg = {
   max_budget?: number | null;
   wallet_ok?: boolean | null;  // true: passed @taichinh's wallet check; false: none did (cheaper, still not fitting)
   options?: string[];  // replies offered as buttons, e.g. "Bạn muốn rẻ hơn theo cách nào?" (engine room._note, 02/12)
+  alt_title?: string;  // the list's own title ("Ly giữ nhiệt · 60.000đ – 120.000đ"): a search by kind, not "rẻ hơn"
+  outside_budget?: boolean;  // nothing fitted the budget: these are the nearest, outside it
 };
 type Persona = {
   name: string; income: number; payday: number;
@@ -1867,6 +1869,7 @@ function Message({
         )}
         {m.alternatives && m.alternatives.length > 0 && (
           <AlternativesBox alternatives={m.alternatives} maxBudget={m.max_budget} walletOk={m.wallet_ok} onPick={onPick}
+            title={m.alt_title ? (m.outside_budget ? `${m.alt_title} · gần nhất, ngoài tầm giá` : m.alt_title) : undefined}
             disabled={disabled} />
         )}
         {m.listings && m.listings.length > 0 && <ListingsBox listings={m.listings} />}
@@ -1909,17 +1912,19 @@ function AlternativesBox({
   walletOk,
   onPick,
   disabled,
+  title: given,
 }: {
   alternatives: Alternative[];
   maxBudget?: number | null;
   walletOk?: boolean | null;
   onPick: (t: string) => void;
   disabled: boolean;
+  title?: string;
 }) {
   // "vừa ngân sách" only when they fit: the lighter fallback list did not pass the wallet check (real retest 01/12)
-  const title = walletOk === false
+  const title = given ?? (walletOk === false
     ? "Mẫu cùng loại rẻ hơn (vẫn chưa vừa tiền rảnh hiện tại)"
-    : maxBudget ? `Gợi ý thay thế vừa ngân sách (≤ ${vnd(maxBudget)})` : "Gợi ý thay thế rẻ hơn";
+    : maxBudget ? `Gợi ý thay thế vừa ngân sách (≤ ${vnd(maxBudget)})` : "Gợi ý thay thế rẻ hơn");
   return (
     <div className="mt-3 rounded-[var(--radius-card)] border border-rule bg-paper-2 px-3.5 py-3 text-xs">
       <p className="mb-2 flex items-center justify-between gap-2 font-medium text-ink">
@@ -2028,7 +2033,7 @@ function DecisionCard({ c }: { c: Card }) {
           </div>
           <div className="text-right">
             <p className="tnum text-2xl font-semibold tracking-tight">{vnd(c.best.price)}</p>
-            {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">Mở trang bán <span aria-hidden>↗</span></a>}
+            {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">{c.best.price_is_reference ? `Tìm trên ${c.best.seller}` : "Mở trang bán"} <span aria-hidden>↗</span></a>}
           </div>
         </div>
       )}

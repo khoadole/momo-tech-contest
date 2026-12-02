@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from . import about, finance, live, llm, memory, room, shop
+from . import about, brief, finance, live, llm, memory, room, shop
 
 app = FastAPI(title="momo-agent")
 MEMORY = memory.MemoryStore()
@@ -167,7 +167,21 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
         persona = finance.with_limits(persona, body.limits)
     active_strategy = body.strategy if body.strategy in finance.STRATEGIES else persona.default_strategy
     known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
-    intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)))
+    shopping = brief.Brief.load(session_state.get("brief"))
+    intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)),
+                       brief_view=brief.view(shopping, session_state))
+    # the patch is validated and merged by code; "mắc hơn" / "rẻ hơn chút" move from the card's or the shown prices
+    recent = session_state.get("recent_products") or []
+    ref = (recent[-1]["price"] if shopping.stage == "card_shown" and recent
+           else min((r["price"] for r in shopping.results), default=None))
+    # while results are shown, "rẻ hơn" means a lower ceiling (no card to find cheaper models of)
+    patch = intent.get("brief") or {}
+    if shopping.stage == "results_shown" and intent["action"] == "cheaper" and patch.get("budget_op") == "keep":
+        patch["budget_op"] = "lower"
+    # a refused or off-topic message changes nothing in what the user is shopping for
+    intent["brief_changes"] = ([] if intent["intent"] in ("unsafe", "off_topic") or llm.guard(body.message)
+                               else brief.apply(shopping, intent.get("brief"), body.message, ref))
+    session_state["brief"] = shopping.dump()
 
     if intent["payment"] != "unknown":
         session_state["payment"] = intent["payment"]
@@ -206,6 +220,9 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
             yield msg
     finally:
         if emitted:
+            shopping = brief.Brief.load(session_state.get("brief"))  # handlers may have stored shown results
+            brief.after_turn(shopping, emitted, session_state)
+            session_state["brief"] = shopping.dump()
             memory.record_turn(session_state, body.message, session_state.get("query"), emitted)
         _persist_session(body.session_id, session_state)
 

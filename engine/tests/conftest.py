@@ -23,6 +23,17 @@ def fixed_wallet_day(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_memory(monkeypatch, tmp_path_factory):
+    """Each test gets its own session store: before 02/12 chat tests wrote fixed session ids ("cmp", "np") into the
+    real engine/data/memory.db, so a rerun could load the previous run's product into a multi-turn test."""
+    from momo_agent import api, memory
+    monkeypatch.setattr(api, "MEMORY", memory.MemoryStore(tmp_path_factory.mktemp("memory") / "memory.db"))
+    api.SESSIONS.clear()
+    yield
+    api.SESSIONS.clear()
+
+
+@pytest.fixture(autouse=True)
 def empty_retail_catalog(monkeypatch, tmp_path_factory):
     """Tests that need saved link lists write their own (tests/test_retail_catalog.py). The Claude web search is off
     and forgets its cache, so no test calls the API (tests/test_retail_websearch.py stubs it)."""

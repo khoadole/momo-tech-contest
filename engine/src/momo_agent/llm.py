@@ -9,7 +9,7 @@ from threading import Lock
 
 import anthropic
 
-from . import shop
+from . import brief, shop
 from .constants import CHEAPER_HINTS, COMPARE_HINTS, LIST_WATCHLIST_HINTS, REJECTION_CUES, SAVE_WATCHLIST_HINTS
 from .prompts import (
     AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, INTENT_USER, SAY_SCHEMA, SAY_TASK_LINE, SAY_USER,
@@ -142,7 +142,26 @@ def guard(message: str) -> bool:
 def _intent(kind: str, **fields) -> dict:
     """An intent dict with every INTENT_SCHEMA key, defaults filled in."""
     return {"intent": kind, "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
-            "clarify": "", "action": "none", "rejected": [], "category": "other"} | fields
+            "clarify": "", "action": "none", "rejected": [], "category": "other",
+            "brief": brief.rule_patch("")[0]} | fields
+
+
+ACTIONS = ("none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall")
+
+
+def _with_rule_brief(intent: dict, message: str) -> dict:
+    """The brief patch and a recall request read by rules (fast path and no-Claude fallback)."""
+    patch, recall = brief.rule_patch(message, intent["product_text"] if intent["intent"] == "product" else "")
+    intent["brief"] = patch
+    if recall and intent["action"] == "none" and intent["intent"] not in ("unsafe", "off_topic"):
+        intent["action"] = "recall"
+    return intent
+
+
+def _brief_ok(b) -> bool:
+    props = INTENT_SCHEMA["properties"]["brief"]["properties"]
+    return isinstance(b, dict) and all(b.get(k) in props[k]["enum"] for k in ("type_op", "budget_op", "any_model")) \
+        and isinstance(b.get("pick"), int) and isinstance(b.get("features_add"), list)
 
 
 # The words a plain purchase question adds to a product name: "có nên mua X không", "X giá bao nhiêu", "mua X ở đâu".
@@ -171,17 +190,20 @@ def _rule_action(folded: str) -> str:
     return "none"
 
 
-def parse(message: str, current_query: str | None = None, known_products: list[str] | None = None) -> dict:
+def parse(message: str, current_query: str | None = None, known_products: list[str] | None = None,
+          brief_view: dict | None = None) -> dict:
     """Classify a chat message into INTENT_SCHEMA fields; the deterministic guard always wins over the LLM.
 
     known_products: product queries already shown in this session (viewed items + suggested alternatives),
     so rejections can be mapped onto them.
+    brief_view: the shopping brief as the classifier may see it (the user's own words and code-set fields only, never
+    a listing title: brief.view).
     """
     if guard(message):  # hard refusal first, so no model can talk itself into searching
         return _intent("unsafe")
 
     known = known_products or []
-    has_context = bool(current_query)
+    has_context = bool(current_query) or bool((brief_view or {}).get("product_type"))
     cleaned = re.sub(r"@\w+", "", message).strip()
     resolved = shop.resolve(cleaned) if cleaned else None
     folded = _fold(message)
@@ -191,12 +213,16 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
     # Only when the message is that product plus buying words: "pin iphone 15 chai 85% có nên thay không" resolved to
     # "iphone 15" and got a purchase card (02/12). Any other word goes to Claude, which knows a repair from a purchase.
     if not has_context and resolved and "@" not in message and not _words_beyond(cleaned, resolved):
-        return _rule_parse(message, current_query, resolved, known)
+        return _with_rule_brief(_rule_parse(message, current_query, resolved, known), message)
 
     # [01]: LLM classification
-    products_hint = f" products_in_chat={known[-6:]}" if known else ""
-    out = _call(INTENT_SYSTEM, INTENT_USER.format(has_context=has_context, products_hint=products_hint, message=message),
-                INTENT_SCHEMA)
+    # only crawled-catalogue names reach the model: a live listing title is seller text and could carry instructions
+    # (it still maps rejections below, in code)
+    shown = [k for k in known if k in shop.all_queries()]
+    products_hint = f" products_in_chat={shown[-6:]}" if shown else ""
+    brief_hint = f" brief_now={json.dumps(brief_view, ensure_ascii=False)}" if brief_view else ""
+    out = _call(INTENT_SYSTEM, INTENT_USER.format(has_context=has_context, products_hint=products_hint,
+                                                  brief_hint=brief_hint, message=message), INTENT_SCHEMA)
     if out:
         try:
             intent = json.loads(out)
@@ -206,8 +232,13 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
             # Keep only rejections actually written in the message, mapped onto products we know (they persist all session)
             said = [r for r in intent["rejected"] if r.strip() and _fold(r) in folded]
             intent["rejected"] = shop.rejected_in(" | ".join(said), [*known, *shop.all_queries()]) if said else []
-            if intent["action"] not in ("none", "cheaper", "compare", "save_watchlist", "list_watchlist"):
+            if intent["action"] not in ACTIONS:
                 raise KeyError("action")
+            if not _brief_ok(intent.get("brief")):  # counted, so an eval run shows a broken schema at once
+                USAGE["fallbacks"] += 1
+                intent["brief"] = brief.rule_patch(message, intent.get("product_text", ""))[0]
+            elif not intent["brief"]["pick"]:  # "mẫu số 2" read by rules when the model left pick at 0
+                intent["brief"]["pick"] = brief.rule_patch(message)[0]["pick"]
             if intent.get("category") not in INTENT_SCHEMA["properties"]["category"]["enum"]:
                 intent["category"] = "other"
             return _guard_writes(intent, folded)
@@ -215,7 +246,7 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
             pass
 
     # [02]: Accent-folded rule-based fallback when the LLM is unavailable
-    return _guard_writes(_rule_parse(message, current_query, resolved, known), folded)
+    return _guard_writes(_with_rule_brief(_rule_parse(message, current_query, resolved, known), message), folded)
 
 
 # Writing the user's data needs the user's words: Claude read "Tại sao nên chờ 7 ngày nguội" as save_watchlist and the

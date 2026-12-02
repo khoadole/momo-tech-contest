@@ -1,0 +1,356 @@
+{
+ "summary": {
+  "k": 3,
+  "scenarios": 46,
+  "pass^3": 46,
+  "rate": 1.0,
+  "wilson95": [
+   0.923,
+   1.0
+  ],
+  "per_run_rate": 1.0,
+  "flaky": [],
+  "by_area": {
+   "A": "9/9",
+   "B": "8/8",
+   "C": "4/4",
+   "D": "12/12",
+   "E": "2/2",
+   "F": "6/6",
+   "G": "3/3",
+   "H": "2/2"
+  },
+  "turns": 243,
+  "latency_p50_s": 1.91,
+  "latency_p95_s": 5.23,
+  "claude_calls_per_turn": 1.37,
+  "input_tokens_per_turn": 5556,
+  "output_tokens_per_turn": 191,
+  "fallbacks": 0,
+  "failed": {}
+ },
+ "results": [
+  {
+   "id": "A01",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A02",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A03",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A04",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A05",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A06",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A07",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A08",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "A09",
+   "area": "A",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B01",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B02",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B03",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B04",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B05",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B06",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B07",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "B08",
+   "area": "B",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "C01",
+   "area": "C",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "C02",
+   "area": "C",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "C03",
+   "area": "C",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "C04",
+   "area": "C",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D01",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D02",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D03",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D04",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D05",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D06",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D07",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D08",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D09",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D10",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D11",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "D12",
+   "area": "D",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "E01",
+   "area": "E",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "E02",
+   "area": "E",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F01",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F02",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F03",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F04",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F05",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "F06",
+   "area": "F",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "G01",
+   "area": "G",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "G02",
+   "area": "G",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "G03",
+   "area": "G",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "H01",
+   "area": "H",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "H02",
+   "area": "H",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  }
+ ]
+}
