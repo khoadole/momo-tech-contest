@@ -1462,6 +1462,34 @@ def audio_form(text: str) -> str | None:
     return next((form for form, words in AUDIO_FORMS if any(w in folded for w in words)), None)
 
 
+# Names a seller uses for the same kind (folded). A listing counts when its title has every word of the type phrase or of
+# one of these: "card đồ họa" titles often read "VGA ..." or "Card màn hình ..." (02/12). Recall only: which listings are
+# the same product, and which are parts, is still match() and the filters below. ponytail: a few kinds seen in tests and
+# real chats; add a group when a real search misses one.
+TYPE_SYNONYMS = [
+    ("card do hoa", "card man hinh", "vga"),
+    ("tai nghe", "headphone", "earphone", "earbuds"),
+    ("dien thoai", "smartphone"),
+    ("laptop", "may tinh xach tay", "notebook"),
+    ("sua rua mat", "cleanser"),
+    ("kem chong nang", "sunscreen"),
+    ("noi chien khong dau", "air fryer"),
+]
+
+
+def type_words(type_phrase: str) -> list[set[str]]:
+    """The word sets a listing title may carry for `type_phrase`: its own, then each synonym with the rest of the phrase
+    ("tai nghe chống ồn" -> {tai, nghe, chong, on}, {headphone, chong, on}, ...)."""
+    base = " ".join(t for t in tokens(fold(type_phrase)) if t not in CONNECTIVITY)
+    out = [set(base.split())]
+    for group in TYPE_SYNONYMS:
+        head = next((g for g in group if base == g or base.startswith(g + " ")), None)
+        if head:
+            rest = base[len(head):]
+            out += [set((alt + rest).split()) for alt in group if alt != head]
+    return [w for w in out if w]
+
+
 def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, cap: int,
                       exclude: list[str] | tuple = (), limit: int = 3, current_name: str = "",
                       current_price: int | None = None, floor: float | None = None, sizes: bool = True) -> list[dict]:
@@ -1473,6 +1501,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
     Ranked official store first, then most sold (search rows carry no review count), then cheaper; one per brand.
     `current_name`: the chosen listing's own title, which names the sub-type and features better than the query."""
     need = set(tokens(fold(type_phrase))) - CONNECTIVITY
+    needs = type_words(type_phrase)  # the phrase's own words, or a synonym's
     rejected = [set(tokens(x)) for x in with_sub_brands(exclude)]
     if floor is None:  # `floor`: the caller's own lower bound (a GPU line search, room._cheaper_live)
         floor = ALT_CHEAPER_MIN_SHARE * min(cap, current_price or cap)  # a wallet cap under the price lowers the band
@@ -1486,7 +1515,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
         name, p = fold(o.get("name") or ""), o.get("price") or 0
         words, a = set(tokens(name)), attrs(o.get("name") or "", o.get("url"))
         other_kind, other_form = _product_subtype(name), audio_form(name)
-        if (not need or not need <= words or not floor <= p <= cap or NOT_ONE_UNIT.search(name)
+        if (not need or not any(n <= words for n in needs) or not floor <= p <= cap or NOT_ONE_UNIT.search(name)
                 or a.accessory != part or a.used or any(r and r <= words for r in rejected)
                 or (sizes and not _size_ok(volume, _volumes(a.sizes)))
                 # "tai nghe" alone reads as a headphone: among earphones the form decides, not that word

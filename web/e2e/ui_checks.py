@@ -79,14 +79,19 @@ def about_modal(b):
     pg.wait_for_selector("dialog[open]")
     assert pg.evaluate(FOCUS_INSIDE), "focus not in Minh bạch"
     dialog = pg.get_by_role("dialog")
-    dialog.get_by_text("Ý nghĩa 6 nhãn kết luận").wait_for()
-    assert not dialog.get_by_text("Bot quyết định thế nào").is_visible(), "details should start folded"
-    dialog.get_by_text("Xem chi tiết nguồn dữ liệu").click()
-    dialog.get_by_text("Bot quyết định thế nào").wait_for()
-    text = dialog.inner_text()
+    dialog.get_by_text("Ý nghĩa 6 nhãn kết luận").wait_for()  # tab "Tổng quan" opens first (02/12: tabs)
+    assert not dialog.get_by_text("Bot quyết định thế nào").count(), "only one tab's content at a time"
+    texts = []
+    for name in ("AI & giới hạn", "Nguồn dữ liệu", "Cách bot quyết định", "Dữ liệu của bạn"):
+        dialog.get_by_role("tab", name=name).click()
+        assert dialog.get_by_role("tab", name=name).get_attribute("aria-selected") == "true"
+        texts.append(dialog.get_by_role("tabpanel").inner_text())
+    assert "bot quyết định thế nào" in texts[2].lower() and "dữ liệu của bạn đi đâu" in texts[3].lower()  # headings are uppercase
     for internal in ("Khuy", "Claude đề xuất", "Quy tắc của nhóm", "memory.db", "retail.db", "localStorage"):
-        assert internal not in text, internal
-    pg.get_by_text("Xem chi tiết nguồn dữ liệu").click()  # fold it again; Esc must still close the dialog
+        assert all(internal not in t for t in texts), internal
+    pg.keyboard.press("ArrowRight")  # from the last tab: wraps to the first
+    assert dialog.get_by_role("tab", name="Tổng quan").get_attribute("aria-selected") == "true"
+    assert pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     pg.keyboard.press("Escape")
     pg.wait_for_selector("dialog", state="detached")
     assert button.evaluate("el => el === document.activeElement"), "focus not restored after Minh bạch"

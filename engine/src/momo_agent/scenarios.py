@@ -115,6 +115,12 @@ def check_turn(msgs: list[dict], expect: dict, message: str, state: dict) -> lis
         fails += [f"card has '{w}'" for w in expect.get("card_not", []) if _fold(w) in name]
     elif expect.get("card_has"):
         fails.append("no product card")
+    # which product the turn talks about: the card's, else the wallet check's (a chat naming several products, 02/12)
+    if "about" in expect:
+        subjects = [(m.get("card") or {}).get("query") or (m.get("finance") or {}).get("item_query") for m in msgs]
+        subject = next((x for x in subjects if x), "")
+        if _fold(expect["about"]) != _fold(subject):
+            fails.append(f"about '{subject}' != '{expect['about']}'")
     if "max_points" in expect and any(len(m.get("points") or []) > expect["max_points"] for m in msgs):
         fails.append(f"more than {expect['max_points']} points")
     # invariants

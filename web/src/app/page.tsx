@@ -29,6 +29,7 @@ type Finance = {
   work_hours?: number; cooling_days?: number; is_essential?: boolean;
   item_query?: string; item_name?: string; seller?: string; url?: string | null;
   safe_to_spend?: number; pay_now?: number;
+  plan?: { method: string; months: number; per_month: string; fee_total: string };  // the user asked to pay later
 };
 type WatchlistItem = {
   persona: string; query: string; name: string; price: number;
@@ -2027,7 +2028,7 @@ function DecisionCard({ c }: { c: Card }) {
       {c.best && (
         <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-4">
           <div className="min-w-0">
-            <p className="text-xs text-ink-3">{c.final_verdict === "MUA_NGAY" ? "Nơi nên mua" : "Nơi rẻ nhất trong nhóm đáng tin nhất"}</p>
+            <p className="text-xs text-ink-3">{c.final_verdict === "MUA_NGAY" ? "Nơi nên mua" : "Nơi bot chọn · đáng tin nhất"}</p>
             <p className="truncate font-semibold">{c.best.seller}</p>
             {c.best.price_is_reference && <p className="text-xs text-wait">giá thấy qua trang so sánh, cần xác nhận</p>}
           </div>
@@ -2320,6 +2321,9 @@ function FinancePanel({
   // one line of why (Khoa 02/12): free cash short of what leaves today, else the first check that failed
   const why = failing[0]?.key === "safe_to_spend" && (f.pay_now ?? 0) > safe
     ? `Tiền rảnh đến ngày lương ${vnd(safe)}, thiếu ${vnd((f.pay_now ?? 0) - safe)} cho khoản trả hôm nay`
+    // "Hạn mức Đồ công nghệ còn 893.000đ, món 6.190.000đ", not "Quỹ hưởng thụ tháng này: Đồ công nghệ: còn ..." (02/12)
+    : failing[0]?.key === "wants_budget"
+      ? (failing[0].value.includes(":") ? `Hạn mức ${failing[0].value.replace(":", "")}` : `Quỹ hưởng thụ tháng này ${failing[0].value}`) + `, món ${vnd(f.price)}`
     : failing[0] ? `${CHECK_VI[failing[0].key] ?? failing[0].key}: ${failing[0].value}`
     : `Đạt cả ${f.checks.length} phép kiểm · tiền rảnh đến ngày lương ${vnd(safe)}`;
   const ordered = [...failing, ...f.checks.filter((c) => c.ok)];
@@ -2335,6 +2339,7 @@ function FinancePanel({
       <p className="flex gap-2 px-4 py-2.5 text-sm text-ink-2">
         <span className={failing.length ? "text-wait" : "text-good"} aria-hidden>{failing.length ? <AlertIcon /> : <CheckIcon />}</span>
         <span>
+          {f.plan && <span className="block font-medium text-ink">{f.plan.method} {f.plan.months} tháng: khoảng {f.plan.per_month}/tháng · phí {f.plan.fee_total}</span>}
           {why}
           {failing.length > 1 && (
             <span className="text-ink-3"> · cũng chưa đạt: {failing.slice(1).map((c) => CHECK_SHORT[c.key] ?? c.key).join(", ")}</span>
@@ -2384,20 +2389,48 @@ function FinancePanel({
   );
 }
 
+// key/name, not id/label: engine/tests/test_labels.py reads {id, label} pairs in this file as wallet strategies
+const ABOUT_TABS = [
+  { key: "overview", name: "Tổng quan" },
+  { key: "ai", name: "AI & giới hạn" },
+  { key: "data", name: "Nguồn dữ liệu" },
+  { key: "rules", name: "Cách bot quyết định" },
+  { key: "privacy", name: "Dữ liệu của bạn" },
+] as const;
+type AboutTab = (typeof ABOUT_TABS)[number]["key"];
+
+/** Minh bạch in tabs (Khoa 02/12): one topic at a time instead of one long scroll. Tabs follow the WAI-ARIA pattern:
+ * arrow keys move between them, Home/End jump to the ends, only the selected tab is in the Tab order. */
 function AboutModal({ about, onClose }: { about: About | null; onClose: () => void }) {
-  const section = "border-t border-rule px-5 py-4";
+  const [tab, setTab] = useState<AboutTab>("overview");
+  const body = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const h = "mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3";
-  const sub = "mb-1 mt-3 text-sm font-medium text-ink first:mt-0";
+  const sub = "mb-1 mt-4 text-sm font-medium text-ink first:mt-0";
   const bullets = (items: string[]) => (
     <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
       {items.map((t) => <li key={t} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />{t}</li>)}
     </ul>
   );
   const groups = (gs: AboutGroup[]) => gs.map((g) => <div key={g.title}><p className={sub}>{g.title}</p>{bullets(g.items)}</div>);
+  const pick = (id: AboutTab, focus = false) => {
+    setTab(id);
+    body.current?.scrollTo({ top: 0 });
+    if (focus) tabRefs.current[id]?.focus();
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    const i = ABOUT_TABS.findIndex((t) => t.key === tab);
+    const to = e.key === "ArrowRight" ? (i + 1) % ABOUT_TABS.length
+      : e.key === "ArrowLeft" ? (i - 1 + ABOUT_TABS.length) % ABOUT_TABS.length
+      : e.key === "Home" ? 0 : e.key === "End" ? ABOUT_TABS.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    pick(ABOUT_TABS[to].key, true);
+  };
   return (
     <Modal labelledBy="about-title" onClose={onClose} className="max-h-[86dvh] max-w-2xl">
       <div className="flex max-h-[86dvh] flex-col">
-        <header className="flex items-start justify-between gap-3 px-5 py-4">
+        <header className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
           <div className="min-w-0">
             <h2 id="about-title" className="text-base font-semibold text-ink">Minh bạch</h2>
             <p className="mt-1 text-sm leading-relaxed text-ink-2">{about?.product ?? "Đang tải..."}</p>
@@ -2405,54 +2438,79 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
           <button type="button" onClick={onClose} aria-label="Đóng" className="shrink-0 rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 hover:bg-paper-2">Đóng</button>
         </header>
         {about && (
-          <div className="min-h-0 overflow-y-auto overscroll-contain">
-            {/* layer 1: what most people read */}
-            <section className={section}><p className={h}>Vì sao nên dùng</p>{bullets(about.why_use)}</section>
-            <section className={section}>
-              <p className={h}>Ý nghĩa 6 nhãn kết luận</p>
-              <table className="w-full text-sm">
-                <tbody>
-                  {about.verdicts.map((v) => (
-                    <tr key={v.verdict} className="border-t border-rule first:border-t-0">
-                      <td className="w-36 py-1.5 pr-3 align-top font-medium text-ink">{v.verdict}</td>
-                      <td className="py-1.5 text-ink-2">{v.meaning}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-            <section className={section}>
-              <p className={h}>Vai trò của AI và giới hạn chính</p>
-              <p className="mb-1.5 text-sm font-medium text-ink">{about.ai.on ? `AI đang bật (${about.ai.model}).` : "AI đang tắt: lời trả lời là câu mẫu."}</p>
-              {bullets(about.ai.points)}
-              <p className={sub}>Giới hạn</p>
-              {bullets(about.limits)}
-            </section>
-            {/* layer 2: the sources, every rule and threshold, and the data trail, folded */}
-            <details className="group border-t border-rule">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-medium text-ink transition-colors duration-150 hover:bg-paper-2">
-                <span>Xem chi tiết nguồn dữ liệu, thuật toán và quyền riêng tư</span>
-                <span className="shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90"><ArrowIcon /></span>
-              </summary>
-              <section className={section}><p className={h}>Dữ liệu lấy từ đâu</p>{groups(about.data.groups)}</section>
-              <section className={section}>
-                <p className={h}>Bot quyết định thế nào</p>
-                {groups(about.rules.map((r) => ({ title: r.step, items: r.items })))}
-              </section>
-              <section className={section}>
-                <p className={h}>Dữ liệu của bạn đi đâu</p>
-                <p className={sub}>Gửi ra ngoài</p>
-                {about.privacy.sent.length > 0 ? (
-                  <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
-                    {about.privacy.sent.map((x) => <li key={x.to} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" /><span><span className="font-medium text-ink">{x.to}</span> ({x.why}): {x.what}</span></li>)}
-                  </ul>
-                ) : <p className="text-sm text-ink-2">{about.privacy.nothing_sent}</p>}
-                <p className={sub}>Lưu trữ</p>
-                {bullets(about.privacy.stored)}
-                <p className="mt-3 text-sm font-medium text-ink">{about.privacy.advice}</p>
-              </section>
-            </details>
-          </div>
+          <>
+            <div role="tablist" aria-label="Các mục Minh bạch" onKeyDown={onKey}
+              className="flex shrink-0 gap-1 overflow-x-auto border-b border-rule px-4 [scrollbar-width:none]">
+              {ABOUT_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  ref={(el) => { tabRefs.current[t.key] = el; }}
+                  type="button"
+                  role="tab"
+                  id={`about-tab-${t.key}`}
+                  aria-selected={tab === t.key}
+                  aria-controls="about-panel"
+                  tabIndex={tab === t.key ? 0 : -1}
+                  onClick={() => pick(t.key)}
+                  className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-2.5 py-2 text-sm transition-colors duration-150 ${
+                    tab === t.key ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2"
+                  }`}
+                >
+                  {t.name}
+                </button>
+              ))}
+            </div>
+            <div ref={body} id="about-panel" role="tabpanel" aria-labelledby={`about-tab-${tab}`} tabIndex={0}
+              className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
+              {tab === "overview" && (
+                <>
+                  <p className={h}>Vì sao nên dùng</p>
+                  {bullets(about.why_use)}
+                  <p className={`${h} mt-5`}>Ý nghĩa 6 nhãn kết luận</p>
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {about.verdicts.map((v) => (
+                        <tr key={v.verdict} className="border-t border-rule first:border-t-0">
+                          <td className="w-36 py-1.5 pr-3 align-top font-medium text-ink">{v.verdict}</td>
+                          <td className="py-1.5 text-ink-2">{v.meaning}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
+              {tab === "ai" && (
+                <>
+                  <p className={h}>Vai trò của AI</p>
+                  <p className="mb-1.5 text-sm font-medium text-ink">{about.ai.on ? `AI đang bật (${about.ai.model}).` : "AI đang tắt: lời trả lời là câu mẫu."}</p>
+                  {bullets(about.ai.points)}
+                  <p className={`${h} mt-5`}>Giới hạn</p>
+                  {bullets(about.limits)}
+                </>
+              )}
+              {tab === "data" && (<><p className={h}>Dữ liệu lấy từ đâu</p>{groups(about.data.groups)}</>)}
+              {tab === "rules" && (
+                <>
+                  <p className={h}>Bot quyết định thế nào</p>
+                  {groups(about.rules.map((r) => ({ title: r.step, items: r.items })))}
+                </>
+              )}
+              {tab === "privacy" && (
+                <>
+                  <p className={h}>Dữ liệu của bạn đi đâu</p>
+                  <p className={sub}>Gửi ra ngoài</p>
+                  {about.privacy.sent.length > 0 ? (
+                    <ul className="flex flex-col gap-1.5 text-sm leading-relaxed text-ink-2">
+                      {about.privacy.sent.map((x) => <li key={x.to} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" /><span><span className="font-medium text-ink">{x.to}</span> ({x.why}): {x.what}</span></li>)}
+                    </ul>
+                  ) : <p className="text-sm text-ink-2">{about.privacy.nothing_sent}</p>}
+                  <p className={sub}>Lưu trữ</p>
+                  {bullets(about.privacy.stored)}
+                  <p className="mt-4 text-sm font-medium text-ink">{about.privacy.advice}</p>
+                </>
+              )}
+            </div>
+          </>
         )}
       </div>
     </Modal>

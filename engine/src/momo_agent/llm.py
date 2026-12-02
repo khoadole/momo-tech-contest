@@ -143,7 +143,7 @@ def _intent(kind: str, **fields) -> dict:
     """An intent dict with every INTENT_SCHEMA key, defaults filled in."""
     return {"intent": kind, "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
             "clarify": "", "action": "none", "rejected": [], "category": "other",
-            "brief": brief.rule_patch("")[0]} | fields
+            "brief": brief.rule_patch("")[0], "refers_to": ""} | fields
 
 
 ACTIONS = ("none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall")
@@ -219,7 +219,8 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
     # only crawled-catalogue names reach the model: a live listing title is seller text and could carry instructions
     # (it still maps rejections below, in code)
     shown = [k for k in known if k in shop.all_queries()]
-    products_hint = f" products_in_chat={shown[-6:]}" if shown else ""
+    listed = shown[-6:]
+    products_hint = f" products_in_chat={[f'{i}: {q}' for i, q in enumerate(listed, 1)]}" if listed else ""
     brief_hint = f" brief_now={json.dumps(brief_view, ensure_ascii=False)}" if brief_view else ""
     out = _call(INTENT_SYSTEM, INTENT_USER.format(has_context=has_context, products_hint=products_hint,
                                                   brief_hint=brief_hint, message=message), INTENT_SCHEMA)
@@ -239,6 +240,8 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
                 intent["brief"] = brief.rule_patch(message, intent.get("product_text", ""))[0]
             elif not intent["brief"]["pick"]:  # "mẫu số 2" read by rules when the model left pick at 0
                 intent["brief"]["pick"] = brief.rule_patch(message)[0]["pick"]
+            n = intent.get("refers_to")  # a number in the list we sent, else nothing
+            intent["refers_to"] = listed[n - 1] if isinstance(n, int) and 1 <= n <= len(listed) else ""
             if intent.get("category") not in INTENT_SCHEMA["properties"]["category"]["enum"]:
                 intent["category"] = "other"
             return _guard_writes(intent, folded)

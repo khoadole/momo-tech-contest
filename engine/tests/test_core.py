@@ -583,3 +583,69 @@ def test_a_cheaper_graphics_card_is_a_lower_tier_of_the_same_line(monkeypatch):
     assert "5070" in names and "5060" in names and "2080Ti" not in names and "GT 610" not in names, names
     # the same generation first: a best-selling RTX 3060 comes only when no RTX 50xx fits
     assert "3060" not in names, names
+
+
+def test_pay_later_question_gets_its_numbers_and_the_pick_is_never_called_dearest(monkeypatch):
+    """3200, 02/12: "airpods pro 2 trả sau 3 tháng được không" got no monthly amount, and @muasam called the card's
+    pick "giá cao nhất"."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    msgs = TestClient(app).post("/api/chat", json={"session_id": "bnpl3", "message": "airpods pro 2 trả sau 3 tháng được không",
+                                                   "persona": "nhanvien"}).json()["messages"]
+    fin = next(m for m in msgs if m["agent"] == "finance")
+    per_month = f"{round(fin['finance']['price'] / 3 + 33_000):,}".replace(",", ".")
+    assert f"Trả sau 3 tháng: khoảng {per_month}đ/tháng, phí 99.000đ" in fin["text"], fin["text"]
+    dear = {"headline": "Nguyễn Kim đang bán với giá cao nhất trong các tin khớp.", "points": []}
+    assert not room._advisor_text_ok(dear, "CAN_KIEM_THEM", "{}", True)
+
+
+def test_going_back_to_a_product_viewed_earlier(monkeypatch):
+    """3200, 02/12: after AirPods Pro 2 then an iPhone 15, "còn airpods thì sao" opened AirPods 4; "quay lại cái iphone"
+    stayed on the AirPods; "lấy cái rẻ hơn, trả góp 6 tháng" after a compare asked which way "rẻ hơn"."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+
+    def ask(sid, m):
+        msgs = c.post("/api/chat", json={"session_id": sid, "message": m, "persona": "nhanvien"}).json()["messages"]
+        return [((x.get("card") or {}).get("query") or (x.get("finance") or {}).get("item_query")) for x in msgs]
+    ask("back", "airpods pro 2"); ask("back", "iphone 15 128gb")
+    assert ask("back", "còn airpods thì sao")[0] == "airpods pro 2"
+    assert ask("back", "quay lại cái iphone, review thế nào")[0] == "iphone 15 128gb"
+    assert ask("back", "airpods 4")[0] == "airpods 4"  # a model number not seen: a new product
+    ask("pick", "tai nghe sony wh-1000xm5"); ask("pick", "airpods pro 2"); ask("pick", "tai nghe sony wh-1000xm5")
+    got = c.post("/api/chat", json={"session_id": "pick", "message": "vậy lấy cái rẻ hơn, trả góp 6 tháng",
+                                    "persona": "nhanvien"}).json()["messages"]
+    fin = next(x for x in got if x["agent"] == "finance")
+    assert fin["finance"]["item_query"] == "airpods pro 2", fin["finance"]["item_query"]  # 6.190.000đ < 6.250.000đ
+    assert "Trả góp 6 tháng" in fin["text"], fin["text"]
+    # the cheaper one is already on screen: it stays, and only the wallet answers the instalments
+    ask("pick2", "tai nghe sony wh-1000xm5"); ask("pick2", "airpods pro 2")
+    got = c.post("/api/chat", json={"session_id": "pick2", "message": "vậy lấy cái rẻ hơn, trả góp 6 tháng",
+                                    "persona": "nhanvien"}).json()["messages"]
+    assert [x["agent"] for x in got] == ["finance"] and "Trả góp 6 tháng" in got[0]["text"], got
+
+
+def test_claude_refers_to_a_viewed_product_by_its_number(monkeypatch):
+    """02/12: "con tai nghe hồi nãy review sao" names no product; Claude picks a number from products_in_chat and code
+    maps it to a viewed product. A number outside the list, or the product on screen, switches nothing."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "ref", "message": m}).json()["messages"]
+    ask("airpods pro 2"); ask("iphone 15 128gb")
+    _fake_llm(monkeypatch, refers_to=1)  # 1: airpods pro 2, 2: iphone 15 128gb
+    assert ask("con tai nghe hồi nãy review sao")[0]["card"]["query"] == "airpods pro 2"
+    _fake_llm(monkeypatch, refers_to=9)
+    assert ask("cái kia thì sao")[0]["card"]["query"] == "airpods pro 2"  # stays: 9 is not in the list
+    assert llm.parse("cái kia thì sao", current_query="airpods pro 2", known_products=["airpods pro 2"])["refers_to"] == ""
+
+
+def test_type_synonyms_widen_recall_not_the_match():
+    """02/12: "card đồ họa" titles often read "VGA ..." or "Card màn hình ...", and a type search dropped them."""
+    assert {"vga"} in shop.type_words("card đồ họa") and {"headphone", "chong", "on"} in shop.type_words("tai nghe chống ồn")
+    rows = [{"name": n, "price": p, "source": "shopee", "seller": "Shop", "sold": "2k", "official": True,
+             "url": f"https://shopee.vn/x-i.1.{i}"}
+            for i, (n, p) in enumerate([("VGA Gigabyte GeForce GTX 1650 4GB", 4_200_000),
+                                        ("Card màn hình ASUS RX 6600 8GB", 5_900_000),
+                                        ("Quạt tản nhiệt cho card đồ họa", 300_000)])]
+    names = [a["name"] for a in shop.cheaper_same_type(rows, "card đồ họa", "rtx 4060", 8_000_000, current_price=8_000_000,
+                                                       floor=1_000_000)]
+    assert any("GTX 1650" in n for n in names) and any("RX 6600" in n for n in names) and not any("Quạt" in n for n in names)

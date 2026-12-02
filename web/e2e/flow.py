@@ -32,7 +32,7 @@ with sync_playwright() as p:
         pg.screenshot(path=f"{out}/{name}-trail.png")
         pg.get_by_role("button", name="Minh bạch").click()
         pg.wait_for_selector("text=Ý nghĩa 6 nhãn kết luận", timeout=30000)
-        pg.get_by_text("Xem chi tiết nguồn dữ liệu").click()  # the sources and rules are folded (02/12)
+        pg.get_by_role("tab", name="Cách bot quyết định").click()  # one tab at a time (02/12)
         pg.wait_for_selector("text=Bot quyết định thế nào")
         pg.screenshot(path=f"{out}/{name}-minh-bach.png")
         pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()

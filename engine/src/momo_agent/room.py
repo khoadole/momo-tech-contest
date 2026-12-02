@@ -14,8 +14,8 @@ from typing import Any
 from . import brief, evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .retail import catalog, pages, sellers
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, BUDGET_ABOUT_HI, CHECK_VI, FIN_VI, PRICIER_MIN,
-    REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
+    ALT_FALLBACK_CAP_SHARE, BNPL_FEE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, BUDGET_ABOUT_HI, CHECK_VI, FIN_VI, PRICIER_MIN,
+    REJECTION_CUES, REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
 # Picked on 01/12 from the evidence sweep so a first-time user sees each kind of answer (default persona nhanvien):
@@ -313,6 +313,8 @@ def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool
         return False
     if final != "KHONG_MUA" and "khong nen mua" in text and "khong nen mua ngay" not in text:
         return False
+    if re.search(r"gia cao nhat|dat nhat", text):  # the pick is the cheapest of the most trusted sellers (02/12)
+        return False
     return not (not quality_known and QUALITY_CLAIM.search(text))
 
 
@@ -335,6 +337,9 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
         "checks_done": evidence.short(steps),
         "other_offers": _brief(card.offers),
         "excluded": _brief(card.excluded),
+        # why best is the pick: the most trusted group, cheapest in it. A cheaper listing elsewhere is at a less
+        # trusted seller (3200, 02/12: "Nguyễn Kim đang bán với giá cao nhất" under a card naming Nguyễn Kim the pick)
+        "why_this_seller": shop.trust_reasons(card.best) if card.best else [],
         # a count only for a site that was read; otherwise why not, so a paused site is never phrased as "0 tin bán"
         "sources": {s: v["n"] if v.get("status") in ("ok", "stale") and v.get("n") else
                     evidence.source_gap_vi(s, v) or evidence.SOURCE_STATUS_VI.get(v.get("status"), v.get("status"))
@@ -434,13 +439,25 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict,
     said = FIN_VI[fin.verdict] if shop_verdict == "MUA_NGAY" else f"về ví thì {FIN_VI[fin.verdict].lower()}"
     if failed and failed[0].key == "safe_to_spend" and short_today:
         why = f", vì tiền rảnh đến ngày lương còn {_vnd(safe)}, thiếu {short_today}"
+    elif failed and failed[0].key == "wants_budget":  # "Đồ công nghệ: còn 893.000đ" under envelopes
+        v = failed[0].value
+        why = f", vì hạn mức {v.replace(':', '')}" if ":" in v else f", vì quỹ hưởng thụ tháng này {v}"
     elif failed:
         why = f", vì {CHECK_VI[failed[0].key].lower()}: {failed[0].value}"
     else:
         why = f": đạt cả {len(fin.checks)} phép kiểm"
     head = f"{who}{said}{why}."
+    # "trả sau 3 tháng được không" is answered with its numbers (3200, 02/12: the reply named only the envelope);
+    # finance.check charges price / months + BNPL_FEE a month
+    plan = None
+    if ctx.payment in ("tra_sau", "tra_gop") and ctx.months >= 1:
+        per_month, fee = round(price / ctx.months + BNPL_FEE), BNPL_FEE * ctx.months
+        method = "Trả sau" if ctx.payment == "tra_sau" else "Trả góp"
+        plan = {"method": method, "months": ctx.months, "per_month": _vnd(per_month), "fee_total": _vnd(fee)}
     # only the headline and one more sentence are shown (llm._split), the panel has the checks
-    fallback = head[:1].upper() + head[1:] + (f" Nên làm: {fin.actions[0]}" if fin.actions else "")
+    then = (f" {plan['method']} {plan['months']} tháng: khoảng {plan['per_month']}/tháng, phí {plan['fee_total']}."
+            if plan else f" Nên làm: {fin.actions[0]}" if fin.actions else "")
+    fallback = head[:1].upper() + head[1:] + then
     facts = {
         "target_item": verifying_item or "requested_product",
         "is_verifying_alternative": verifying,
@@ -457,6 +474,7 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict,
         # the shortfall, so Claude can say it: a sum it worked out itself failed the money check (7 of them on 8200,
         # 02/12) and the rule text replaced its words
         "missing_for_today": short_today,
+        "payment_plan": plan,  # the user asked to pay later: say the monthly amount and the total fee
         "pays_now": fin.pay_now > 0,
         "max_budget": _vnd(fin.max_budget) if fin.max_budget is not None else None,
         "envelope": fin.envelope_info,
@@ -468,7 +486,7 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict,
     return {
         "agent": "finance",
         "private": True,
-        "finance": fin_dict,
+        "finance": fin_dict | ({"plan": plan} if plan else {}),  # the panel shows it whatever Claude writes
         **_say(ctx, "finance", facts, fallback, turn_task, transcript),
         "structured_summary": f"Kiểm ví {verifying_item or 'món chính'} ({_vnd(price)}): {fin_dict['verdict_vi']}.",
     }
@@ -1482,6 +1500,14 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     7. otherwise                                -> handler for the parsed intent
     """
     kind, action = ctx.intent["intent"], ctx.intent["action"]
+    if ctx.session.get("query") and kind not in ("unsafe", "off_topic") \
+            and action not in ("compare", "save_watchlist", "list_watchlist") \
+            and (back := _viewed_switch(ctx)):
+        if back == ctx.session["query"]:  # "lấy cái rẻ hơn, trả góp 6 tháng" and the cheaper one is on screen
+            ctx.intent |= {"intent": "follow_up", "product_text": "", "rejected": [], "action": "none"}
+            return _handle_follow_up
+        ctx.intent |= {"intent": "product", "product_text": back, "rejected": []}
+        return _handle_product
     if handler := _brief_route(ctx):
         return handler
     if kind in ("unsafe", "smalltalk", "off_topic"):
@@ -1509,6 +1535,44 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
         if rejected or action == "cheaper" or ("re hon" in folded and (SAME_MODEL.search(folded) or OTHER_MODEL.search(folded))):
             return _handle_cheaper_followup
     return INTENT_HANDLERS.get(kind, _handle_product)
+
+
+# "lấy cái rẻ hơn" / "chọn cái đắt hơn": one of the products just viewed, by price
+PICK_BY_PRICE = re.compile(r"\b(lay|chon|mua|chot|xem)\s+(cai|mon|mau)\s+(re|dat|mac)\s+hon\b")
+# numbers that are a term or an amount, not a model: "trả góp 6 tháng", "500k", "2 triệu"
+NOT_MODEL = re.compile(r"\b\d+([.,]\d+)?\s*(thang|ngay|tuan|k|tr|trieu|nghin|ngan|d|dong|%)\b")
+
+
+def _viewed_switch(ctx: ChatContext) -> str | None:
+    """The product viewed earlier in this chat that the message goes back to, or None (3200, 02/12: after AirPods Pro 2
+    then an iPhone 15, "còn airpods thì sao" opened AirPods 4 from the dataset; "quay lại cái iphone, review thế nào"
+    stayed on the AirPods; "vậy lấy cái rẻ hơn, trả góp 6 tháng" after a compare was asked "rẻ hơn theo cách nào?").
+    A viewed product matches when the message shares a name word with it and every model number in the message is in
+    its name: "airpods" goes back to AirPods Pro 2, "airpods 4" does not."""
+    current = ctx.session.get("query")
+    viewed = [p for p in ctx.session.get("recent_products", []) if p.get("query")]
+    folded = shop.fold(ctx.message)
+    rejecting = ctx.intent.get("rejected") or any(c in folded for c in (*REJECTION_CUES, "khong ung"))
+    # Claude's pick from the numbered products_in_chat (llm.parse maps it to a name), when it is a viewed one: it reads
+    # "con tai nghe hồi nãy" and "cái điện thoại lúc nãy", which the name rule below cannot
+    ref = ctx.intent.get("refers_to")
+    if ref and ref != current and ref in {p["query"] for p in viewed} and not rejecting:
+        return ref
+    if (m := PICK_BY_PRICE.search(folded)) and len(viewed) >= 2:
+        pick = (min if m.group(3) == "re" else max)(viewed, key=lambda p: p.get("price") or 0)
+        return pick["query"]  # may be the product on screen: then it stays, and the payment in the message is checked
+    if rejecting:
+        return None  # "không ưng soundcore life q30" names a viewed product to turn it down, not to go back to it
+    words = set(shop.tokens(NOT_MODEL.sub(" ", folded)))
+    numbers = {w for w in words if any(ch.isdigit() for ch in w)}
+    for p in reversed(viewed):
+        if p["query"] == current:
+            continue
+        name = set(shop.tokens(shop.fold(p["query"])))
+        shared = {w for w in (name & words) - shop.STOP if not w.isdigit() and len(w) >= 3}
+        if shared and numbers <= name:
+            return p["query"]
+    return None
 
 
 def _named_new_product(ctx: ChatContext) -> tuple[str | None, list[str]]:
