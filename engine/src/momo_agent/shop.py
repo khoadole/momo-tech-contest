@@ -1463,7 +1463,7 @@ def audio_form(text: str) -> str | None:
 
 def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, cap: int,
                       exclude: list[str] | tuple = (), limit: int = 3, current_name: str = "",
-                      current_price: int | None = None) -> list[dict]:
+                      current_price: int | None = None, floor: float | None = None, sizes: bool = True) -> list[dict]:
     """Rows of a live type search ("sữa rửa mặt" on Shopee and Lazada) that are a cheaper, different product of the
     same type. Code decides, not the model: the name carries every word of the type (connectivity words aside), the
     price is at most `cap` and at least ALT_CHEAPER_MIN_SHARE of the current price, one normal unit (no combo / mini),
@@ -1473,7 +1473,8 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
     `current_name`: the chosen listing's own title, which names the sub-type and features better than the query."""
     need = set(tokens(fold(type_phrase))) - CONNECTIVITY
     rejected = [set(tokens(x)) for x in with_sub_brands(exclude)]
-    floor = ALT_CHEAPER_MIN_SHARE * min(cap, current_price or cap)  # a wallet cap under the price lowers the band
+    if floor is None:  # `floor`: the caller's own lower bound (a GPU line search, room._cheaper_live)
+        floor = ALT_CHEAPER_MIN_SHARE * min(cap, current_price or cap)  # a wallet cap under the price lowers the band
     here = f"{current_name} {current_query}"
     kind, form = _product_subtype(current_name) or _product_subtype(current_query), audio_form(here)
     anc = bool(ANC.search(fold(here)))
@@ -1486,7 +1487,7 @@ def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, ca
         other_kind, other_form = _product_subtype(name), audio_form(name)
         if (not need or not need <= words or not floor <= p <= cap or NOT_ONE_UNIT.search(name)
                 or a.accessory != part or a.used or any(r and r <= words for r in rejected)
-                or not _size_ok(volume, _volumes(a.sizes))
+                or (sizes and not _size_ok(volume, _volumes(a.sizes)))
                 # "tai nghe" alone reads as a headphone: among earphones the form decides, not that word
                 or (kind and other_kind and kind != other_kind and {kind, other_kind} - {"earbuds", "headphone"})
                 or (form and other_form and form != other_form) or (anc and not ANC.search(name))

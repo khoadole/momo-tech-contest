@@ -94,6 +94,13 @@ def profile_from_wallet(w: dict) -> Profile:
         envelopes=envelopes, note="Số liệu bạn tự nhập",
     )
 
+def free_next_cycle(p: Profile) -> int:
+    """Free cash in a full pay cycle: income after bills, the saving goal, essentials and the usual wants. The same sum
+    the pay-later check uses, and the "after payday" end of the price range @taichinh gives for "rẻ hơn" (02/12)."""
+    return (p.income - sum(a for _, a, _ in p.bills) - p.goal["monthly"] - round(p.income * ESSENTIAL_BUFFER_SHARE)
+            - round(p.income * p.wants_share))
+
+
 def with_limits(p: Profile, limits: dict[str, int]) -> Profile:
     """The profile with the envelope limits the user set (the sliders in the wallet modal, 02/12). Only the groups the
     profile has; what was already spent stays. The persona itself is never changed."""
@@ -390,14 +397,7 @@ def check(
     if payment != "tra_ngay":
         # [02.1] Deferred payment (full amount due next cycle); installments (split across months + maintenance fee).
         per_month = price / months + BNPL_FEE
-        next_cycle_wants_reserve = round(p.income * p.wants_share)
-        free_next = (
-            p.income
-            - sum(a for _, a, _ in p.bills)
-            - p.goal["monthly"]
-            - round(p.income * ESSENTIAL_BUFFER_SHARE)
-            - next_cycle_wants_reserve
-        )
+        free_next = free_next_cycle(p)
         ok_now = ok_now and per_month <= free_next
         detail += (
             f" Kỳ sau phải trả {_vnd(per_month)}/tháng; tiền rảnh kỳ sau ước {_vnd(max(0, free_next))} "

@@ -313,7 +313,7 @@ def test_khuy_chat_card_then_cheaper(monkeypatch, tmp_path):
     chat = _session(monkeypatch, tmp_path)
     card = next(m["card"] for m in chat("vậy thì tìm cho tôi tai nghe soundcore 4NC") if "card" in m)
     assert card["best"]["price"] == 1_490_000
-    alts = next(m["alternatives"] for m in chat("Tìm mẫu rẻ hơn") if m.get("alternatives"))
+    alts = next(m["alternatives"] for m in chat("Tìm mẫu khác rẻ hơn") if m.get("alternatives"))
     assert alts and all(745_000 <= a["price"] < 1_490_000 for a in alts), alts
     assert all(a["label"] == shop.display_name(a["name"]) for a in alts)
 
@@ -438,7 +438,7 @@ def test_alternatives_carry_the_brand_for_the_skip_chip(monkeypatch, tmp_path):
         assert a["brand"] and a["brand"] not in ("tai", "nghe", "on", "chong"), a
     chat = _session(monkeypatch, tmp_path)
     chat("vậy thì tìm cho tôi tai nghe soundcore 4NC")
-    first = next(m["alternatives"] for m in chat("Tìm mẫu rẻ hơn") if m.get("alternatives"))
+    first = next(m["alternatives"] for m in chat("Tìm mẫu khác rẻ hơn") if m.get("alternatives"))
     brand = first[0]["brand"]
     again = next((m.get("alternatives") or [] for m in chat(f"Bỏ qua {brand}, xem mẫu khác") if "alternatives" in m), [])
     assert all(a["brand"] != brand for a in again), (brand, again)

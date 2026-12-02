@@ -52,6 +52,7 @@ type Msg = {
   listings?: Listing[];  // the listings at a price the user asked about (engine room._handle_listing_question)
   max_budget?: number | null;
   wallet_ok?: boolean | null;  // true: passed @taichinh's wallet check; false: none did (cheaper, still not fitting)
+  options?: string[];  // replies offered as buttons, e.g. "Bạn muốn rẻ hơn theo cách nào?" (engine room._note, 02/12)
 };
 type Persona = {
   name: string; income: number; payday: number;
@@ -1839,6 +1840,21 @@ function Message({
         ) : (
           <p className="whitespace-pre-line text-[0.95rem] leading-relaxed text-ink">{m.text}</p>
         )}
+        {m.options && m.options.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {m.options.map((o) => (
+              <button
+                key={o}
+                type="button"
+                disabled={disabled}
+                onClick={() => onPick(o)}
+                className="rounded-full border border-ink-3/60 px-3.5 py-1.5 text-sm font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2 disabled:opacity-50"
+              >
+                {o}
+              </button>
+            ))}
+          </div>
+        )}
         {m.card && <DecisionCard c={m.card} />}
         {m.finance && (
           <FinancePanel
@@ -2351,7 +2367,7 @@ function FinancePanel({
             <button
               type="button"
               disabled={disabled}
-              onClick={() => onPick("Tìm mẫu rẻ hơn")}
+              onClick={() => onPick("Tìm mẫu khác rẻ hơn")}  // a model, not this one elsewhere: no question back
               className="rounded-full border border-ink-3/60 px-3.5 py-1.5 text-sm font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2 disabled:opacity-50"
             >
               Tìm mẫu vừa ví hơn

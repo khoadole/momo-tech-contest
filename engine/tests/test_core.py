@@ -169,7 +169,7 @@ def test_room_state_turns_and_batch_verification(monkeypatch):
     # it used to be @muasam alone, "sao tài chính hết chen vô")
     cheaper_msgs = c.post(
         "/api/chat",
-        json={"session_id": "room_8020", "message": "có cái nào rẻ hơn không", "persona": "nhanvien", "strategy": "80_20"},
+        json={"session_id": "room_8020", "message": "có mẫu khác rẻ hơn không", "persona": "nhanvien", "strategy": "80_20"},
     ).json()["messages"]
     assert [m["agent"] for m in cheaper_msgs] == ["advisor", "finance"] and cheaper_msgs[0]["alternatives"]
     assert cheaper_msgs[1]["finance"]["price"] in [a["price"] for a in cheaper_msgs[0]["alternatives"]]
@@ -181,7 +181,7 @@ def test_working_memory_persistence_rejection_compare_and_watchlist(monkeypatch)
 
     # [01]: Ask product, simulate backend RAM loss, verify SQLite hydrates query for follow-up
     c.post("/api/chat", json={"session_id": "mem1", "message": "tai nghe sony wh-1000xm5", "persona": "nhanvien"})
-    c.post("/api/chat", json={"session_id": "mem1", "message": "tìm mẫu rẻ hơn", "persona": "nhanvien"})  # JBL shown
+    c.post("/api/chat", json={"session_id": "mem1", "message": "Tìm mẫu khác rẻ hơn", "persona": "nhanvien"})  # JBL shown
     api.SESSIONS.clear()
     after_restart = c.post(
         "/api/chat",
@@ -439,7 +439,7 @@ def test_skipping_a_brand_skips_its_sub_brands_and_taichinh_checks_the_pick(monk
     c = TestClient(app)
     ask = lambda m: c.post("/api/chat", json={"session_id": "skip", "message": m}).json()["messages"]
     ask("tai nghe sony wh-1000xm5")
-    msgs = ask("tìm mẫu rẻ hơn")
+    msgs = ask("Tìm mẫu khác rẻ hơn")
     assert [m["agent"] for m in msgs][-2:] == ["advisor", "finance"], [m["agent"] for m in msgs]
 
 
@@ -452,7 +452,7 @@ def test_cheaper_follow_up_uses_the_wallet_and_skips_junk(monkeypatch):
         ask = lambda m: c.post("/api/chat", json={"session_id": f"cheap-{persona}", "message": m,
                                                   "persona": persona}).json()["messages"]
         price = next(m["card"]["best"]["price"] for m in ask("iphone 15") if m.get("card"))
-        alts = next(m["alternatives"] for m in ask("tìm mẫu rẻ hơn") if m.get("alternatives"))
+        alts = next(m["alternatives"] for m in ask("Tìm mẫu khác rẻ hơn") if m.get("alternatives"))
         assert all(0.1 * price < a["price"] <= 0.5 * price for a in alts), (persona, [a["price"] for a in alts])
 
 
@@ -530,3 +530,56 @@ def test_product_question_not_about_buying(monkeypatch):
     assert llm.parse("pin chai rồi có nên mua iphone 15 128gb mới không")["intent"] == "product"
     msgs = TestClient(app).post("/api/chat", json={"session_id": "t-repair", "message": "cách reset airpods pro 2"}).json()["messages"]
     assert len(msgs) == 1 and "hãng hoặc nơi bảo hành" in " ".join(msgs[0].get("points", []))
+
+
+def test_rẻ_hơn_without_a_scope_asks_which_way(monkeypatch):
+    """Khoa 02/12: "vậy mẫu card đồ họa rẻ hơn" after an RTX 5090 meant an RTX 5070 or 5060. When the message does not
+    say, @muasam asks (same model elsewhere, or another model) and @taichinh gives the range the wallet allows."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "scope", "message": m, "persona": "nhanvien"}).json()["messages"]
+    ask("tai nghe sony wh-1000xm5")
+    msgs = ask("tìm mẫu rẻ hơn")
+    assert [m["agent"] for m in msgs] == ["advisor", "finance"]
+    assert msgs[0]["options"] == [room.ASK_SAME, room.ASK_OTHER] and not msgs[0].get("alternatives")
+    assert msgs[1]["private"] and "tối đa" in msgs[1]["headline"] and "Sau ngày lương" in msgs[1]["points"][0]
+    assert "đ" not in msgs[0]["text"].replace("đời", "").replace("được", "")  # no budget figure in @muasam's words
+    same = ask(room.ASK_SAME)
+    assert same[0]["agent"] == "advisor" and "Cùng mẫu này" in same[0]["headline"] and not same[0].get("alternatives")
+    other = ask(room.ASK_OTHER)
+    assert any(m.get("alternatives") for m in other)
+
+
+def test_a_cheaper_graphics_card_is_a_lower_tier_of_the_same_line(monkeypatch):
+    """Khoa 02/12: after an RTX 5090 (a 438.552.000đ listing), "mẫu khác rẻ hơn" found nothing: the band under the
+    price left out the RTX 5070 and 5060, and "card đồ họa" alone listed GT 610s and a 111.000đ "RTX 2080Ti"."""
+    from momo_agent import live, llm
+    seen = []
+
+    def fetch(text):
+        seen.append(text)
+        rows = [("Card đồ họa MSI GeForce RTX 5090 32G", 438_552_000), ("VGA Gigabyte RTX 5070 Windforce 12G", 17_990_000),
+                ("Card màn hình ASUS Dual RTX 5060 8GB", 9_490_000), ("MSI | Thẻ Đồ Họa RTX Mới 2080Ti", 111_000),
+                ("Card đồ họa GT 610 2GB", 1_225_000), ("Card màn hình MSI RTX 3060 Ventus 12G", 7_490_000)]
+        return {"query": text, "offers": [{"source": "shopee", "name": n, "price": p, "seller": "Shop", "sold": "2k",
+                                           "official": True, "url": f"https://shopee.vn/x-i.1.{i}"}
+                                          for i, (n, p) in enumerate(rows)], "reviews": [], "sources": {}}
+    monkeypatch.setattr(live, "fetch", fetch)
+    monkeypatch.setattr(live, "enabled", lambda: True)
+    monkeypatch.setattr(llm, "product_type", lambda name: "card đồ họa")
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: None)
+    card = shop.recommend(live.only("msi rtx 5090", fetch("msi rtx 5090")))
+    ctx = room.ChatContext(message="Tìm mẫu khác rẻ hơn", persona_key="nhanvien", user_id="", store=None,
+                           session={"query": "msi rtx 5090", "rejected_items": []}, persona=finance.PERSONAS["nhanvien"],
+                           strategy="80_20", intent={"rejected": []}, payment="tra_ngay", months=1)
+    gen = room._cheaper_live(ctx, card, [int(card.best["price"] * 0.5)])
+    try:
+        while True:
+            next(gen)
+    except StopIteration as done:
+        alts, _ = done.value
+    names = " ".join(a["name"] for a in alts)
+    assert seen[-1] == "card đồ họa rtx", seen
+    assert "5070" in names and "5060" in names and "2080Ti" not in names and "GT 610" not in names, names
+    # the same generation first: a best-selling RTX 3060 comes only when no RTX 50xx fits
+    assert "3060" not in names, names

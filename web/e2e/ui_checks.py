@@ -281,7 +281,7 @@ def finance_actions(b):
     pg.get_by_role("button", name="Đang chờ nguội (1)").wait_for()
     assert pg.get_by_role("button", name="Đã lưu chờ nguội ✓").first.is_disabled()
     pg.get_by_role("button", name="Tìm mẫu vừa ví hơn").first.click()
-    pg.get_by_text("Tìm mẫu rẻ hơn", exact=True).last.wait_for()  # sent as the user's message
+    pg.get_by_text("Tìm mẫu khác rẻ hơn", exact=True).last.wait_for()  # sent as the user's message
     pg.wait_for_timeout(500)
     # removing asks once (02/12): the first click only arms the button
     rail.get_by_role("button", name="Bỏ sony wh-1000xm5").click()
@@ -292,6 +292,21 @@ def finance_actions(b):
     rail.get_by_text("Chưa có món nào").wait_for()
     assert not errors, errors
     print("finance actions ok")
+
+
+def cheaper_scope(b):
+    """A bare "rẻ hơn" asks which way (same model elsewhere, or another model) and @taichinh gives the wallet's range;
+    a click on a reply answers it (Khoa 02/12: an RTX 5090 user wanted an RTX 5070, the bot looked for 5090s)."""
+    pg, errors = open_page(b.new_context(viewport=PHONE))
+    chat(pg, "tai nghe sony wh-1000xm5")
+    chat(pg, "tìm mẫu rẻ hơn")
+    pg.get_by_text("Bạn muốn rẻ hơn theo cách nào?").wait_for()
+    pg.get_by_text("Theo ví của bạn: trả ngay hôm nay tối đa", exact=False).wait_for()
+    pg.get_by_role("button", name="Tìm mẫu khác rẻ hơn").last.click()
+    pg.get_by_text("Bấm tên món để xem chi tiết").first.wait_for(timeout=60000)
+    assert pg.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert not errors, errors
+    print("cheaper scope ok")
 
 
 def wallet_limits(b):
@@ -362,4 +377,5 @@ with sync_playwright() as p:
     review_list(browser)
     finance_actions(browser)
     wallet_limits(browser)
+    cheaper_scope(browser)
     browser.close()

@@ -2,6 +2,7 @@
 (RoomState), and the single-purpose handlers (watchlist, compare, cheaper). No HTTP or storage setup here."""
 import json
 import re
+import statistics
 import time
 import unicodedata
 from collections.abc import Callable, Generator, Iterator
@@ -473,11 +474,13 @@ def _finance_msg(ctx: "ChatContext", fin: finance.FinanceVerdict, item: dict,
     }
 
 
-def _note(agent: str, headline: str, points: list[str] | None = None, private: bool = False) -> dict:
-    """Rule-written chat message (no LLM): greetings, refusals, clarifications, not-found."""
+def _note(agent: str, headline: str, points: list[str] | None = None, private: bool = False,
+          options: list[str] | None = None) -> dict:
+    """Rule-written chat message (no LLM): greetings, refusals, clarifications, not-found. `options`: replies the web
+    shows as buttons; a click sends the text."""
     points = points or []
     return {"agent": agent, "headline": headline, "points": points, "text": " ".join([headline, *points]),
-            **({"private": True} if private else {})}
+            **({"private": True} if private else {}), **({"options": options} if options else {})}
 
 
 REFUSAL = _note("advisor", "Mình không hỗ trợ yêu cầu này.",
@@ -864,13 +867,32 @@ def _cheaper_live(ctx: ChatContext, card: shop.Card, caps: list[int]) -> Generat
             or " ".join(w for w in shop.tokens(shop.fold(query)) if w in shop.STOP and w not in shop.NON_TYPE))
     if not kind:
         return [], None
-    yield {"progress": f"Đang tìm {kind} rẻ hơn trên Shopee, Lazada (thường 10-25 giây)"}
-    resp = yield from _with_progress(lambda: live.fetch(kind), "Vẫn đang tìm trên Shopee, Lazada")
+    # a graphics card's line (RTX, GTX, RX): "card đồ họa" alone listed GT 610s and fakes, and the band under the
+    # RTX 5090's price (a 438.552.000đ listing) left out the RTX 5070 and 5060 the user wanted (Khoa 02/12).
+    # ponytail: GPU lines only; a model-family table when other products need "same line, lower tier"
+    model = re.search(r"\b(rtx|gtx|rx)\s?-?(\d{3,4})\b", shop.fold(name))
+    line = model.group(1) if model else None
+    search = f"{kind} {line}" if line else kind
+    yield {"progress": f"Đang tìm {search} rẻ hơn trên Shopee, Lazada (thường 10-25 giây)"}
+    resp = yield from _with_progress(lambda: live.fetch(search), "Vẫn đang tìm trên Shopee, Lazada")
     rows = [live.offer_row(o, kind, None) for o in resp.get("offers", []) if o.get("source") in live.SITES and o.get("price")]
+    floor = None
+    if line:  # only that line, and nothing far under its usual price (fakes and parts sell at 100.000đ)
+        rows = [r for r in rows if re.search(rf"\b{line}\s?-?\d", shop.fold(r["name"]))]
+        floor = 0.3 * statistics.median(r["price"] for r in rows) if rows else None
+    # the same generation first (an RTX 5090 user asked for a 5070 or 5060 and got 3060s, the best sellers; 02/12):
+    # RTX/GTX 5090 -> "50", RX 7900 -> "7"
+    pools = [rows]
+    if model:
+        gen = model.group(2)[:1] if line == "rx" else model.group(2)[:-2]
+        pools.insert(0, [r for r in rows if re.search(rf"\b{line}\s?-?{gen}\d", shop.fold(r["name"]))])
     for cap in caps:  # one search, read against each cap in turn (caps: _cheaper_caps)
-        if alts := shop.cheaper_same_type(rows, kind, query, cap, ctx.session.get("rejected_items") or (),
-                                          current_name=name, current_price=card.best["price"] if card.best else None):
-            return alts, cap
+        for pool in pools:
+            if alts := shop.cheaper_same_type(pool, line or kind, query, cap, ctx.session.get("rejected_items") or (),
+                                              current_name=name, current_price=card.best["price"] if card.best else None,
+                                              # a lower tier has less memory: "12G" on an RTX 5070 read as 12 g
+                                              floor=floor, sizes=not line):
+                return alts, cap
     return [], None
 
 
@@ -887,8 +909,60 @@ def _cheaper_caps(fin: finance.FinanceVerdict, price: int) -> tuple[list[int], i
     return caps, wallet
 
 
+# "rẻ hơn" said which way: the same product at another seller, or another model (Khoa 02/12: "vậy mẫu card đồ họa rẻ
+# hơn" after an RTX 5090 meant an RTX 5070 or 5060, and nothing told the bot which)
+SAME_MODEL = re.compile(r"cung mau|cung san pham|mau nay|noi ban (khac|re)|cho khac|shop khac|cung loai nay")
+OTHER_MODEL = re.compile(r"mau khac|dong khac|doi khac|phien ban khac|ban khac|hang khac|loai khac|doi thap|ban thap")
+ASK_SAME, ASK_OTHER = "Cùng mẫu này, tìm nơi bán rẻ hơn", "Tìm mẫu khác rẻ hơn"
+
+
+def _cheaper_scope(ctx: ChatContext) -> str | None:
+    """"same", "other" or None (ask). A rejection ("Bỏ qua Xiaomi, xem mẫu khác") always means another model."""
+    folded = shop.fold(ctx.message)
+    if ctx.intent.get("rejected") or OTHER_MODEL.search(folded):
+        return "other"
+    return "same" if SAME_MODEL.search(folded) else None
+
+
+def _ask_cheaper_scope(ctx: ChatContext, card: shop.Card, fin: finance.FinanceVerdict) -> Iterator[dict]:
+    """Ask which "rẻ hơn" the user means; @taichinh gives the price range the wallet allows, privately (@muasam never
+    sees the budget)."""
+    name = shop.display_name(card.best["name"], width=50) if card.best else card.query
+    yield _note("advisor", "Bạn muốn rẻ hơn theo cách nào?",
+                [f"Cùng mẫu {name}: mình tìm nơi bán giá thấp hơn.",
+                 "Mẫu khác cùng loại nhưng rẻ hơn (ví dụ đời thấp hơn): mình gợi ý vài mẫu."],
+                options=[ASK_SAME, ASK_OTHER])
+    p = ctx.persona
+    days = finance._days_until(finance.datetime.now(finance.VN).date(), p.payday)  # finance's clock (tests pin it)
+    points = [f"Sau ngày lương (ngày {p.payday}, còn {days} ngày), mỗi tháng còn khoảng "
+              f"{_vnd(max(0, finance.free_next_cycle(p)))} cho mua sắm, sau hóa đơn, tiết kiệm và chi tiêu thường kỳ."]
+    if fin.max_budget is not None:
+        points.append(f"Theo quy tắc {STRATEGY_VI.get(fin.strategy, fin.strategy)}, hạn mức nhóm này còn {_vnd(fin.max_budget)}.")
+    yield _note("finance", f"Theo ví của bạn: trả ngay hôm nay tối đa khoảng {_vnd(max(0, fin.safe_to_spend))}.",
+                points, private=True)
+
+
+def _same_model_cheaper(card: shop.Card) -> dict:
+    """The same product at lower prices: what the card ranked below its pick, and why."""
+    best = card.best
+    # the same product only: sellers ranked below, and its listings flagged for an odd price; not other models,
+    # variants or parts (they listed "mẫu khác, không đúng sản phẩm" as "cùng mẫu", 02/12)
+    same = [*card.offers, *(o for o in card.excluded if not o["why"].startswith(("mẫu khác", "khác biến thể", "phụ kiện")))]
+    lower = sorted([o for o in same if o["price"] < best["price"]], key=lambda o: o["price"])
+    if not lower:
+        return _note("advisor", f"Cùng mẫu này, {best['seller']} {_vnd(best['price'])} đã là giá thấp nhất mình thấy "
+                                f"ở {len(card.offers)} nơi bán.",
+                     ["Muốn rẻ hơn nữa thì xem mẫu khác cùng loại."], options=[ASK_OTHER])
+    def why(o: dict) -> str:
+        return o.get("why") or "nơi bán kém tin cậy hơn" + (", giá chưa xác nhận" if o.get("price_is_reference") else "")
+    rows = [f"{o['seller']} {_vnd(o['price'])}: {why(o)}" for o in lower[:3]]
+    return _note("advisor", f"Cùng mẫu này, mình chọn {best['seller']} {_vnd(best['price'])}; rẻ hơn thì có "
+                            f"{len(lower)} tin nhưng mình xếp sau:", rows, options=[ASK_OTHER])
+
+
 def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
-    """"Rẻ hơn" / rejection follow-up: same-type alternatives, skipping everything the user rejected."""
+    """"Rẻ hơn" / rejection follow-up: asks which way when the message does not say (same product cheaper, or another
+    model), then same-type alternatives, skipping everything the user rejected."""
     crawl_data = ctx.session["data"]
     card = _recommend(ctx, crawl_data)
     price = card.best["price"] if card.best else 0
@@ -897,6 +971,13 @@ def _handle_cheaper_followup(ctx: ChatContext) -> Iterator[dict]:
         return
 
     fin = _check(ctx, price, crawl_data.get("category"))
+    scope = _cheaper_scope(ctx)
+    if scope is None:
+        yield from _ask_cheaper_scope(ctx, card, fin)
+        return
+    if scope == "same":
+        yield _same_model_cheaper(card)
+        return
     caps, wallet_cap = _cheaper_caps(fin, price)
     cheaper_alts, used = (yield from _cheaper_live(ctx, card, caps)) if live.enabled() else ([], None)
     # dataset/ only when Shopee and Lazada are off or found nothing of this kind (demo safety net)
@@ -1180,7 +1261,9 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
         if (action == "compare" and not (kind == "product" and ctx.intent.get("product_text"))
                 and ctx.intent.get("target_agent") != "finance" and COMPARE_VIEWED.search(shop.fold(ctx.message))):
             return _handle_compare_too_few
-        if rejected or action == "cheaper":
+        # the two replies to "Bạn muốn rẻ hơn theo cách nào?" go there whatever the parse says
+        folded = shop.fold(ctx.message)
+        if rejected or action == "cheaper" or ("re hon" in folded and (SAME_MODEL.search(folded) or OTHER_MODEL.search(folded))):
             return _handle_cheaper_followup
     return INTENT_HANDLERS.get(kind, _handle_product)
 

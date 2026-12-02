@@ -50,6 +50,8 @@ when to buy, its price, sellers, reviews, paying, budget). Naming a product is n
   already has, troubleshooting, care, specs or news for curiosity ("pin iphone 15 chai 85% có nên thay không", "cách
   reset airpods", "máy giặt báo lỗi E21"). Then copy the product words into product_text. If the same message also asks
   about buying ("pin chai rồi, có nên mua máy mới không"), it is product or follow_up, not off_topic.
+  Asking about the products, sellers, links, shops, prices or reviews the helpers found ("liệt kê các trang bán",
+  "còn shop nào nữa", "gửi link khác") is always follow_up (or product), never off_topic.
 - unclear: a shopping need too vague to search (no product type or model, e.g. "mua gì cho mẹ", "đồ gì rẻ") -> put ONE short
   Vietnamese question in clarify, asking which product (type, brand, model number) or for a link. Never ask for a price
   range or budget: the bot does not search by price (Khuy 01/12).
