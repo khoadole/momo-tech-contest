@@ -1,6 +1,7 @@
 """HTTP API + session storage. One chat turn: parse -> room.select_handler -> agent messages (room.py) -> persist.
 Run: uv run uvicorn momo_agent.api:app --port 8200"""
 import json
+from pathlib import Path
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
@@ -110,9 +111,24 @@ def _persist_session(session_id: str, state: dict) -> None:
     MEMORY.save_session(session_id, state)
 
 
+def _code_version() -> dict:
+    """The commit this process started from, and whether the tree had uncommitted changes then (02/12: 8200 ran code
+    two sessions had left uncommitted, and nothing said so)."""
+    import subprocess
+    root = Path(__file__).resolve().parents[3]
+    try:
+        run = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=5).stdout
+        return {"git_sha": run("rev-parse", "--short", "HEAD").strip() or None, "is_dirty": bool(run("status", "--porcelain").strip())}
+    except (OSError, subprocess.SubprocessError):
+        return {"git_sha": None, "is_dirty": None}
+
+
+CODE = _code_version()  # read once: what the running process was started from
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm": llm.status()}
+    return {"ok": True, "llm": llm.status(), **CODE}
 
 
 def _persona_view(p: finance.Profile) -> dict:
@@ -169,7 +185,7 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
     known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
     shopping = brief.Brief.load(session_state.get("brief"))
     intent = llm.parse(body.message, current_query=session_state.get("query"), known_products=list(dict.fromkeys(known)),
-                       brief_view=brief.view(shopping, session_state))
+                       brief_view=brief.view(shopping, session_state), viewed=session_state.get("recent_products"))
     # the patch is validated and merged by code; "mắc hơn" / "rẻ hơn chút" move from the card's or the shown prices
     recent = session_state.get("recent_products") or []
     ref = (recent[-1]["price"] if shopping.stage == "card_shown" and recent

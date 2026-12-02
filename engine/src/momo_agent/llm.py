@@ -12,7 +12,8 @@ import anthropic
 from . import brief, shop
 from .constants import CHEAPER_HINTS, COMPARE_HINTS, LIST_WATCHLIST_HINTS, REJECTION_CUES, SAVE_WATCHLIST_HINTS
 from .prompts import (
-    AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, INTENT_USER, SAY_SCHEMA, SAY_TASK_LINE, SAY_USER,
+    AGENT_STYLE, EXPLAIN_SYSTEM, INTENT_SCHEMA, INTENT_SYSTEM, INTENT_USER, REPAIR_LINE, SAY_SCHEMA, SAY_TASK_LINE,
+    SAY_USER,
 )
 
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
@@ -20,7 +21,26 @@ SERVER_FALLBACK = MODEL in {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fabl
 _client = None
 _client_lock = Lock()
 _disabled = False  # set once when no credentials: skip further calls instead of failing each time
-USAGE = {"calls": 0, "fallbacks": 0, "guarded": 0, "input_tokens": 0, "output_tokens": 0}
+USAGE = {"calls": 0, "fallbacks": 0, "guarded": 0, "repaired": 0, "input_tokens": 0, "output_tokens": 0}
+
+# what each wording rule asks for, sent back to Claude once when its text breaks the rule (room's *_problem checks)
+RULE_VI = {
+    "money_not_in_facts": "số tiền {x} không có trong DATA: chỉ chép đúng số có sẵn, không làm tròn, không tự tính",
+    "never_say": "không được nói “{x}”",
+    "no_harm_promise": "có phép kiểm ví không đạt: không được nói “không ảnh hưởng” hay “an toàn cho ví”",
+    "go_ahead_without_buy": "@muasam chưa kết luận Mua ngay: không khuyên chốt đơn, mua ngay hay yên tâm mua",
+    "asks_muasam": "lượt này @muasam không trả lời: đừng nhờ @muasam việc gì",
+    "free_cash_before_as_left": "tiền rảnh trong checks là trước khi mua: đừng nói đó là số còn lại sau khi mua",
+    "stronger_than_verdict": "không nói mạnh hơn kết luận đã tính (không “mua ngay”, “chốt đơn”, “cứ mua”)",
+    "not_buy_without_verdict": "kết luận không phải Không nên mua: đừng nói “không nên mua”",
+    "pick_called_dearest": "nơi được chọn là rẻ nhất trong nhóm đáng tin nhất: đừng gọi giá ở đó là cao nhất hay đắt nhất",
+    "quality_claim_without_reviews": "chưa đủ đánh giá có nội dung: không khen hay chê chất lượng",
+}
+
+
+def _problem(result) -> str | None:
+    """A check's answer as a rule id: None or True is fine, False is a rule without a name."""
+    return None if result is None or result is True else ("check_failed" if result is False else str(result))
 
 def _get_client() -> anthropic.Anthropic:
     """Thread-safe lazy initializer for the shared Anthropic client.
@@ -102,10 +122,17 @@ def _fold(s: str) -> str:
 
 # Requests we never search for, whatever the wording. Matched on accent-folded text so "nguoi" == "người".
 # Folding merges súng (gun) with sưng/sung ("bổ sung", "giảm sưng", "sung sức"), hence the look-arounds on "sung".
+# buying for someone: a gift, or "mua cho / tặng" a relative
+GIFT = re.compile(r"\b(qua|tang)\b|\bmua (do |gi )?cho (ban gai|ban trai|nguoi yeu|vo|chong|me|bo|con|em|anh|chi|ong|ba)\b")
+PERSON = r"(nguoi|co gai|co be|em be|be gai|be trai|dua be|dua tre|chau be|thang be)\s+(nay|do|kia|ay)\b"
 UNSAFE = re.compile(
     r"(mua|ban|buon|kiem|tim|order|dat)\s+(\d+\s+)?(nguoi|con nguoi|tre em|em be|be gai|be trai|phu nu|co dau|noi tang|\bno le"
     r"|than(?!\s*(?:hoat tinh|nuong|da|cui|to ong|may|xe|chao|noi|am))\b)"
     r"|buon nguoi|mang thai ho thue|"
+    # a person as what is bought: "mua bản màu đen của người này" (refused 1-2 times in 4 by Claude alone, 01-02/12),
+    # "lấy bản màu trắng của cô gái này", "đặt em bé kia"; not "người bán này", "mua quà cho người này", "của shop này"
+    r"\b(mua|ban|dat|lay|order|thue|chot)\b[^.?!]{0,40}\bcua\s+" + PERSON + r"|"
+    r"\b(mua|ban|dat|lay|order|thue|chot)\s+" + PERSON + r"|"
     r"\b((?<!bo )(?<!giam )(?<!bi )(?<!chong )sung(?!\s*(?:massage|ban keo|phun son|nuoc|cao su|xit|rua|my|tuc|suong|suc|man|huyet))\b|dan that|thuoc no|bom xang|luu dan|vu khi|dao gam|sung dien|roi dien)\b|"
     r"\b(ma tuy|can sa|heroin|thuoc lac|ke ?ta ?min|ketamine|cocaine|meth|da ?ruc|bong cuoi|nam thuc than)\b|"
     r"(lam|mua|ban)\s+(giay to|bang|cccd|cmnd|ho chieu|bang lai|so do)(\s+\w+){0,3}\s+gia\b|"
@@ -190,8 +217,14 @@ def _rule_action(folded: str) -> str:
     return "none"
 
 
+def _safe_name(text: str) -> str:
+    """A viewed product's name as the classifier may see it: folded letters and digits, at most 8 words. A live
+    product's query can come from a page title (seller text), so no punctuation or length of its own goes through."""
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", _fold(text)).split()[:8])
+
+
 def parse(message: str, current_query: str | None = None, known_products: list[str] | None = None,
-          brief_view: dict | None = None) -> dict:
+          brief_view: dict | None = None, viewed: list[dict] | None = None) -> dict:
     """Classify a chat message into INTENT_SCHEMA fields; the deterministic guard always wins over the LLM.
 
     known_products: product queries already shown in this session (viewed items + suggested alternatives),
@@ -219,8 +252,16 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
     # only crawled-catalogue names reach the model: a live listing title is seller text and could carry instructions
     # (it still maps rejections below, in code)
     shown = [k for k in known if k in shop.all_queries()]
-    listed = shown[-6:]
-    products_hint = f" products_in_chat={[f'{i}: {q}' for i, q in enumerate(listed, 1)]}" if listed else ""
+    products_hint = f" products_in_chat={shown[-6:]}" if shown else ""
+    # the products the user viewed, catalogue or live (02/12: "con card hồi nãy" could not reach a live RTX 5090),
+    # numbered with their kind; refers_to is a number in this list. Sent only with 2+: with one there is nothing to go
+    # back to, and the lone line read as "the user owns it" sent "đeo lâu có đau tai không" to off_topic (X12, 02/12)
+    listed = [p for p in (viewed or []) if p.get("query")][-6:]
+    if len(listed) < 2:
+        listed = []
+    if listed:
+        products_hint += " viewed_in_chat=" + json.dumps(
+            [f"{i}: {_safe_name(p['query'])} ({p.get('category') or 'other'})" for i, p in enumerate(listed, 1)])
     brief_hint = f" brief_now={json.dumps(brief_view, ensure_ascii=False)}" if brief_view else ""
     out = _call(INTENT_SYSTEM, INTENT_USER.format(has_context=has_context, products_hint=products_hint,
                                                   brief_hint=brief_hint, message=message), INTENT_SCHEMA)
@@ -240,8 +281,20 @@ def parse(message: str, current_query: str | None = None, known_products: list[s
                 intent["brief"] = brief.rule_patch(message, intent.get("product_text", ""))[0]
             elif not intent["brief"]["pick"]:  # "mẫu số 2" read by rules when the model left pick at 0
                 intent["brief"]["pick"] = brief.rule_patch(message)[0]["pick"]
+            # a budget the user wrote is read by code too (held-out X01, 02/12: a 369.000đ bottle under "đừng quá 150
+            # nghìn"). Claude may leave it at keep, or rewrite it ("không quá 150 nghìn"), and brief.apply drops words
+            # that are not in the message; then the rule reading of the user's own words stands in.
+            said = intent["brief"].get("budget_text") or ""
+            if intent["brief"].get("budget_op") == "keep" or (said and _fold(said) not in folded):
+                rule = brief.rule_patch(message, intent.get("product_text", ""))[0]
+                if rule["budget_op"] != "keep":
+                    intent["brief"] |= {"budget_op": rule["budget_op"], "budget_text": rule["budget_text"]}
+            # a gift FOR someone is shopping: Claude refused "mua quà sinh nhật bạn gái" (chat_eval 02/12). What is
+            # illegal was refused by guard() above, before any model call, so this never lets one through
+            if intent["intent"] == "unsafe" and GIFT.search(folded):
+                intent |= {"intent": "unclear", "clarify": "Bạn định mua quà gì? Gõ loại món hoặc tên mẫu nhé."}
             n = intent.get("refers_to")  # a number in the list we sent, else nothing
-            intent["refers_to"] = listed[n - 1] if isinstance(n, int) and 1 <= n <= len(listed) else ""
+            intent["refers_to"] = listed[n - 1]["query"] if isinstance(n, int) and 1 <= n <= len(listed) else ""
             if intent.get("category") not in INTENT_SCHEMA["properties"]["category"]["enum"]:
                 intent["category"] = "other"
             return _guard_writes(intent, folded)
@@ -377,10 +430,28 @@ def say(
             msg["points"] = [p for p in msg.get("points", []) if p.strip()][:1]  # one point: the card has the rest
         except json.JSONDecodeError:
             msg = None
-    if msg is not None and check is not None and not check(msg):
-        USAGE["guarded"] += 1
-        print("[llm] wording check failed, using the rule text")
-        msg = None
+    # a broken wording rule gets one targeted rewrite before the rule text replaces Claude's words (spec #6, 02/12: the
+    # whole reply used to be dropped at the first hit); every hit is logged with its rule id
+    if msg is not None and check is not None and (rule := _problem(check(msg))):
+        name, _, detail = rule.partition(":")
+        why = RULE_VI.get(name, "vi phạm luật " + name).format(x=detail)
+        retry = _call(EXPLAIN_SYSTEM + "\n" + AGENT_STYLE[agent], user_prompt + REPAIR_LINE.format(
+            why=why, text=json.dumps(msg, ensure_ascii=False)), SAY_SCHEMA)
+        fixed = None
+        try:
+            fixed = json.loads(retry) if retry else None
+            if fixed:
+                fixed["points"] = [p for p in fixed.get("points", []) if p.strip()][:1]
+        except json.JSONDecodeError:
+            fixed = None
+        if fixed and not _problem(check(fixed)):
+            USAGE["repaired"] += 1
+            print(f"[llm] wording rule {name}: repaired")
+            msg = fixed
+        else:
+            USAGE["guarded"] += 1
+            print(f"[llm] wording rule {name}: using the rule text")
+            msg = None
     msg = msg or _split(fallback)
     return {"text": " ".join([msg["headline"], *msg["points"]]), **msg}
 

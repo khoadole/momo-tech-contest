@@ -51,3 +51,7 @@
 {"id": "R05", "name": "back by kind only", "turns": [{"msg": "airpods pro 2", "expect": {}}, {"msg": "iphone 15 128gb", "expect": {}}, {"msg": "con tai nghe hồi nãy review sao", "expect": {"about": "airpods pro 2"}}]}
 {"id": "R06", "name": "back by kind only, a phone", "turns": [{"msg": "iphone 15 128gb", "expect": {}}, {"msg": "airpods pro 2", "expect": {}}, {"msg": "cái điện thoại lúc nãy giá bao nhiêu", "expect": {"about": "iphone 15 128gb"}}]}
 {"id": "R07", "name": "a new model of a brand seen before", "turns": [{"msg": "airpods pro 2", "expect": {}}, {"msg": "airpods 4", "expect": {"about": "airpods 4"}}]}
+{"id": "R08", "name": "back to a live product by its kind", "turns": [{"msg": "rtx 5090", "expect": {}}, {"msg": "airpods pro 2", "expect": {}}, {"msg": "con card hồi nãy giá sao", "expect": {"about": "rtx 5090"}}]}
+{"id": "R09", "name": "so với X compares with the product on screen", "turns": [{"msg": "tai nghe sony wh-1000xm5", "expect": {}}, {"msg": "so với airpods pro 2 thì sao", "expect": {"no_card": true, "has": ["airpods pro 2", "sony"]}}]}
+{"id": "R10", "name": "a kind for a purpose is asked, not reported missing", "turns": [{"msg": "laptop cho sinh viên", "expect": {"outcome": "ask", "no_card": true}}]}
+{"id": "R11", "name": "advice on a kind is asked, not reported missing", "turns": [{"msg": "tư vấn điện thoại", "expect": {"outcome": "ask", "no_card": true}}]}

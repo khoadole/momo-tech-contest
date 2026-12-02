@@ -1,0 +1,293 @@
+{
+ "products": 150,
+ "score_changed": 22,
+ "verdict_changed": [
+  [
+   "kem duong cetaphil",
+   "CAN_KIEM_THEM",
+   "MUA_NGAY"
+  ]
+ ],
+ "top": [
+  {
+   "query": "kem duong cetaphil",
+   "v1": [
+    4.32,
+    2,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    4.14,
+    3,
+    "MUA_NGAY"
+   ],
+   "delta": -0.18
+  },
+  {
+   "query": "ta huggies",
+   "v1": [
+    4.63,
+    7,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.49,
+    8,
+    "MUA_NGAY"
+   ],
+   "delta": -0.14
+  },
+  {
+   "query": "ban phim logitech k380",
+   "v1": [
+    4.42,
+    34,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.3,
+    36,
+    "MUA_NGAY"
+   ],
+   "delta": -0.12
+  },
+  {
+   "query": "sua vinamilk 100% thung",
+   "v1": [
+    4.48,
+    8,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.36,
+    9,
+    "MUA_NGAY"
+   ],
+   "delta": -0.12
+  },
+  {
+   "query": "noi com dien cuckoo 1.8l",
+   "v1": [
+    4.38,
+    12,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    4.27,
+    13,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.11
+  },
+  {
+   "query": "airpods 4",
+   "v1": [
+    4.05,
+    13,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    3.96,
+    14,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.09
+  },
+  {
+   "query": "nhiet ke hong ngoai omron",
+   "v1": [
+    4.39,
+    8,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.3,
+    9,
+    "MUA_NGAY"
+   ],
+   "delta": -0.09
+  },
+  {
+   "query": "may say toc panasonic",
+   "v1": [
+    4.32,
+    21,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.24,
+    22,
+    "MUA_NGAY"
+   ],
+   "delta": -0.08
+  },
+  {
+   "query": "tp-link deco",
+   "v1": [
+    4.54,
+    25,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.46,
+    26,
+    "MUA_NGAY"
+   ],
+   "delta": -0.08
+  },
+  {
+   "query": "vitamin c dhc",
+   "v1": [
+    4.46,
+    25,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.39,
+    26,
+    "MUA_NGAY"
+   ],
+   "delta": -0.07
+  },
+  {
+   "query": "giay converse chuck taylor",
+   "v1": [
+    4.64,
+    27,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.58,
+    28,
+    "MUA_NGAY"
+   ],
+   "delta": -0.06
+  },
+  {
+   "query": "may xong mui hong omron",
+   "v1": [
+    4.56,
+    6,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.5,
+    7,
+    "MUA_NGAY"
+   ],
+   "delta": -0.06
+  },
+  {
+   "query": "sua ensure gold 850g",
+   "v1": [
+    4.22,
+    23,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.16,
+    24,
+    "MUA_NGAY"
+   ],
+   "delta": -0.06
+  },
+  {
+   "query": "chuot logitech m331",
+   "v1": [
+    4.03,
+    35,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    3.98,
+    37,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.05
+  },
+  {
+   "query": "sua tuoi th true milk thung 48",
+   "v1": [
+    3.06,
+    16,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    3.01,
+    19,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.05
+  },
+  {
+   "query": "ta bobby",
+   "v1": [
+    3.75,
+    15,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    3.7,
+    16,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.05
+  },
+  {
+   "query": "nhiet ke dien tu microlife",
+   "v1": [
+    4.15,
+    23,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.12,
+    24,
+    "MUA_NGAY"
+   ],
+   "delta": -0.03
+  },
+  {
+   "query": "am sieu toc sunhouse",
+   "v1": [
+    3.53,
+    40,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    3.51,
+    41,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.02
+  },
+  {
+   "query": "mi hao hao thung",
+   "v1": [
+    4.68,
+    7,
+    "MUA_NGAY"
+   ],
+   "v2": [
+    4.7,
+    8,
+    "MUA_NGAY"
+   ],
+   "delta": 0.02
+  },
+  {
+   "query": "noi chien khong dau philips hd9252",
+   "v1": [
+    4.35,
+    31,
+    "CAN_KIEM_THEM"
+   ],
+   "v2": [
+    4.33,
+    34,
+    "CAN_KIEM_THEM"
+   ],
+   "delta": -0.02
+  }
+ ]
+}

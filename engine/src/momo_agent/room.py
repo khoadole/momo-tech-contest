@@ -66,7 +66,7 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
     money check plus no "won't affect" claim when a wallet check failed."""
     facts_json = json.dumps(facts, ensure_ascii=False, default=str)
     if agent == "advisor":
-        check = lambda m: _money_ok(m, facts_json)  # noqa: E731
+        check = lambda m: _money_problem(m, facts_json)  # noqa: E731
     else:
         failed = any(not c.get("passed") for c in facts.get("checks", []))
         before = next((c["value"] for c in facts.get("checks", []) if c["name"] == CHECK_VI["safe_to_spend"]), None)
@@ -75,7 +75,7 @@ def _say(ctx: "ChatContext", agent: str, facts: dict, fallback: str, turn_task: 
         spent = before if facts.get("pays_now") and facts.get("free_cash_after_purchase") else None
         buy = bool(facts.get("shopping_says_buy"))
         # @muasam never answers @taichinh in the same turn now (alternatives come from a button, 02/12)
-        check = lambda m: _finance_text_ok(m, facts_json, failed, spent, buy, may_ask_muasam=False)  # noqa: E731
+        check = lambda m: _finance_problem(m, facts_json, failed, spent, buy, may_ask_muasam=False)  # noqa: E731
     return llm.say(agent, facts, ctx.message, fallback, turn_task=turn_task, transcript=transcript,
                    session_memory=_session_memory_view(ctx.session), check=check)
 
@@ -232,13 +232,18 @@ QUALITY_CLAIM = re.compile(r"chat luong (rat )?(tot|on|cao|xin)|danh gia (rat )?
 MONEY = re.compile(r"\d{1,3}(?:\.\d{3})+\s?(?:đ|đồng|vnđ|vnd)|\d+(?:[.,]\d+)?\s?(?:triệu|tr|nghìn|ngàn|k)\b", re.I)
 
 
-def _money_ok(msg: dict, facts_json: str) -> bool:
+def _money_problem(msg: dict, facts_json: str) -> str | None:
     """Every money amount in Claude's text appears in the facts it was given (no rounding, no new sums), and it makes
-    none of the promises in NEVER_SAY. Used for every @muasam message Claude writes."""
+    none of the promises in NEVER_SAY. Used for every message Claude writes. Returns the broken rule, else None."""
     raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
-    if any(p in shop.fold(raw) for p in NEVER_SAY):
-        return False
-    return all(m.group(0).replace(" ", "") in facts_json.replace(" ", "") for m in MONEY.finditer(raw))
+    if said := next((p for p in NEVER_SAY if p in shop.fold(raw)), None):
+        return f"never_say:{said}"
+    bad = [m.group(0) for m in MONEY.finditer(raw) if m.group(0).replace(" ", "") not in facts_json.replace(" ", "")]
+    return f"money_not_in_facts:{bad[0]}" if bad else None
+
+
+def _money_ok(msg: dict, facts_json: str) -> bool:
+    return _money_problem(msg, facts_json) is None
 
 
 # "không ảnh hưởng (quỹ, mục tiêu...)", "an toàn cho ví": promises a wallet check that failed cannot back
@@ -277,45 +282,55 @@ def _go_ahead(text: str) -> bool:
     return False
 
 
-def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
-                     shop_says_buy: bool = True, may_ask_muasam: bool = True) -> bool:
+def _finance_problem(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
+                     shop_says_buy: bool = True, may_ask_muasam: bool = True) -> str | None:
     """@taichinh's text: every money amount copied from the facts (real retest 01/12: "vượt tiền rảnh khoảng 14,9 triệu"
     was a sum Claude made up; an earlier one said "bạn sẽ đủ tiền mà không ảnh hưởng quỹ khẩn cấp" while the goal-delay
-    check had failed), and no "won't affect" promise when any wallet check failed."""
-    if not _money_ok(msg, facts_json):
-        return False
+    check had failed), and no "won't affect" promise when any wallet check failed. Returns the broken rule, else None."""
+    if bad := _money_problem(msg, facts_json):
+        return bad
     text = shop.fold(" ".join([msg.get("headline", ""), *msg.get("points", [])]))
     if any_check_failed and FIN_NO_HARM.search(text):
-        return False
+        return "no_harm_promise"
     if not shop_says_buy and _go_ahead(text):
-        return False
+        return "go_ahead_without_buy"
     if not may_ask_muasam and FIN_ASKS_MUASAM.search(text):
-        return False
+        return "asks_muasam"
     # spent_from: free cash BEFORE a purchase paid today ("546.000đ"); stating it as what is still left is false
     if spent_from and (FIN_NO_CASH_HARM.search(text)
                        # "còn khoảng 9.800.000đ" after paying, with or without "vẫn" (real Claude text on 8201,
                        # 01/12 evening); "trước khi mua bạn còn ..." is true
                        or (re.search(rf"\bcon (khoang |chung |tam )?{re.escape(shop.fold(spent_from))}", text)
                            and not re.search(r"truoc khi (mua|tra)", text))):
-        return False
-    return True
+        return "free_cash_before_as_left"
+    return None
+
+
+def _finance_text_ok(msg: dict, facts_json: str, any_check_failed: bool, spent_from: str | None = None,
+                     shop_says_buy: bool = True, may_ask_muasam: bool = True) -> bool:
+    return _finance_problem(msg, facts_json, any_check_failed, spent_from, shop_says_buy, may_ask_muasam) is None
+
+
+def _advisor_problem(msg: dict, final: str, facts_json: str, quality_known: bool) -> str | None:
+    """Code checks Claude's wording against the verdict code decided: no stronger verdict, no quality claim without
+    enough reviews, no promise the rules cannot keep, and every money amount copied from the facts. Returns the broken
+    rule, else None."""
+    raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
+    text = shop.fold(raw)
+    if bad := _money_problem(msg, facts_json):
+        return bad
+    if final != "MUA_NGAY" and re.search(r"(?<!chua nen )(?<!khong nen )(?<!dung )(?<!truoc khi )\bmua ngay\b"
+                                         r"|\bcu (yen tam )?mua\b|\bchot don\b|\byen tam mua\b", text):
+        return "stronger_than_verdict"
+    if final != "KHONG_MUA" and "khong nen mua" in text and "khong nen mua ngay" not in text:
+        return "not_buy_without_verdict"
+    if re.search(r"gia cao nhat|dat nhat", text):  # the pick is the cheapest of the most trusted sellers (02/12)
+        return "pick_called_dearest"
+    return "quality_claim_without_reviews" if not quality_known and QUALITY_CLAIM.search(text) else None
 
 
 def _advisor_text_ok(msg: dict, final: str, facts_json: str, quality_known: bool) -> bool:
-    """Code checks Claude's wording against the verdict code decided: no stronger verdict, no quality claim without
-    enough reviews, no promise the rules cannot keep, and every money amount copied from the facts."""
-    raw = " ".join([msg.get("headline", ""), *msg.get("points", [])])
-    text = shop.fold(raw)
-    if not _money_ok(msg, facts_json):
-        return False
-    if final != "MUA_NGAY" and re.search(r"(?<!chua nen )(?<!khong nen )(?<!dung )(?<!truoc khi )\bmua ngay\b"
-                                         r"|\bcu (yen tam )?mua\b|\bchot don\b|\byen tam mua\b", text):
-        return False
-    if final != "KHONG_MUA" and "khong nen mua" in text and "khong nen mua ngay" not in text:
-        return False
-    if re.search(r"gia cao nhat|dat nhat", text):  # the pick is the cheapest of the most trusted sellers (02/12)
-        return False
-    return not (not quality_known and QUALITY_CLAIM.search(text))
+    return _advisor_problem(msg, final, facts_json, quality_known) is None
 
 
 def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task: str | None = None) -> dict:
@@ -354,7 +369,7 @@ def _advisor_card_msg(ctx: "ChatContext", card: shop.Card, final: str, turn_task
     facts_json = json.dumps(facts, ensure_ascii=False, default=str)
     reply = llm.say("advisor", facts, ctx.message, _advisor_fallback(card, final), turn_task=task,
                     session_memory=_session_memory_view(ctx.session),
-                    check=lambda m: _advisor_text_ok(m, final, facts_json, quality_known))
+                    check=lambda m: _advisor_problem(m, final, facts_json, quality_known))
     return {
         "agent": "advisor",
         **reply,
@@ -573,9 +588,19 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, 
     if price and not link:
         return _price_check(ctx, label, price)
     near = shop.suggest(product_text)
+    # a named kind keeps only suggestions of that group ("laptop cho sinh viên" was offered "viên sủi Berocca", 02/12)
+    groups = {KIND_GROUP[k] for k in KIND_WORDS.findall(shop.fold(product_text)) if k in KIND_GROUP}
+    if groups:
+        near = [n for n in near if shop.category_of(n) in groups]
+    # a kind the bot sells, named without a model and with nothing near in the data ("laptop cho sinh viên", "tư vấn
+    # điện thoại"): ask which one, never "chưa có dữ liệu" (02/12, spec #5); "cơm gà" is not such a kind
+    if not near and not link and not any(ch.isdigit() for ch in product_text) and (
+            ctx.intent.get("category") in sellers.CATEGORIES or KIND_WORDS.search(shop.fold(product_text))):
+        return _ask_kind(product_text)
     if near and not any(ch.isdigit() for ch in product_text):  # brand or type without a model: ask which one
-        return _note("advisor", "Bạn muốn mẫu nào?", [f"Mình đang có: {', '.join(near)}.",
-                                                      "Gõ tên mẫu hoặc dán link để mình so giá chính xác."])
+        return {**_note("advisor", "Bạn muốn mẫu nào?", [f"Mình đang có: {', '.join(near)}.",
+                                                         "Gõ tên mẫu hoặc dán link để mình so giá chính xác."]),
+                "kind": "ask_model"}
     # before 01/12 this invited a Tiki/Lazada link (the engine cannot read a link outside its data) and a typed price
     # (Khuy decided on 29/11 never to ask users to type prices)
     status = _live_status_vi(live_sources) if live_tried else ""
@@ -592,6 +617,29 @@ def _not_found(ctx: "ChatContext", product_text: str, live_tried: bool = False, 
     return _note("advisor", f"Mình chưa có dữ liệu cho “{label}”{scope}.", points)
 
 
+# kinds of product the bot looks up (folded, whole words), for a request that names one without a model
+KIND_WORDS = re.compile(r"\b(laptop|may tinh|dien thoai|smartphone|tai nghe|loa|tivi|tu lanh|may giat|dieu hoa|dong ho"
+                        r"|chuot|ban phim|man hinh|card do hoa|may anh|may say toc|noi com|noi chien|may loc|may hut bui"
+                        r"|sua rua mat|kem chong nang|kem duong|ban chai dien|binh giu nhiet|ly giu nhiet)\b")
+
+
+# the dataset group of a kind, to keep suggestions in it (dataset categories: phone, computer, audio, home, beauty...)
+KIND_GROUP = {"laptop": "computer", "may tinh": "computer", "chuot": "computer", "ban phim": "computer",
+              "man hinh": "computer", "card do hoa": "computer", "dien thoai": "phone", "smartphone": "phone",
+              "tai nghe": "audio", "loa": "audio", "tivi": "home", "tu lanh": "home", "may giat": "home",
+              "noi com": "home", "noi chien": "home", "may hut bui": "home", "sua rua mat": "beauty",
+              "kem chong nang": "beauty", "kem duong": "beauty"}
+
+
+def _ask_kind(product_text: str) -> dict:
+    """A request naming only a kind of product, with no listings to show as examples: ask which model or what for.
+    The bot never asks for a budget (a budget the user states is kept: brief.py)."""
+    kind = re.sub(r"^(tư vấn|cần mua|muốn mua|mua|tìm)\s+", "", product_text.strip(), flags=re.I)[:40]
+    return {**_note("advisor", f"Bạn muốn {kind} nào? Mình cần tên mẫu để so giá đúng sản phẩm.",
+                    ["Gõ tên mẫu kèm số model (hoặc dán link), hoặc nói nhu cầu chính và hãng bạn thích; muốn thì kèm "
+                     "tầm giá."]), "kind": "ask_model"}
+
+
 def _ask_model(product_text: str, query: str, data: dict) -> dict:
     """Live rows found, but the request names no model: ask which one instead of comparing different models."""
     seen, names = set(), []
@@ -606,7 +654,8 @@ def _ask_model(product_text: str, query: str, data: dict) -> dict:
     for o in offers:
         if kind and (k := shop._product_subtype(o["name"])) and k != kind:
             continue
-        name = shop.display_name(o["name"])
+        # a seller's own price in its title ("... 800k") is not a price the bot checked (scenario R10, 02/12)
+        name = re.sub(r"\s{2,}", " ", MONEY.sub("", shop.display_name(o["name"]))).strip(" -–,|")
         key = shop.fold(name)[:40]
         if key not in seen:
             seen.add(key)
@@ -704,7 +753,8 @@ class RoomState:
         crawl_data = ctx.session["data"]
         card = _recommend(ctx, crawl_data)
         price = card.best["price"] if card.best else 0
-        fin = _check(ctx, price, crawl_data.get("category")) if price else None
+        # no wallet check against a price nobody in Vietnam sells at (02/12: "thiếu 437.950.000đ" for a Gmarket listing)
+        fin = _check(ctx, price, crawl_data.get("category")) if price and card.price_confidence != "unverified" else None
         final_verdict = finance.merge(card.verdict, fin) if fin else card.verdict
         if card.best:
             memory.record_product(ctx.session, ctx.session["query"], card.best["name"], price, card.best["seller"],
@@ -726,6 +776,12 @@ class RoomState:
             if "finance" in self.targets and self.fin:
                 futures.append(ex.submit(_finance_msg, self.ctx, self.fin, best, shop_verdict=self.card.verdict))
             yield from (f.result() for f in futures)
+        if "finance" in self.targets and not self.fin and self.card.best and self.card.price_confidence == "unverified":
+            b = self.card.best
+            yield _note("finance", f"Về ví thì mình chưa tính được: giá {_vnd(b['price'])} chỉ thấy ở {b['seller']} (nơi bán "
+                                   "nước ngoài), chưa phải giá bán trong nước.",
+                        ["Khi có giá ở nơi bán trong nước, mình sẽ kiểm tiền rảnh, hạn mức và trả sau theo giá đó."],
+                        private=True)
 
 
 def _static_handler(note: dict) -> Callable[[ChatContext], Iterator[dict]]:
@@ -834,8 +890,13 @@ def _handle_watchlist_save(ctx: ChatContext) -> Iterator[dict]:
 
 def _handle_compare_followup(ctx: ChatContext) -> Iterator[dict]:
     """Compare the last 2-3 products viewed in session working memory across shopping and wallet fit."""
+    yield from _compare(ctx, ctx.session["recent_products"][-3:])  # router guarantees at least 2
+
+
+def _compare(ctx: ChatContext, products: list[dict]) -> Iterator[dict]:
+    """@muasam's comparison of these viewed products: price, seller, its verdict and the wallet's."""
     compared = []
-    for p in ctx.session["recent_products"][-3:]:  # router guarantees at least 2
+    for p in products:
         f = _check(ctx, p["price"], p.get("category"))
         compared.append({
             "query": p["query"],
@@ -860,6 +921,8 @@ def _handle_compare_followup(ctx: ChatContext) -> Iterator[dict]:
         "points": reply.get("points") or summary_points[:3],
         "text": reply["text"],
         "structured_summary": fb,
+        # the compared items with their prices: the numbers in the words come from here (scenario R09, 02/12)
+        "compared": [{k: c[k] for k in ("query", "price_num", "seller", "shop_verdict", "wallet_verdict")} for c in compared],
     }
 
 
@@ -959,6 +1022,10 @@ def _cheaper_caps(fin: finance.FinanceVerdict, price: int) -> tuple[list[int], i
 SAME_MODEL = re.compile(r"cung mau|cung san pham|mau nay|noi ban (khac|re)|cho khac|shop khac|cung loai nay")
 OTHER_MODEL = re.compile(r"mau khac|dong khac|doi khac|phien ban khac|ban khac|hang khac|loai khac|doi thap|ban thap")
 ASK_SAME, ASK_OTHER = "Cùng mẫu này, tìm nơi bán rẻ hơn", "Tìm mẫu khác rẻ hơn"
+
+
+# "cao cấp hơn", "mắc hơn", "xịn hơn": the other way; the action enum has no "pricier", so Claude may label it cheaper
+PRICIER_WORDS = re.compile(r"\b(cao cap|mac|dat|xin|sang|tot) hon\b")
 
 
 def _cheaper_scope(ctx: ChatContext) -> str | None:
@@ -1151,8 +1218,9 @@ def _handle_follow_up(ctx: ChatContext) -> Iterator[dict]:
     yield from _handle_product_flow(ctx)
 
 
-def _handle_product(ctx: ChatContext) -> Iterator[dict]:
-    """Resolve the requested product, cache crawl data in session, and start the Layer 2 room.
+def _bind_product(ctx: ChatContext) -> Generator[dict, None, bool]:
+    """Resolve the requested product and cache its crawl data in the session; False when a reply already said why not
+    (not found, ask for the model). The room itself is _handle_product's.
 
     With live prices on (live.py), Shopee and Lazada are asked too: a known product gets fresh rows for those two
     sites, and a product outside dataset/ is answered from the live rows alone instead of "chưa có dữ liệu".
@@ -1193,14 +1261,14 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
                     data, merged = (yield from _merge_retail(data, fut)), True
                 if not query or not _has_priced_offer(data):
                     yield _not_found(ctx, product_text, live_tried=True, live_sources=data["sources"])
-                    return
+                    return False
                 if not link and not shop.model_numbers(query) and cat not in sellers.NON_TECH:
                     # same rule as the dataset path: no model number, no price comparison. Seen 01/12 on the real
                     # service: "máy giặt lg 9kg" matched 53 listings of different LG 9 kg models, and the card
                     # compared their prices as if they were one product. Non-tech products have no model number;
                     # their rows passed shop.page_is_named_product instead (Khuy 01/12).
                     yield _ask_model(product_text, query, data)
-                    return
+                    return False
         elif query:
             data = _only_named(shop.crawl(query), narrow)
         elif retail:  # live prices off: an off-list product with a model number is still looked up on the retailers
@@ -1208,10 +1276,10 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
             data, merged = (yield from _merge_retail(live.only(query, {}), retail[1])), True
             if not _has_priced_offer(data):
                 yield _not_found(ctx, product_text, retail_sources=data["sources"].get("retail"))
-                return
+                return False
         else:
             yield _not_found(ctx, product_text)
-            return
+            return False
         if not merged and pages.enabled() and (narrow or query in shop.all_queries()):
             k = narrow or query
             fut = retail[1] if retail and retail[0] == k else _LIVE_POOL.submit(_retail_rows, k, cat)
@@ -1220,9 +1288,45 @@ def _handle_product(ctx: ChatContext) -> Iterator[dict]:
         ctx.session["data"] = data
     elif not ctx.session.get("query"):
         yield _ask_product_prompt()
-        return
+        return False
 
-    yield from _handle_product_flow(ctx)
+    return True
+
+
+def _handle_product(ctx: ChatContext) -> Iterator[dict]:
+    """Bind the requested product to the session, then start the Layer 2 room on it."""
+    if (yield from _bind_product(ctx)):
+        yield from _handle_product_flow(ctx)
+
+
+# "so với X thì sao", "X vs Y", "khác gì": a product compared with the one on screen (02/12: it opened X's card instead)
+COMPARE_WITH = re.compile(r"\bso (voi|sanh voi)\b|\bvs\b|\bkhac gi\b|\bhon hay kem\b|\bhay hon\b")
+
+
+def _handle_compare_new(ctx: ChatContext) -> Generator[dict, None, None]:
+    """The product on screen (A) next to the one the message names (X): X is looked up and recorded as viewed, the
+    session stays on A, and the two are compared (shopping and wallet fit). No card for X: the user asked to compare."""
+    a = ctx.session["query"]
+    keep = {k: ctx.session.get(k) for k in ("query", "data", "url", "asked")}
+    viewed = {p["query"]: p for p in ctx.session.get("recent_products", [])}
+    x = shop.resolve(ctx.intent.get("product_text") or "")
+    if x not in viewed:
+        if not (yield from _bind_product(ctx)):  # not found / which model: that reply went out
+            ctx.session.update(keep)
+            return
+        x = ctx.session["query"]
+        card = _recommend(ctx, ctx.session["data"])
+        if card.best:
+            memory.record_product(ctx.session, x, card.best["name"], card.best["price"], card.best["seller"],
+                                  ctx.session["data"].get("category"), card.verdict)
+        ctx.session.update(keep)
+    viewed = {p["query"]: p for p in ctx.session.get("recent_products", [])}
+    pair = [viewed[q] for q in (a, x) if q in viewed]
+    if len(pair) < 2 or a == x:
+        yield _note("advisor", "Mình chưa có giá của cả hai món để so.",
+                    ["Món nào bot chưa tìm được tin bán đúng thì chưa có giá; bạn thử gõ tên kèm số model hoặc dán link."])
+        return
+    yield from _compare(ctx, pair)
 
 
 INTENT_HANDLERS: dict[str, Callable[[ChatContext], Iterator[dict]]] = {
@@ -1500,8 +1604,13 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
     7. otherwise                                -> handler for the parsed intent
     """
     kind, action = ctx.intent["intent"], ctx.intent["action"]
+    folded = shop.fold(ctx.message)
+    if (ctx.session.get("query") and kind not in ("unsafe", "off_topic") and COMPARE_WITH.search(folded)
+            and (text := ctx.intent.get("product_text")) and shop.resolve(text) != ctx.session["query"]
+            and _product_words_left(text)):
+        return _handle_compare_new  # "so với X thì sao": A next to X, the session stays on A
     if ctx.session.get("query") and kind not in ("unsafe", "off_topic") \
-            and action not in ("compare", "save_watchlist", "list_watchlist") \
+            and action not in ("compare", "save_watchlist", "list_watchlist") and not COMPARE_WITH.search(folded) \
             and (back := _viewed_switch(ctx)):
         if back == ctx.session["query"]:  # "lấy cái rẻ hơn, trả góp 6 tháng" and the cheaper one is on screen
             ctx.intent |= {"intent": "follow_up", "product_text": "", "rejected": [], "action": "none"}
@@ -1532,6 +1641,9 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
             return _handle_compare_too_few
         # the two replies to "Bạn muốn rẻ hơn theo cách nào?" go there whatever the parse says
         folded = shop.fold(ctx.message)
+        # "có loại nào cao cấp hơn không" labelled cheaper went to "rẻ hơn theo cách nào?" (held-out X15, 02/12)
+        if action == "cheaper" and PRICIER_WORDS.search(folded) and "re hon" not in folded:
+            return _handle_pricier
         if rejected or action == "cheaper" or ("re hon" in folded and (SAME_MODEL.search(folded) or OTHER_MODEL.search(folded))):
             return _handle_cheaper_followup
     return INTENT_HANDLERS.get(kind, _handle_product)

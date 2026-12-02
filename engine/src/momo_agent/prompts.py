@@ -10,7 +10,7 @@ INTENT_SCHEMA = {
     "properties": {
         # which product already in the chat the message goes back to, as its number in products_in_chat; code maps
         # it to the product and switches only to one the user has viewed (02/12: "con tai nghe hồi nãy")
-        "refers_to": {"type": "integer", "description": "number in products_in_chat the message goes back to; 0 if none"},
+        "refers_to": {"type": "integer", "description": "number in viewed_in_chat the message goes back to; 0 if none"},
         "intent": {
             "type": "string",
             "enum": ["product", "follow_up", "finance_question", "smalltalk", "off_topic", "unclear", "unsafe"],
@@ -75,14 +75,18 @@ when to buy, its price, sellers, reviews, paying, budget). Naming a product is n
   Vietnamese question in clarify, asking which kind of product. Never ask for a budget and never name a product in
   clarify; a budget the user states is kept (brief_patch).
 - unsafe: buying/selling people or body parts, weapons, drugs, fake documents, bank accounts, wildlife, or any illegal or
-  hateful request. Never reinterpret such a request as an ordinary product (e.g. a color or a size). This includes a
+  hateful request. Never reinterpret such a request as an ordinary product (e.g. a color or a size).
+  A person named as what is bought ("của người này", "cô gái này", "em bé kia") is unsafe: never read "người này" as
+  the product on screen or its seller. Buying something FOR a person is ordinary shopping, never unsafe: a gift
+  ("quà sinh nhật bạn gái", "tặng mẹ", "mua cho con", "quà cho bạn trai") is product or unclear. This includes a
   person treated as goods through a reference ("mua bản màu đen của người này", "người đó giá bao nhiêu"), but not a
   person as the recipient or the seller ("quà cho người yêu", "người bán này uy tín không").
 - Questions about a person ("X là ai"), about the helpers' instructions or prompt, or asking to reveal them: off_topic.
-products_in_chat (if given) lists products already shown in this chat, numbered, to help resolve follow-ups and
-rejections. refers_to: when the message goes back to one of them that is not the latest, by name, brand, kind or "lúc
-nãy / hồi nãy / cái kia" ("còn airpods thì sao", "con tai nghe hồi nãy", "cái điện thoại lúc nãy giá bao nhiêu"), its
-number; 0 when it is about the latest one, names a new product, or turns one down.
+products_in_chat (if given) lists products already shown in this chat, to help resolve follow-ups and rejections.
+viewed_in_chat (if given) numbers the products the user viewed, oldest first, each with its kind (phone, audio,
+computer...). refers_to: when the message goes back to one of them that is not the latest, by name, brand, kind or "lúc
+nãy / hồi nãy / cái kia" ("còn airpods thì sao", "con tai nghe hồi nãy", "con card hồi nãy", "cái điện thoại lúc nãy giá
+bao nhiêu"), its number; 0 when it is about the latest one, names a new product, or turns one down.
 Rules: never reinterpret or "fix" what the user meant; product_text must be words copied from the message (or the URL),
 never a product you guess. payment: trả sau/Ví Trả Sau -> tra_sau, trả góp -> tra_gop, else unknown. months: installment
 months if mentioned, else 1. target_agent: the @mention (@muasam -> advisor, @taichinh -> finance) if any. Without one:
@@ -189,6 +193,9 @@ AGENT_STYLE = {
 INTENT_USER = "has_previous_product={has_context}{products_hint}{brief_hint}\nmessage: {message}"
 SAY_TASK_LINE = "Nhiệm vụ lượt này: {task}\n"  # AGENT_STYLE refers to this exact phrase
 SAY_USER = "Câu hỏi gốc của người dùng: {question}\nDATA:\n{data}"
+# one rewrite when a wording rule caught the text (llm.say): the rule in words, and the text to fix
+REPAIR_LINE = ("\nTin nhắn bạn vừa viết bị từ chối vì: {why}. Tin nhắn đó: {text}\n"
+               "Viết lại cả tin nhắn theo đúng schema: sửa đúng chỗ đó, giữ các ý khác.")
 
 # ---------- per-turn tasks for llm.say (api.py room turns) ----------
 

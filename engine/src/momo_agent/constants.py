@@ -128,3 +128,7 @@ BUDGET_MAX_FLOOR = 0.3
 BUDGET_LOWER = 0.8
 PRICIER_MIN = 1.05
 PRICIER_MAX = 3.0
+
+# review labels: "v2" also counts a review naming a defect or the item's condition as informative ("hộp cũ, trầy, ẩm
+# mốc" was LOW_INFO, 02/12). Compare before switching: python -m momo_agent.eval review-diff
+REVIEW_SCORER_VERSION = "v1"

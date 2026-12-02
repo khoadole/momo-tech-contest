@@ -3,6 +3,7 @@ import json
 import re
 from collections import Counter
 
+from .constants import REVIEW_SCORER_VERSION as REVIEW_SCORER_VERSION_DEFAULT
 from .shop import DATASET, match, review_label
 
 
@@ -110,10 +111,32 @@ def chat(workers: int = 6) -> dict:
             "by_expect": {k: f"{ok[k]}/{v}" for k, v in sorted(by.items())}, "misses": miss}
 
 
+def review_diff(top: int = 20) -> dict:
+    """Review scores under labels v1 and v2 for every dataset product, the largest changes first, and the verdicts that
+    move: what switching REVIEW_SCORER_VERSION would do, before switching it."""
+    from . import shop
+    rows = []
+    for q in sorted(shop.all_queries()):
+        out = {}
+        for v in ("v1", "v2"):
+            shop.SCORER = v
+            card = shop.recommend(shop.crawl(q))
+            out[v] = (card.reviews.get("weighted_avg"), card.reviews.get("trusted_n", 0), card.verdict)
+        rows.append({"query": q, "v1": out["v1"], "v2": out["v2"],
+                     "delta": round((out["v2"][0] or 0) - (out["v1"][0] or 0), 2) if out["v1"][0] and out["v2"][0] else None})
+    shop.SCORER = REVIEW_SCORER_VERSION_DEFAULT
+    moved = [r for r in rows if r["v1"][2] != r["v2"][2]]
+    rows.sort(key=lambda r: -abs(r["delta"] or 0))
+    return {"products": len(rows), "score_changed": sum(1 for r in rows if r["delta"]),
+            "verdict_changed": [(r["query"], r["v1"][2], r["v2"][2]) for r in moved], "top": rows[:top]}
+
+
 if __name__ == "__main__":
     import sys
     sys.stdout.reconfigure(encoding="utf-8")  # Vietnamese misses crashed the print on a Windows console (cp1252)
-    if "chat" in sys.argv:  # python -m momo_agent.eval chat   (routing eval; calls Claude if ANTHROPIC_API_KEY is set)
+    if "review-diff" in sys.argv:  # python -m momo_agent.eval review-diff
+        print(json.dumps(review_diff(), ensure_ascii=False, indent=1))
+    elif "chat" in sys.argv:  # python -m momo_agent.eval chat   (routing eval; calls Claude if ANTHROPIC_API_KEY is set)
         print(json.dumps(chat(), ensure_ascii=False, indent=1))
     else:
         print(json.dumps(score(verbose="-v" in sys.argv), ensure_ascii=False, indent=1))

@@ -34,3 +34,8 @@ def test_about_shows_no_internal_notes_or_file_names(monkeypatch):
     blob = re.sub(r"(?i)trình duyệt", "", str(a))
     assert not re.search(r"duyệt|Khuy|Claude đề xuất|Quy tắc của nhóm|\.db\b|localStorage|dataset/", blob)
     assert not re.search(r"(?<![/\d.])\d{4,}\b", " ".join(a["data"]["groups"][0]["items"]))  # 6.779, not 6779
+
+
+def test_health_names_the_code_it_runs():
+    h = TestClient(api.app).get("/api/health").json()
+    assert set(h) >= {"git_sha", "is_dirty"} and (h["git_sha"] is None or len(h["git_sha"]) >= 7)

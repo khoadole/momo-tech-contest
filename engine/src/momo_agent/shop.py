@@ -20,7 +20,7 @@ from . import evidence
 from .constants import (
     ALT_CHEAPER_MIN_SHARE, ALT_MIN_SOLD, ALT_WIDE_MIN_SHARE, LOW_PRICE_ANY, LOW_PRICE_UNOFFICIAL, LOWER_PRICE_NOTE,
     OTHER_SHOP_SAVING, OTHER_SHOP_TRUST, PRICE_MAX_AGE_H, REJECT_STOPWORDS, REVIEW_BAD_AVG, REVIEW_LIST_MAX,
-    REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_QUOTE_MAX, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
+    REVIEW_GOOD_AVG, REVIEW_MIN_TRUSTED, REVIEW_QUOTE_MAX, REVIEW_SCORER_VERSION, REVIEW_SAMPLE_GAP, REVIEW_SAMPLE_MIN_RATIO, TRUSTED_SELLER, VERDICT_VI,
 )
 
 DATASET = Path(os.environ.get("MOMO_DATASET", Path(__file__).resolve().parents[3] / "dataset"))
@@ -411,6 +411,19 @@ def all_queries() -> tuple[str, ...]:
     return tuple(sorted({o["query"] for o in _offers()}))
 
 
+@cache
+def _categories() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for o in _offers():
+        out.setdefault(o["query"], o.get("category") or "")
+    return out
+
+
+def category_of(query: str) -> str:
+    """The dataset group of a crawled product query ("phone", "audio"...), "" when unknown."""
+    return _categories().get(query, "")
+
+
 def product_count() -> int:
     return len(all_queries())
 
@@ -771,12 +784,25 @@ PRODUCT = _whole_words(r"su dung|dung (tot|on|thu|duoc)|pin|am thanh|mui|vi|ben|
                        r"|kich thuoc|tem|xuat xu|han su dung|date|han dung|chinh hang|phu kien|chac chan|cung cap|khong co")
 
 
+# what is wrong with the item or what state it came in: a review naming one says something about the product however
+# much it also talks about the delivery (v2 labels, REVIEW_SCORER_VERSION)
+# words that fold to something common are left out: "rè" and "rẻ" (re), "bể" and "bé" (be), "rõ", "nút", "vỏ", "méo" and
+# "mèo", "hỏng" and "hông", "cũ" and "cứ" (so "cũ" only after the thing that is old)
+DEFECT = _whole_words(r"(hop|may|hang|san pham|tai nghe|dien thoai|rat|bi|da) cu|da qua su dung|da kich hoat|kich hoat roi"
+                      r"|am moc|moc|tray|xuoc|mop|fake|hang gia|hang nhai|khac mo ta|khong giong (hinh|mo ta)|thieu"
+                      r"|het han|qua han|khong len nguon|khong sac duoc|chai pin|mat seal|khong (con )?seal|refurb"
+                      r"|tan trang|o vang|bi loi|bi hong")
+SCORER = REVIEW_SCORER_VERSION  # a module value, so review-diff can compare both
+
+
 def review_label(r: dict, dup_in_product: int = 1) -> str:
     """TRUSTED_INFORMATIVE / LOW_INFO / SUSPICIOUS (weights in WEIGHT)."""
     f = fold(r.get("content") or "")
     t = tokens(f)
     if PROMO.search(f) or (dup_in_product >= 3 and len(t) < 12):
         return "SUSPICIOUS"
+    if SCORER == "v2" and DEFECT.search(f) and len(t) >= 3:
+        return "TRUSTED_INFORMATIVE"
     svc, prd = len(SERVICE.findall(f)), len(PRODUCT.findall(f))
     if len(t) < 6 or len(set(t) - LOGISTICS) < 5 or (svc >= 2 and svc > 2 * prd):
         return "LOW_INFO"
@@ -901,6 +927,10 @@ class Card:
     missing: list[str] = field(default_factory=list)  # evidence the verdict still lacks, in words
     next_checks: list[str] = field(default_factory=list)  # what the user can check before paying, one per gap
     review_list: list[dict] = field(default_factory=list)  # shop.review_list, for the web only
+    # how far the chosen price can be trusted: high (read on the seller's page and cross-checked), medium, or unverified
+    # (only a seller abroad lists it: 02/12, an RTX 5090 at 438.552.000đ on Gmarket Korea; @taichinh then computes no
+    # shortfall from it)
+    price_confidence: str = "medium"
     display: str | None = None  # the chosen listing's title, tidy and accented; `query` stays the folded search key
 
 
@@ -980,6 +1010,16 @@ def _flagged_shops(query: str) -> dict[str, dict]:
 def shopee_shop(url: str | None) -> str | None:
     ids = market_ids(url)
     return ids[1] if ids and ids[0] == "shopee" else None
+
+
+# sellers abroad, by name or link: a price there is not a Vietnamese market price (Gmarket Korea's 438.552.000đ RTX 5090,
+# 02/12). ponytail: the marketplaces seen in websosanh rows; add one when a real row shows it
+CROSS_BORDER = re.compile(r"gmarket|ebay|amazon|aliexpress|taobao|1688|rakuten|coupang|\bkorea\b|\bjapan\b|\bnhat ban\b"
+                          r"|\bhan quoc\b|\bglobal store\b|\bquoc te\b")
+
+
+def is_cross_border(r: dict) -> bool:
+    return bool(CROSS_BORDER.search(fold(f"{r.get('seller') or ''} {r.get('url') or ''}")))
 
 
 def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool = False,
@@ -1094,6 +1134,8 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     # when it is within OTHER_SHOP_SAVING of the cheapest (a comparison-site price may be stale or a wrong match)
     med = statistics.median(r["price"] for r in same)
     pool = [r for r in same if not r["price_flag"]] or same
+    # a seller abroad never sets the price while one in Vietnam sells it (import fees, conversion, a different market)
+    pool = [r for r in pool if not is_cross_border(r)] or pool
     tier = lambda r: seller_tier(r["official"], r["trust"])
     top = [r for r in pool if tier(r) == max(tier(x) for x in pool)]
     cheapest = min(top, key=lambda r: r["price"])
@@ -1149,7 +1191,11 @@ def recommend(data: dict, user_offer_url: str | None = None, link_warning: bool 
     # [06]: Verdict from the gates
     price_confirmed = not evidence.unconfirmed(best)
     cross_checked = evidence.seller_count(same) >= 2  # one seller's price has nothing to be compared with
-    price_ok = price_confirmed and cross_checked
+    abroad = is_cross_border(best)
+    price_ok = price_confirmed and cross_checked and not abroad
+    card.price_confidence = "unverified" if abroad else "high" if price_ok else "medium"
+    if abroad:
+        card.missing.append(f"giá chỉ thấy ở nơi bán nước ngoài ({best['seller']}), chưa có giá bán trong nước để đối chiếu")
     seller_ok = tier(best) >= 1
     enough_reviews = (rv.get("trusted_n", 0) >= REVIEW_MIN_TRUSTED and rv.get("weighted_avg") is not None
                       and not sample_off)
