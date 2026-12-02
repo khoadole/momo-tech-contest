@@ -55,3 +55,6 @@
 {"id": "R09", "name": "so với X compares with the product on screen", "turns": [{"msg": "tai nghe sony wh-1000xm5", "expect": {}}, {"msg": "so với airpods pro 2 thì sao", "expect": {"no_card": true, "has": ["airpods pro 2", "sony"]}}]}
 {"id": "R10", "name": "a kind for a purpose is asked, not reported missing", "turns": [{"msg": "laptop cho sinh viên", "expect": {"outcome": "ask", "no_card": true}}]}
 {"id": "R11", "name": "advice on a kind is asked, not reported missing", "turns": [{"msg": "tư vấn điện thoại", "expect": {"outcome": "ask", "no_card": true}}]}
+{"id": "P01", "name": "typo, pack and chat words in one message", "turns": [{"msg": "chai revive pro 1 chai nbans sao z", "expect": {"not_outcome": ["not_found", "greet", "off_topic"], "card_not": ["thung", "loc"]}}]}
+{"id": "P02", "name": "a pack as the answer to which model", "turns": [{"msg": "chai revive pro", "expect": {"outcome": "ask", "no_card": true}}, {"msg": "1 chai", "expect": {"outcome": "type_results", "alts_min": 1, "has": ["bán lẻ"]}}]}
+{"id": "P03", "name": "'just go search' as the answer", "turns": [{"msg": "chai revive pro", "expect": {"outcome": "ask", "no_card": true}}, {"msg": "thì đi kiếm đi cha", "expect": {"outcome": "type_results", "alts_min": 1}}]}

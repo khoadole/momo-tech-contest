@@ -308,3 +308,57 @@ def test_the_words_in_front_of_a_copied_sum_decide_its_kind():
     b = Brief()
     apply(b, P(type_op="set", type_text="cơm gà", budget_op="set", budget_text="45k"), "cơm gà 45k")
     assert b.budget is None  # still an item's price, not a budget
+
+
+# ---------- the search query and the pack (02/12: "chai revive pro 1 chai nbans sao z" searched as typed) ----------
+
+def test_the_clean_query_may_fix_typos_but_never_add_words():
+    assert brief.close_to("revive pro", "1 chai revivve pro")                     # typo fixed
+    assert brief.close_to("sony wh-1000xm5", "tai nghe sony wh1000xm5 ko")         # code written with its hyphen
+    assert not brief.close_to("revive active pro", "chai revive pro")             # "active" was never typed
+    assert not brief.close_to("iphone 16", "iphone 15 128gb")                      # a number must be exact
+    assert brief.normalize("sao z ko dc") == "sao vậy không được"
+
+
+@pytest.mark.parametrize("name, pack, ok", [
+    ("Nước điện giải REVIVE active pro chai 450ml", "1 chai", True),
+    ("Thùng 24 Chai Nước Điện Giải Revive Active Pro", "1 chai", False),
+    ("Lốc 6 chai Revive", "1 chai", False),
+    ("Thùng 24 Chai Nước Điện Giải Revive Active Pro", "thùng 24", True),
+    ("Nước điện giải REVIVE chai 450ml", "thùng 24", False),
+    ("Nước điện giải REVIVE chai 450ml", None, True),
+])
+def test_pack_filter(name, pack, ok):
+    assert shop.pack_ok(name, pack) is ok
+
+
+def test_patch_takes_a_checked_query_and_pack():
+    b = Brief(product_type="revive pro", stage="awaiting_model")
+    ch = apply(b, P(search_query="revive pro", pack="1 chai"), "1 chai")
+    assert "pack" in ch and b.pack == "1 chai" and b.search_query == "revive pro"   # brief's product is allowed
+    ch = apply(b, P(search_query="revive extra pro max"), "ok")
+    assert "search_query" not in ch and b.search_query == "revive pro"               # invented words: dropped
+    assert brief.rule_patch("1 chai", "1 chai")[0]["type_op"] == "keep"              # a pack is not a kind
+    assert brief.rule_patch("thì đi kiếm đi cha")[0]["any_model"] == "yes"
+
+
+def test_a_pack_answer_to_which_model_searches_with_the_pack(chat, monkeypatch):
+    ROWS["revive"] = [_row("Nước điện giải Revive active pro chai 450ml", 15_000, "20k+ sold"),
+                      _row("Thùng 24 chai nước điện giải Revive active pro", 246_000, "9k+ sold")]
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: None)
+    s = Brief(product_type="revive pro", stage="awaiting_model")
+    chat("hello")  # creates the session
+    sid = next(iter(api.SESSIONS))
+    api.SESSIONS[sid]["brief"] = s.dump()
+    out = chat("1 chai")
+    names = [a["name"] for a in _alts(out)]
+    assert out[0]["kind"] == "type_results" and names and not any("Thùng" in n for n in names)
+
+
+def test_no_single_unit_on_sale_says_so_with_the_unit_price(chat):
+    ROWS["revive"] = [_row("Thùng 24 Chai Nước Điện Giải Revive Active Pro (450ml/chai)", 240_000, "9k+ sold")]
+    s = Brief(product_type="revive pro", stage="awaiting_model")
+    chat("hello")
+    api.SESSIONS[next(iter(api.SESSIONS))]["brief"] = s.dump()
+    out = chat("1 chai")[0]
+    assert "bán lẻ" in out["headline"] and "10.000đ/chai" in out["text"] and out["alternatives"][0]["unit_price"] == 10_000

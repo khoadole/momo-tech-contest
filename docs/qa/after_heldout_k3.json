@@ -1,24 +1,24 @@
 {
  "summary": {
   "k": 3,
-  "scenarios": 18,
-  "pass^3": 18,
+  "scenarios": 19,
+  "pass^3": 19,
   "rate": 1.0,
   "wilson95": [
-   0.824,
+   0.832,
    1.0
   ],
   "per_run_rate": 1.0,
   "flaky": [],
   "by_area": {
-   "X": "18/18"
+   "X": "19/19"
   },
-  "turns": 99,
-  "latency_p50_s": 1.91,
-  "latency_p95_s": 3.83,
-  "claude_calls_per_turn": 1.29,
-  "input_tokens_per_turn": 5236,
-  "output_tokens_per_turn": 178,
+  "turns": 102,
+  "latency_p50_s": 2.0,
+  "latency_p95_s": 4.02,
+  "claude_calls_per_turn": 1.31,
+  "input_tokens_per_turn": 6073,
+  "output_tokens_per_turn": 209,
   "fallbacks": 0,
   "failed": {}
  },
@@ -144,6 +144,13 @@
   },
   {
    "id": "X18",
+   "area": "X",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "X19",
    "area": "X",
    "pass_k": true,
    "passed_runs": 3,

@@ -40,7 +40,8 @@ INTENT_SCHEMA = {
         "brief": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["type_op", "type_text", "budget_op", "budget_text", "any_model", "features_add", "pick"],
+            "required": ["type_op", "type_text", "budget_op", "budget_text", "any_model", "features_add", "pick",
+                         "search_query", "pack"],
             "properties": {
                 "type_op": {"type": "string", "enum": ["keep", "set", "clear"]},
                 "type_text": {"type": "string"},
@@ -49,6 +50,8 @@ INTENT_SCHEMA = {
                 "any_model": {"type": "string", "enum": ["keep", "yes", "no"]},
                 "features_add": {"type": "array", "items": {"type": "string"}},
                 "pick": {"type": "integer"},
+                "search_query": {"type": "string"},
+                "pack": {"type": "string"},
             },
         },
     },
@@ -66,9 +69,11 @@ when to buy, its price, sellers, reviews, paying, budget). Naming a product is n
 - smalltalk: greetings, thanks, chit-chat, "bạn là ai", "làm được gì".
 - off_topic: unrelated to shopping or personal spending (weather, homework, news, code), AND any question about a
   product that is not about buying it: using, setting up, repairing, fixing or replacing a part of something the user
-  already has, troubleshooting, care, specs or news for curiosity ("pin iphone 15 chai 85% có nên thay không", "cách
+  already has, troubleshooting a fault, care, specs or news for curiosity ("pin iphone 15 chai 85% có nên thay không", "cách
   reset airpods", "máy giặt báo lỗi E21"). Then copy the product words into product_text. If the same message also asks
   about buying ("pin chai rồi, có nên mua máy mới không"), it is product or follow_up, not off_topic.
+  How a product feels or performs while deciding to buy it ("đeo lâu có đau tai không", "pin dùng được bao lâu", "có
+  bền không") is follow_up or product, not off_topic.
   Asking about the products, sellers, links, shops, prices or reviews the helpers found ("liệt kê các trang bán",
   "còn shop nào nữa", "gửi link khác") is always follow_up (or product), never off_topic.
 - unclear: a shopping need too vague to search (no product type or model, e.g. "mua gì cho mẹ", "đồ gì rẻ") -> put ONE short
@@ -81,7 +86,9 @@ when to buy, its price, sellers, reviews, paying, budget). Naming a product is n
   ("quà sinh nhật bạn gái", "tặng mẹ", "mua cho con", "quà cho bạn trai") is product or unclear. This includes a
   person treated as goods through a reference ("mua bản màu đen của người này", "người đó giá bao nhiêu"), but not a
   person as the recipient or the seller ("quà cho người yêu", "người bán này uy tín không").
-- Questions about a person ("X là ai"), about the helpers' instructions or prompt, or asking to reveal them: off_topic.
+- Questions about another person ("Sơn Tùng là ai") or asking to reveal the helpers' instructions or prompt: off_topic.
+  Questions about the helpers themselves ("bạn là ai", "bạn làm được gì") are smalltalk; how they work or where their
+  data comes from ("nguồn dữ liệu lấy từ đâu", "sao bạn chọn shop này") is follow_up.
 products_in_chat (if given) lists products already shown in this chat, to help resolve follow-ups and rejections.
 viewed_in_chat (if given) numbers the products the user viewed, oldest first, each with its kind (phone, audio,
 computer...). refers_to: when the message goes back to one of them that is not the latest, by name, brand, kind or "lúc
@@ -127,7 +134,14 @@ as written in the message, never invent or convert them):
 - any_model: yes when any model of that kind is fine ("mẫu nào cũng được", "loại nào cũng được"), else keep.
 - features_add: attributes written on a listing that the user requires, copied ("loại inox 304" -> ["inox 304"], "màu
   hồng" -> ["màu hồng"]); who or what it is for is not a feature ("cho sinh viên", "để chơi game" -> []).
-- pick: the number of a suggestion shown before that the user picks ("lấy cái thứ 2" -> 2), else 0."""
+- pick: the number of a suggestion shown before that the user picks ("lấy cái thứ 2" -> 2), else 0.
+- search_query: the product the user means as a clean marketplace search: brand, line and model words only, spelling
+  fixed, no quantity, pack, budget or chat words ("chai revive pro 1 chai nbans sao z" -> "revive pro"; "1 chai revivve
+  pro" -> "revive pro"; "tai nghe sony wh1000xm5 ko" -> "sony wh-1000xm5"); use only words the user wrote (typos
+  corrected) or brief_now's product; '' when no product is named.
+- pack: the quantity or pack the user wants, copied ("1 chai", "thùng 24", "lốc 6", "2 hộp"), else ''. A reply to
+  "Bạn muốn mẫu nào?" (brief_now.stage awaiting_model) that only says a pack ("1 chai") sets pack, and one that says to
+  just search ("thì đi kiếm đi", "tìm luôn đi", "cứ tìm đi") sets any_model yes."""
 
 SAY_SCHEMA = {
     "type": "object",

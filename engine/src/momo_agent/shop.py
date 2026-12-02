@@ -1536,6 +1536,35 @@ def type_words(type_phrase: str) -> list[set[str]]:
     return [w for w in out if w]
 
 
+SINGLE_PACK = re.compile(r"\b(1|mot)\s*\w+$|\ble\b")
+MULTI_PACK = re.compile(r"\b(thung|loc|combo|set|bo|si)\b|\b([2-9]|\d{2,})\s*(chai|lon|goi|hop|tui|cai|chiec|vi|cuon|tuyp)\b")
+
+
+def units_in(name: str) -> tuple[int, str]:
+    """How many units a pack listing holds ("Thùng 24 Chai ..." -> (24, "chai")), or (0, "") when it does not say."""
+    f = fold(name)
+    m = re.search(r"\b(\d{1,3})\s*(chai|lon|goi|hop|tui|vi|cuon)\b", f) or re.search(
+        r"\b(?:thung|loc|combo|set)\s*(\d{1,3})\s*(chai|lon|goi|hop|tui)?\b", f)
+    if not m or int(m.group(1)) < 2:
+        return 0, ""
+    return int(m.group(1)), m.group(2) or "đơn vị"
+
+
+def pack_ok(name: str, pack: str | None) -> bool:
+    """The listing is the pack the user asked for: "1 chai" keeps single bottles (no "thùng 24", "lốc 6", "combo 2",
+    "24 chai"); "thùng 24" keeps cartons of 24. No pack asked: every listing."""
+    if not pack:
+        return True
+    f, p = fold(name), fold(pack)
+    if SINGLE_PACK.search(p):
+        return not MULTI_PACK.search(f)
+    m = re.search(r"\b(thung|loc|combo|set|hop)\b\s*(\d+)?|(\d+)\s*(chai|lon|goi|hop|tui)", p)
+    if not m:
+        return True
+    unit, n = m.group(1) or m.group(4), m.group(2) or m.group(3)
+    return unit in tokens(f) and (not n or n in tokens(f))
+
+
 def cheaper_same_type(rows: list[dict], type_phrase: str, current_query: str, cap: int,
                       exclude: list[str] | tuple = (), limit: int = 3, current_name: str = "",
                       current_price: int | None = None, floor: float | None = None, sizes: bool = True) -> list[dict]:

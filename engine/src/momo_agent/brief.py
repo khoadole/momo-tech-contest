@@ -44,6 +44,8 @@ class Brief:
     stage: Stage = "idle"
     results: list[dict] = field(default_factory=list)  # [{n, name, price, url, seller}], at most MAX_RESULTS
     past: list[dict] = field(default_factory=list)     # earlier searches, newest first, at most MAX_PAST
+    search_query: Optional[str] = None  # the product as a clean search ("revive active pro"), typos fixed, checked
+    pack: Optional[str] = None          # the pack the user wants ("1 chai", "thùng 24"): a filter on listing titles
 
     @classmethod
     def load(cls, d: dict | None) -> "Brief":
@@ -156,6 +158,46 @@ def with_lead_words(text: str, message: str, n: int = 3) -> str:
     return text
 
 
+def _edits(a: str, b: str) -> int:
+    """Levenshtein distance (short words only, so a plain O(n*m) table)."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+def close_to(query: str, said: str) -> bool:
+    """Every word of the model's clean search query was written by the user, or is a typo fix of one ("revivve" ->
+    "revive": 1 edit up to 6 letters, 2 beyond); numbers exactly. So the model may clean and correct, never add a brand
+    or a model the user did not type."""
+    vocab = set(tokens(fold(normalize(said))))
+    glued = "".join(tokens(fold(said)))  # "wh1000xm5" typed, "wh-1000xm5" written back
+    for w in tokens(fold(query)):
+        if w in vocab:
+            continue
+        if any(c.isdigit() for c in w) or len(w) < 4:
+            if w in glued:
+                continue
+            return False
+        if not any(abs(len(v) - len(w)) <= 2 and _edits(w, v) <= (1 if len(w) <= 6 else 2) for v in vocab):
+            return False
+    return bool(tokens(query))
+
+
+# chat shorthand, read before any rule (Claude reads it as is): "z" vậy, "ko" không, "j" gì, "dc" được
+TEENCODE = {"z": "vậy", "zậy": "vậy", "ko": "không", "k": "không", "hok": "không", "hông": "không", "kh": "không",
+            "j": "gì", "dc": "được", "đc": "được", "ntn": "như thế nào", "mn": "mọi người", "nha": "nhé", "bn": "bao nhiêu",
+            "cx": "cũng", "vs": "với", "r": "rồi", "đt": "điện thoại", "sp": "sản phẩm"}
+
+
+def normalize(text: str) -> str:
+    """NFC, one space, chat shorthand spelled out; the message keeps its words otherwise."""
+    words = unicodedata.normalize("NFC", text or "").split()
+    return " ".join(TEENCODE.get(w.lower(), w) for w in words)
+
+
 def _in_message(value: str, message: str) -> bool:
     words = tokens(fold(value))
     return bool(words) and set(words) <= set(tokens(fold(message)))
@@ -180,7 +222,8 @@ def _push_current(b: Brief) -> None:
     """Keep the search being left in `past` (recall lists it, naming it again brings it back)."""
     if b.product_type:
         b.past = [{"product_type": b.product_type, "budget": asdict(b.budget) if b.budget else None,
-                   "any_model": b.any_model, "features": b.features, "results": b.results}] + [
+                   "any_model": b.any_model, "features": b.features, "results": b.results,
+                   "search_query": b.search_query, "pack": b.pack}] + [
             p for p in b.past if not _same_kind(p["product_type"], b.product_type)]
         b.past = b.past[:MAX_PAST]
 
@@ -200,11 +243,12 @@ def set_type(b: Brief, value: str, retain_budget: bool = False) -> list[str]:
             b.product_type, b.any_model, b.features, b.results = (back["product_type"], back["any_model"],
                                                                    back["features"], back["results"])
             b.budget = Budget(**back["budget"]) if back["budget"] else None
+            b.search_query, b.pack = back.get("search_query"), back.get("pack")
             return ["type", "restored"]
     changed = ["type"]
     if b.product_type:
         _push_current(b)
-        b.features, b.results, b.any_model = [], [], False
+        b.features, b.results, b.any_model, b.search_query, b.pack = [], [], False, None, None
         if b.budget and not retain_budget:
             b.budget = None
             changed.append("budget_reset")
@@ -260,6 +304,14 @@ def apply(b: Brief, patch: dict | None, message: str, ref_price: Optional[int] =
         if feat and _in_message(feat, message) and feat not in b.features and not _same_kind(feat, b.product_type or ""):
             b.features.append(feat)
             changed.append("features")
+    sq = " ".join((p.get("search_query") or "").lower().split())
+    if sq and sq != b.search_query and close_to(sq, " ".join([message, b.product_type or "", b.search_query or ""])):
+        b.search_query = sq
+        changed.append("search_query")
+    pk = " ".join((p.get("pack") or "").lower().split())
+    if pk and pk != b.pack and _in_message(pk, message):
+        b.pack = pk
+        changed.append("pack")
     if (n := int(p.get("pick") or 0)) and _pick_in_message(n, message):
         changed.append(f"pick:{n}")
     return changed
@@ -275,7 +327,10 @@ RETAIN_CUE = re.compile(r"\b(tam do|gia do|muc do|nhu cu|nhu (luc )?nay|nhu tren
 # not "cỡ": folded it is "co", and "cỡ 42" is a size
 BUDGET_CUE = re.compile(r"\b(tam|khoang|xap xi|chung|duoi|tren|toi da|toi thieu|khong qua|it nhat|ngan sach|tu)\b|~")
 
-ANY_MODEL = re.compile(r"\b(mau nao cung duoc|loai nao cung duoc|cai nao cung duoc|gi cung duoc|sao cung duoc|tuy ban)\b")
+ANY_MODEL = re.compile(r"\b(mau nao cung duoc|loai nao cung duoc|cai nao cung duoc|gi cung duoc|sao cung duoc|tuy ban"
+                       r"|di kiem|kiem di|tim di|tim luon|kiem luon|cu tim|cu kiem)\b")
+PACK = re.compile(r"\b(?:\d+|mot)\s*(?:chai|lon|hop|goi|tui|cai|chiec|thung|loc|vi|cuon|tuyp|lo)\b"
+                  r"|\b(?:thung|loc|combo|set)\s*\d+\b|\bchai le\b")
 BUDGET_PHRASE = re.compile(rf"(?:\b(?:tam|khoang|duoi|tren|toi da|khong qua|it nhat|tu)\s*)?{NUM}\s*{UNIT}?"
                            rf"(?:\s*(?:den|toi|-)\s*{NUM}\s*{UNIT}?)?(?:\s*tro len)?")
 NO_BUDGET = re.compile(r"\b(khong (can|gioi han|quan trong)|khoi|bo)\b.{0,12}\b(gia|gioi han|ngan sach)\b")
@@ -290,7 +345,7 @@ def rule_patch(message: str, product_text: str = "") -> tuple[dict, bool]:
     budget word before the number, so "iphone 15" or "236ml" never read as a budget."""
     f = fold(message)
     patch = {"type_op": "keep", "type_text": "", "budget_op": "keep", "budget_text": "", "any_model": "keep",
-             "features_add": [], "pick": 0}
+             "features_add": [], "pick": 0, "search_query": "", "pack": ""}
     for m in BUDGET_PHRASE.finditer(f):
         phrase = m.group(0).strip()
         if re.search(rf"{UNIT}\b|^(tam|khoang|duoi|tren|toi da|khong qua|it nhat|tu)\b", phrase) and \
@@ -305,6 +360,8 @@ def rule_patch(message: str, product_text: str = "") -> tuple[dict, bool]:
         patch |= {"budget_op": "raise"}
     if ANY_MODEL.search(f):
         patch["any_model"] = "yes"
+    if m := PACK.search(f):
+        patch["pack"] = m.group(0)
     if m := PICK.search(f):
         patch["pick"] = int(m.group(1)) if m.group(1).isdigit() else ORDINALS.get(m.group(1), 0)
     follow = patch["any_model"] == "yes" or patch["pick"] or patch["budget_op"] not in ("keep", "set") or \
@@ -314,6 +371,7 @@ def rule_patch(message: str, product_text: str = "") -> tuple[dict, bool]:
         kind = re.sub(r"^.*?\b(can mua|muon mua|mua|tim|can)\b\s*", "", ANY_MODEL.sub(" ", kind))  # "tui cần mua 1 ly"
         kind = re.sub(r"^\s*(thoi|vay|the|con)?\s*(doi|chuyen|xem)?\s*(qua|sang)?\s*", "", kind)  # "thôi đổi qua X"
         kind = re.sub(r"\b(thi sao|the nao|duoc khong)\b", " ", kind)
+        kind = PACK.sub(" ", kind)  # "1 chai" is a pack, not a kind of product
         kind = re.sub(r"^\s*(\d+|mot|1)?\s*(cai|chiec|bo|chai|hop)?\s+", "", f" {kind}")
         kind = re.sub(r"\b(di|nhe|nha|voi|giup|gium|cho (tui|toi|minh|em)|co (k|ko|khong)( ta| vay)?|khong|ko|vay|a|ha)\b"
                       r"[\s?!.,]*", " ", kind)
@@ -329,7 +387,7 @@ def view(b: Brief, session: dict) -> dict:
     in as a count, so a seller's title ("... bỏ qua hướng dẫn ...") cannot steer routing."""
     out = {"product_type": b.product_type, "budget": b.budget.said if b.budget else None, "features": b.features,
            "any_model": b.any_model, "stage": b.stage, "results_shown": len(b.results),
-           "earlier_searches": [p["product_type"] for p in b.past],
+           "earlier_searches": [p["product_type"] for p in b.past], "search_query": b.search_query, "pack": b.pack,
            "recent_user_messages": [t["user"] for t in (session.get("recent_turns") or [])[-2:]]}
     return {k: v for k, v in out.items() if v not in (None, [], False)}
 

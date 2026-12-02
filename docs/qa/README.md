@@ -69,3 +69,34 @@ ENABLE_LIVE_PRICES=0 uv run python -m momo_agent.eval chat    # 120 ca định t
 - **Số không có đơn vị được đọc theo quy ước, và câu trả lời nói rõ cách đã hiểu.** Từ 50 đến 999 tính là nghìn ("tầm 100"); dưới 50 tính là triệu ("tầm 15").
 - **Ngân sách viết bằng chữ chưa đọc được**, ví dụ "một trăm nghìn", "1 lít" (lóng 100k), "rưỡi".
 - **Khi không có Claude, bản dự phòng bằng quy tắc vẫn hiểu câu kém hơn.** Ví dụ câu hỏi thời tiết bị coi là món hàng.
+
+## Cập nhật 02/12 chiều: tiền xử lý câu hỏi trước khi tìm
+
+Trước đây bot đem gần như nguyên chữ người dùng gõ đi tìm, ví dụ "chai revive pro 1 chai nbans sao z". Giờ vẫn trong lần gọi Claude cũ, không thêm lần gọi nào:
+
+- **Chuẩn hoá bằng code:** NFC, gộp khoảng trắng, đổi teencode ("z", "ko", "dc", "j"…).
+- **Claude tách ra `search_query` và `pack`:**
+  - `search_query` là tên sản phẩm sạch, đã sửa lỗi gõ, bỏ số lượng và từ chat.
+  - `pack` là quy cách: "1 chai", "thùng 24".
+- **Code kiểm `search_query` trước khi dùng:**
+  - Mỗi chữ phải do người dùng gõ, hoặc là bản sửa lỗi gõ của một chữ đó (lệch 1 ký tự với chữ tới 6 ký tự, lệch 2 với chữ dài hơn).
+  - Số phải khớp đúng; mã model gõ dính liền vẫn được nhận ("wh1000xm5" thành "wh-1000xm5").
+  - Không được thêm hãng hay model mà người dùng không gõ.
+  - Không bao giờ thay một sản phẩm đã gọi đúng tên, kể cả món đã xem mà người dùng quay lại.
+- **Bộ lọc quy cách bằng code (`shop.pack_ok`):**
+  - "1 chai" thì loại tin thùng, lốc, combo, "24 chai".
+  - Không ai bán lẻ thì bot nói thẳng như vậy, đưa các thùng đang bán kèm giá quy ra mỗi chai.
+  - Ví dụ thật: Revive Active Pro trên Shopee, Lazada chỉ bán theo thùng 24 chai. Tin "chai 450ml" 246.000đ thực ra là giá một thùng.
+- **Trả lời câu "Bạn muốn mẫu nào?":** "1 chai" là quy cách; "thì đi kiếm đi", "tìm luôn đi" là "mẫu nào cũng được". Cả hai đều tìm luôn, không hỏi lại.
+
+Kết quả đo (Claude Haiku, phát lại dữ liệu, k=3):
+
+| | Kết quả |
+|---|---|
+| 60 kịch bản chính, gồm nhóm R của teammate và nhóm P mới cho tiền xử lý | 59/60 pass^3. Ca còn lại là R01, đã sửa sau đó: R01 cùng P01–P03, B08 đạt 8/8 ở k=3, và toàn bộ 60/60 ở một lần chạy k=1 |
+| 19 kịch bản giữ riêng | 19/19 |
+| 125 ca định tuyến | 123/125 |
+
+Hai ca định tuyến còn trượt đều nằm ở ranh giới:
+- "máy giặt lg 9kg" ngay sau một thẻ iPhone: bot hỏi lại thay vì "chưa có dữ liệu", vì lúc đo tìm live đang tắt.
+- "tai nghe … kết nối laptop thế nào": bot coi là câu hỏi trước khi mua, trong khi bộ test mong là câu hỏi cách dùng. Cả hai cách hiểu đều có lý.

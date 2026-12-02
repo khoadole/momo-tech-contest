@@ -1226,6 +1226,16 @@ def _bind_product(ctx: ChatContext) -> Generator[dict, None, bool]:
     sites, and a product outside dataset/ is answered from the live rows alone instead of "chưa có dữ liệu".
     """
     product_text = ctx.intent.get("product_text", "")
+    b = _shopping(ctx)
+    # the search uses the clean query brief.apply checked this turn (typos fixed, "1 chai" and chat words out); the
+    # user's own words otherwise. A link is always read as it is.
+    # Never over a product already named exactly: a catalogue name, or a viewed one the message goes back to ("còn airpods
+    # thì sao" is the AirPods Pro 2 seen before; "airpods" alone resolved to AirPods 4, 02/12)
+    viewed = {p.get("query") for p in ctx.session.get("recent_products", [])}
+    if (product_text and "search_query" in (ctx.intent.get("brief_changes") or [])
+            and not re.search(r"https?://", product_text) and product_text not in viewed
+            and product_text not in shop.all_queries()):
+        product_text = b.search_query
     if product_text:
         query = shop.resolve(product_text)
         typed = None if re.search(r"https?://", product_text) else shop.product_words(product_text)
@@ -1284,6 +1294,8 @@ def _bind_product(ctx: ChatContext) -> Generator[dict, None, bool]:
             k = narrow or query
             fut = retail[1] if retail and retail[0] == k else _LIVE_POOL.submit(_retail_rows, k, cat)
             data = yield from _merge_retail(data, fut)
+        if b.pack and any(shop.pack_ok(o["name"], b.pack) for o in data["offers"]):  # "1 chai": never a carton's price
+            data = {**data, "offers": [o for o in data["offers"] if shop.pack_ok(o["name"], b.pack)]}
         ctx.session.update(query=query, url=product_text if "http" in product_text else None, asked=product_text)
         ctx.session["data"] = data
     elif not ctx.session.get("query"):
@@ -1425,13 +1437,14 @@ def _results_msg(b: brief.Brief, kind: str, picks: list[dict], head: str, nearby
             **({"budget": {"lo": band.lo, "hi": band.hi, "value": mid}} if band else {}), **({"outside_budget": True} if nearby else {})}
 
 
-def _search_kind(ctx: ChatContext, kind: str, lo: int, hi: int | None, current: dict | None = None
-                 ) -> Generator[dict, None, list[dict]]:
+def _search_kind(ctx: ChatContext, kind: str, lo: int, hi: int | None, current: dict | None = None,
+                 use_pack: bool = True) -> Generator[dict, None, list[dict]]:
     """Listings of `kind` (plus the brief's features) between lo and hi, filtered and ranked by shop.cheaper_same_type
     (same kind words in the title, one unit, no part or used item, official store or enough sales, not rejected)."""
     b = _shopping(ctx)
     phrase = " ".join([kind, *b.features])
     rows, sources = yield from _live_rows(phrase)
+    rows = [o for o in rows if not use_pack or shop.pack_ok(o["name"], b.pack)]
     ctx.session["_sources"] = sources  # the turn's handler says when the sites failed, not "nothing trustworthy"
     cur = current or {}
     return shop.cheaper_same_type(rows, phrase, cur.get("query", ""), hi or 10 ** 12, ctx.session.get("rejected_items") or (),
@@ -1442,16 +1455,34 @@ def _handle_type_search(ctx: ChatContext) -> Iterator[dict]:
     """A kind of product with a budget, "any model" or required features: search it and show 3, never ask again."""
     b = _shopping(ctx)
     lo, hi = (b.budget.lo or 0, b.budget.hi) if b.budget else (0, None)
-    picks = yield from _search_kind(ctx, b.product_type, lo, hi)
-    what = " ".join([b.product_type, *b.features])
+    kind = b.search_query or b.product_type
+    picks = yield from _search_kind(ctx, kind, lo, hi)
+    what = " ".join([kind, *b.features, *([b.pack] if b.pack else [])])
     if not picks and b.features:  # no title says the feature: the kind alone, and the reply says the feature is unchecked
         dropped, b.features = b.features, []
         ctx.session["brief"] = b.dump()
-        picks = yield from _search_kind(ctx, b.product_type, lo, hi)
+        picks = yield from _search_kind(ctx, kind, lo, hi)
         if picks:
             yield _note("advisor", f"Mình chưa thấy tin nào ghi rõ “{', '.join(dropped)}”; dưới đây là {b.product_type} "
                                    "cùng tầm giá, bạn xem kỹ mô tả trên trang bán nhé.")
             what = b.product_type
+    if not picks and b.pack:  # none sold in that pack: say so, with the packs on sale and their price per unit
+        other = yield from _search_kind(ctx, kind, 0, None, use_pack=False)
+        if other:
+            for a in other:  # the per-unit price the text quotes is in the data the card carries
+                n, _u = shop.units_in(a["name"])
+                if n:
+                    a["unit_price"] = a["price"] // n
+            per = [f"{shop.display_name(a['name'])[:45]}: {_vnd(a['price'])}"
+                   + (f" ≈ {_vnd(a['price'] // n)}/{u}" if (n, u) != (0, "") else "") for a in other
+                   for n, u in [shop.units_in(a["name"])]]
+            msg = _results_msg(b, kind, other, f"Không thấy tin bán lẻ “{b.pack}” cho {kind} trên Shopee, Lazada; "
+                                                "đang bán theo thùng/lốc:")
+            msg["points"] = per[:3] + msg["points"][-1:]
+            msg["text"] = " ".join([msg["headline"], *msg["points"]])
+            _keep_results(ctx, b, other)
+            yield msg
+            return
     if picks:
         head = f"Mình lọc được {len(picks)} mẫu {what}" + (f" {b.budget.said}" if b.budget else "") + " đáng tin:"
         msg = _results_msg(b, what, picks, head)
@@ -1460,7 +1491,7 @@ def _handle_type_search(ctx: ChatContext) -> Iterator[dict]:
                        [f"Lý do: {down}. Bạn thử lại sau ít phút nhé."]), "kind": "source_error"}
         return
     else:  # nothing in the band: say so, then the nearest ones, marked as outside the budget
-        near = yield from _search_kind(ctx, b.product_type, 0, None)
+        near = yield from _search_kind(ctx, kind, 0, None)
         mid = ((lo + hi) / 2) if hi else lo
         near = sorted(near, key=lambda a: abs(a["price"] - mid))[:3]
         if not near:
@@ -1578,13 +1609,15 @@ def _brief_route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]] | 
     if "restored" in ch and b.results and not (ch & {"budget", "features"}):
         return _handle_show_saved
     # a budget moved during a search is @muasam's, unless the user tagged @taichinh
-    if kind in ("smalltalk", "off_topic", "finance_question") or "@taichinh" in ctx.message.lower():
+    searching = b.stage in ("results_shown", "awaiting_model") and "budget" in ch  # "tầm 500k thôi" mid-search
+    if kind in ("smalltalk", "off_topic") or (kind == "finance_question" and not searching) \
+            or "@taichinh" in ctx.message.lower():
         return None
-    moved = ch & {"budget", "any_model", "features", "type", "budget_reset"}
+    moved = ch & {"budget", "any_model", "features", "type", "budget_reset", "pack", "search_query"}
     if ctx.intent.get("brief", {}).get("budget_op") == "raise" and b.stage == "card_shown" and ctx.session.get("query"):
         return _handle_pricier
     if live.enabled() and b.product_type and not _names_one_model(b.product_type) and b.stage != "card_shown":
-        if moved and (b.budget or b.any_model or b.features):
+        if moved and (b.budget or b.any_model or b.features or (b.pack and b.stage == "awaiting_model")):
             return _handle_type_search
         if b.stage == "results_shown" and ctx.intent.get("rejected"):
             memory.add_rejected(ctx.session, ctx.intent["rejected"])

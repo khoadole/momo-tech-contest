@@ -1,14 +1,14 @@
 {
  "summary": {
   "k": 3,
-  "scenarios": 46,
-  "pass^3": 46,
-  "rate": 1.0,
+  "scenarios": 60,
+  "pass^3": 59,
+  "rate": 0.983,
   "wilson95": [
-   0.923,
-   1.0
+   0.911,
+   0.997
   ],
-  "per_run_rate": 1.0,
+  "per_run_rate": 0.983,
   "flaky": [],
   "by_area": {
    "A": "9/9",
@@ -18,16 +18,22 @@
    "E": "2/2",
    "F": "6/6",
    "G": "3/3",
-   "H": "2/2"
+   "H": "2/2",
+   "P": "3/3",
+   "R": "10/11"
   },
-  "turns": 243,
-  "latency_p50_s": 1.91,
-  "latency_p95_s": 5.23,
-  "claude_calls_per_turn": 1.37,
-  "input_tokens_per_turn": 5556,
-  "output_tokens_per_turn": 191,
+  "turns": 339,
+  "latency_p50_s": 2.03,
+  "latency_p95_s": 5.22,
+  "claude_calls_per_turn": 1.58,
+  "input_tokens_per_turn": 6951,
+  "output_tokens_per_turn": 247,
   "fallbacks": 0,
-  "failed": {}
+  "failed": {
+   "R01": [
+    "t3: about 'airpods 4' != 'airpods pro 2'"
+   ]
+  }
  },
  "results": [
   {
@@ -348,6 +354,108 @@
   {
    "id": "H02",
    "area": "H",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R01",
+   "area": "R",
+   "pass_k": false,
+   "passed_runs": 0,
+   "fails": [
+    [
+     "t3: about 'airpods 4' != 'airpods pro 2'"
+    ]
+   ]
+  },
+  {
+   "id": "R02",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R03",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R04",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R05",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R06",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R07",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R08",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R09",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R10",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "R11",
+   "area": "R",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "P01",
+   "area": "P",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "P02",
+   "area": "P",
+   "pass_k": true,
+   "passed_runs": 3,
+   "fails": []
+  },
+  {
+   "id": "P03",
+   "area": "P",
    "pass_k": true,
    "passed_runs": 3,
    "fails": []
