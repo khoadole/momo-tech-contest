@@ -56,3 +56,16 @@ def test_supabase_down_is_a_503_not_a_crash(supabase, monkeypatch):
         raise httpx.ConnectError("down")
     monkeypatch.setattr(auth.httpx, "get", down)
     assert TestClient(app).get("/api/watchlist", headers={"Authorization": "Bearer other"}).status_code == 503
+
+
+def test_an_account_store_follows_the_account_and_refuses_guests(supabase):
+    c = TestClient(app)
+    good = {"Authorization": "Bearer good"}
+    assert c.get("/api/store").status_code == 401                                   # guests keep data in the browser
+    assert c.put("/api/store/momo_agent_threads_v1", json={"value": "[1]"}).status_code == 401
+    assert c.put("/api/store/momo_agent_threads_v1", json={"value": '[{"id":"t1"}]'}, headers=good).status_code == 200
+    assert c.get("/api/store", headers=good).json()["items"] == {"momo_agent_threads_v1": '[{"id":"t1"}]'}
+    assert c.put("/api/store/anything_else", json={"value": "x"}, headers=good).status_code == 422  # known keys only
+    assert c.put("/api/store/momo_agent_wallet_v1", json={"value": "x" * 2_000_001}, headers=good).status_code == 422
+    c.put("/api/store/momo_agent_threads_v1", json={"value": None}, headers=good)
+    assert c.get("/api/store", headers=good).json()["items"] == {}

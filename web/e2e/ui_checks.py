@@ -435,38 +435,6 @@ def rail_toggle(b):
     print("rail toggle ok")
 
 
-def rail_footer(b):
-    """Minh bạch lives at the foot of the desktop rail (03/12), pinned under the scrolling middle; "Đặt lại" (two taps)
-    clears the watchlist, the marked purchases and the wallet back to the first visit."""
-    pg, errors = open_page(b.new_context(viewport=DESKTOP))
-    foot = pg.get_by_role("button", name="Minh bạch & Dữ liệu")
-    box = foot.bounding_box()
-    assert box and box["y"] + box["height"] > DESKTOP["height"] - 80, box  # at the foot of the rail
-    assert pg.locator("header").get_by_role("button", name="Minh bạch", exact=True).count() == 0 or \
-        not pg.locator("header").get_by_role("button", name="Minh bạch", exact=True).is_visible()
-    foot.click()
-    pg.get_by_role("dialog").get_by_role("tab").first.wait_for()
-    pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
-    chat(pg, "tai nghe airpods 4")
-    pg.get_by_role("button", name="Lưu chờ nguội").first.click()
-    pg.locator("aside").get_by_text("airpods", exact=False).first.wait_for(timeout=10000)
-    pg.get_by_role("button", name="Chốt mua").first.click()
-    pg.wait_for_function("!document.querySelector('input[aria-label=\"Tin nhắn\"]').disabled", timeout=60000)
-    pg.locator("article", has_text="Sẵn sàng mua").last.get_by_role("button", name="Đã mua · trừ vào ví").click()
-    assert pg.evaluate("localStorage.getItem('momo_agent_purchases_v1')")
-    chat(pg, "airpods pro 2")  # a second item, saved and not bought, so the reset has a watchlist to clear
-    pg.get_by_role("button", name="Lưu chờ nguội").last.click()
-    pg.locator("aside").get_by_text("Chưa có món nào").wait_for(state="detached", timeout=10000)
-    pg.get_by_role("button", name="Đặt lại").click()
-    assert pg.evaluate("localStorage.getItem('momo_agent_purchases_v1')"), "reset on the first tap"
-    pg.get_by_role("button", name="Bấm lần nữa để đặt lại").click()
-    pg.wait_for_function("localStorage.getItem('momo_agent_purchases_v1') === null", timeout=5000)
-    pg.locator("aside").get_by_text("Chưa có món nào").wait_for(timeout=10000)
-    pg.locator("aside").get_by_text("6.500.000đ").filter(visible=True).first.wait_for(timeout=5000)
-    assert not errors, errors
-    print("rail footer ok")
-
-
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
     for vp_name, viewport in (("desktop", DESKTOP), ("mobile", PHONE)):
@@ -483,5 +451,4 @@ with sync_playwright() as p:
     cheaper_scope(browser)
     buy_flow(browser)
     rail_toggle(browser)
-    rail_footer(browser)
     browser.close()

@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { AuthButton } from "./AuthButton";
+import { scoped } from "./auth";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
@@ -144,13 +145,15 @@ const vnd = (x: number) => x.toLocaleString("vi-VN") + "đ";
 // "≈", not "~": in this font "~658.000đ" read as a minus
 const shortName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "");
 const star = (x?: number | null) => (x == null ? "?" : x.toFixed(1).replace(".", ",")) + "★";
-const LEGACY_STORAGE_KEY = "momo_agent_chat_v1";
-const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
+// chats, wallet, limits and purchases are kept per signed-in account (auth.scoped); the guest browser id and the rail
+// state are the browser's
+const LEGACY_STORAGE_KEY = scoped("momo_agent_chat_v1");
+const THREADS_STORAGE_KEY = scoped("momo_agent_threads_v1");
 const USER_STORAGE_KEY = "momo_agent_user_v1";
-const PERSONA_STORAGE_KEY = "momo_agent_persona_v1";
-const WALLET_STORAGE_KEY = "momo_agent_wallet_v1";
+const PERSONA_STORAGE_KEY = scoped("momo_agent_persona_v1");
+const WALLET_STORAGE_KEY = scoped("momo_agent_wallet_v1");
 // envelope limits set with the sliders, per profile: {persona: {group: limit}}; sent with each question (02/12)
-const LIMITS_STORAGE_KEY = "momo_agent_limits_v1";
+const LIMITS_STORAGE_KEY = scoped("momo_agent_limits_v1");
 type Limits = Record<string, Record<string, number>>;
 
 function loadLimits(): Limits {
@@ -161,7 +164,7 @@ function loadLimits(): Limits {
     return {};
   }
 }
-const PURCHASES_STORAGE_KEY = "momo_agent_purchases_v1";
+const PURCHASES_STORAGE_KEY = scoped("momo_agent_purchases_v1");
 const RAIL_STORAGE_KEY = "momo_agent_rail_v1";  // "closed" when the desktop rail is folded (03/12); open by default
 const railListeners = new Set<() => void>();
 function subscribeRail(fn: () => void) {
@@ -287,7 +290,6 @@ export default function Home() {
   const [busyAgents, setBusyAgents] = useState<AgentId[]>(AGENT_IDS);
   const [personas, setPersonas] = useState<Record<string, Persona>>({});
   const [persona, setPersona] = useState("nhanvien");
-  const [ai, setAi] = useState<{ model: string; enabled: boolean } | null>(null);
   const [menu, setMenu] = useState<{ query: string; index: number } | null>(null);
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
   const [showWalletModal, setShowWalletModal] = useState(false);
@@ -420,7 +422,6 @@ export default function Home() {
       if (savedStrategy) setStrategy(savedStrategy);
     });
 
-    fetch("/api/health").then((r) => r.json()).then((h) => setAi(h.llm)).catch(() => {});
     fetch("/api/personas").then((r) => r.json()).then(async (data: Record<string, Persona>) => {
       setPersonas(data);
       let custom: Persona | undefined;
@@ -632,35 +633,6 @@ export default function Home() {
     } catch {
       // ignore transient error
     }
-  }
-
-  // "Đặt lại" for demos (03/12): back to the first-visit wallet. Two taps, as for any delete
-  const [resetArmed, setResetArmed] = useState(false);
-  function armReset() {
-    setResetArmed(true);
-    setTimeout(() => setResetArmed(false), 4000);
-  }
-  async function resetDemo() {
-    setResetArmed(false);
-    // this browser first, so the wallet is back at once; then the server-side watchlist, profile by profile
-    for (const key of [WALLET_STORAGE_KEY, LIMITS_STORAGE_KEY, PURCHASES_STORAGE_KEY]) {
-      try { localStorage.removeItem(key); } catch { /* storage blocked: nothing kept anyway */ }
-    }
-    setWallet(null);
-    setLimits({});
-    setPurchases({});
-    setPersonas((prev) => { const rest = { ...prev }; delete rest.custom; return rest; });
-    selectPersona("nhanvien");
-    setWatchlist([]);
-    for (const k of Object.keys(personas)) {
-      try {
-        const r = await fetch(`/api/watchlist?persona=${encodeURIComponent(k)}&user_id=${userId()}`);
-        const items: WatchlistItem[] = r.ok ? ((await r.json()).items ?? []) : [];
-        await Promise.all(items.map((it) => fetch(
-          `/api/watchlist?persona=${encodeURIComponent(k)}&query=${encodeURIComponent(it.query)}&user_id=${userId()}`, { method: "DELETE" })));
-      } catch { /* the next tap tries again */ }
-    }
-    refreshWatchlist("nhanvien");  // selectPersona read the list before the deletes landed
   }
 
   function startNewChat() {
@@ -907,20 +879,6 @@ export default function Home() {
           </section>
         </div>
 
-        {/* pinned under the scrolling middle (03/12): Minh bạch left the chat header; a demo reset sits under it */}
-        <footer className="mt-auto hidden shrink-0 flex-col gap-1.5 border-t border-rule px-5 py-3 md:flex">
-          <button type="button" onClick={openAbout}
-            className="-mx-2 flex items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-sm font-medium text-ink-2 transition-colors duration-150 hover:bg-paper-3 hover:text-ink">
-            <span className="text-ink-3" aria-hidden><ShieldCheckIcon /></span>Minh bạch & Dữ liệu
-          </button>
-          <p className="flex items-center gap-1.5 text-[11px] text-ink-3">
-            Dữ liệu mô phỏng ·
-            <button type="button" disabled={busy} onClick={() => (resetArmed ? resetDemo() : armReset())}
-              className={`underline decoration-rule underline-offset-4 transition-colors duration-150 hover:text-ink disabled:opacity-40 ${resetArmed ? "font-medium text-bad" : ""}`}>
-              {resetArmed ? "Bấm lần nữa để đặt lại" : "Đặt lại"}
-            </button>
-          </p>
-        </footer>
       </aside>
 
       {/* Conversation */}
@@ -947,7 +905,7 @@ export default function Home() {
             <button
               type="button"
               onClick={openAbout}
-              className={`rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink ${railOpen ? "md:hidden" : ""}`}
+              className="rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink"
             >
               Minh bạch
             </button>
@@ -961,10 +919,6 @@ export default function Home() {
                 + Cuộc mới
               </button>
             )}
-            <span className="flex items-center gap-1.5 text-xs text-ink-3" title="Quyết định luôn do luật tính; AI chỉ hiểu câu hỏi và viết lời">
-              {ai && <span className={`h-1.5 w-1.5 rounded-full ${ai.enabled ? "bg-good" : "bg-ink-3"}`} />}
-              <span className="hidden sm:inline">{ai ? (ai.enabled ? modelName(ai.model) : "AI tắt · trả lời theo mẫu") : ""}</span>
-            </span>
           </div>
         </header>
 
@@ -2924,13 +2878,6 @@ function Avatar({ agent, size = "md", ring = false }: { agent: AgentId; size?: "
   );
 }
 
-function modelName(id: string) {
-  // claude-haiku-5-5 -> Claude Haiku 5.5
-  const words = id.split("-");
-  const digits = words.filter((w) => /^\d+$/.test(w));
-  return [...words.filter((w) => !/^\d+$/.test(w)).map((w) => w[0].toUpperCase() + w.slice(1)), digits.join(".")].join(" ").trim();
-}
-
 function untilDay(dom: number) {
   const t = new Date();
   if (t.getDate() <= dom) return dom - t.getDate();
@@ -2949,7 +2896,6 @@ function HomeIcon() { return <svg {...thin}><path d="M15 21v-8a1 1 0 0 0-1-1h-4a
 function ShieldIcon() { return <svg {...thin}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></svg>; }
 function ScaleIcon() { return <svg {...thin}><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="M7 21h10" /><path d="M12 3v18" /><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg>; }
 function SlidersIcon() { return <svg {...thin}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></svg>; }
-function ShieldCheckIcon() { return <svg {...thin}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>; }
 function PanelCloseIcon() { return <svg {...thin}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></svg>; }
 function PanelOpenIcon() { return <svg {...thin}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" /></svg>; }
 function LockIcon() { return <svg {...svg} width={12} height={12}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>; }

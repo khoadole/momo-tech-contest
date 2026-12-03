@@ -5,7 +5,7 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from . import about, auth, brief, finance, live, llm, memory, room, shop
@@ -278,6 +278,35 @@ def remove_watchlist(persona: str, query: str, request: Request,
     user_id = auth.user_id(request, user_id)
     MEMORY.remove_watchlist(persona, query, user_id)
     return {"items": MEMORY.list_watchlist(persona, user_id)}
+
+
+# ---------- a signed-in account's own data, the same on every device (web/src/app/auth.ts syncs it) ----------
+
+STORE_KEY = r"^momo_agent_(threads|persona|wallet|limits|purchases)_v1$"
+STORE_MAX = 2_000_000  # characters per value: about a hundred long chats
+
+
+class StoreIn(BaseModel):
+    value: str | None = Field(None, max_length=STORE_MAX)
+
+
+def _account(request: Request) -> str:
+    """The verified account; guests keep their data in the browser only."""
+    uid = auth.user_id(request)
+    if not uid.startswith("u_"):
+        raise HTTPException(401, "Cần đăng nhập để đồng bộ dữ liệu giữa các máy.")
+    return uid
+
+
+@app.get("/api/store")
+def get_store(request: Request):
+    return {"items": MEMORY.get_store(_account(request))}
+
+
+@app.put("/api/store/{key}")
+def put_store(body: StoreIn, request: Request, key: str = PathParam(pattern=STORE_KEY)):
+    MEMORY.put_store(_account(request), key, body.value)
+    return {"ok": True}
 
 
 @app.post("/api/session/reset")

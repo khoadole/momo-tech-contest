@@ -63,6 +63,17 @@ class MemoryStore:
                 conn.execute("ALTER TABLE sessions ADD COLUMN brief TEXT NOT NULL DEFAULT '{}'")
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS user_store (
+                    user_id TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, key)
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS watchlist_user (
                     user_id TEXT NOT NULL DEFAULT '',
                     persona TEXT NOT NULL,
@@ -136,6 +147,23 @@ class MemoryStore:
                     _now_iso(),
                 ),
             )
+
+    # ---------- a signed-in account's own data (chats, wallet, limits), the same on every device (03/12) ----------
+
+    def get_store(self, user_id: str) -> dict[str, str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT key, value FROM user_store WHERE user_id = ?", (user_id,)).fetchall()
+        return {r["key"]: r["value"] for r in rows}
+
+    def put_store(self, user_id: str, key: str, value: str | None) -> None:
+        """Save one value for the account (last write wins); None deletes it."""
+        with self._lock, self._connect() as conn:
+            if value is None:
+                conn.execute("DELETE FROM user_store WHERE user_id = ? AND key = ?", (user_id, key))
+            else:
+                conn.execute("INSERT INTO user_store (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) "
+                             "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, "
+                             "updated_at = excluded.updated_at", (user_id, key, value, _now_iso()))
 
     def clear_session(self, session_id: str) -> None:
         """Delete a stored session's working memory."""
