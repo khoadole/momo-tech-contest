@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
@@ -56,7 +57,15 @@ type Msg = {
   options?: string[];  // replies offered as buttons, e.g. "Bạn muốn rẻ hơn theo cách nào?" (engine room._note, 02/12)
   alt_title?: string;  // the list's own title ("Ly giữ nhiệt · 60.000đ – 120.000đ"): a search by kind, not "rẻ hơn"
   outside_budget?: boolean;  // nothing fitted the budget: these are the nearest, outside it
+  buy?: Buy;  // "Chốt mua": the ready-to-buy card (engine room._handle_buy, 03/12)
 };
+type PayOption = { key: string; label: string; line: string; pay_now: number; bnpl: number; wallet: string };
+type Buy = {
+  query: string; name: string; seller: string; price: number; url?: string | null; price_is_reference?: boolean;
+  options: PayOption[]; chosen: number; todo: string[]; category?: string | null; envelope?: string | null;
+};
+/** What the user marked bought ("Đã mua · trừ vào ví"): kept in this browser per profile, sent with each question. */
+type Purchase = { key: string; name: string; price: number; pay_now: number; bnpl: number; category?: string | null; envelope?: string | null };
 type Persona = {
   name: string; income: number; payday: number;
   balance: number; safe_to_spend?: number;
@@ -98,12 +107,22 @@ const STRATEGIES: { id: StrategyId; label: string; desc: string }[] = [
   {id: "50_30_20", label: "Cân đối chi tiêu tháng", desc: "Giữ tổng chi cho sở thích, mua sắm trong ngưỡng 30% thu nhập.",},
   {id: "envelopes",label: "Khóa hạn mức từng nhóm",desc: "Mỗi nhóm chi tiêu có trần riêng, hết nhóm nào dừng nhóm đó.",},
 ];
-const VERDICT_TONE: Record<string, { fg: string; bg: string }> = {
-  MUA_NGAY: { fg: "text-good", bg: "bg-good-soft" }, MUA_DUOC: { fg: "text-good", bg: "bg-good-soft" },
-  MUA_CHO_KHAC: { fg: "text-advisor", bg: "bg-advisor-soft" }, CAN_KIEM_THEM: { fg: "text-wait", bg: "bg-wait-soft" },
-  CHO_DEN_LUONG: { fg: "text-wait", bg: "bg-wait-soft" }, CHO: { fg: "text-wait", bg: "bg-wait-soft" },
-  CAN_NHAC: { fg: "text-wait", bg: "bg-wait-soft" }, NEN_CHO: { fg: "text-wait", bg: "bg-wait-soft" },
-  KHONG_MUA: { fg: "text-bad", bg: "bg-bad-soft" }, CHUA_DU_DU_LIEU: { fg: "text-ink-2", bg: "bg-paper-3" },
+// verdicts as status pills on a clean card header (03/12, Linear-like): the wait/good/bad tokens follow light and dark
+// header: a faint wash of the status colour; pill: a lit dot, text one step brighter on dark (03/12)
+type Tone = { pill: string; dot: string; head: string };
+const PILL: Record<"wait" | "good" | "bad" | "none", Tone> = {
+  wait: { pill: "border-wait/25 bg-wait/15 text-wait dark:text-amber-300", dot: "bg-wait dark:bg-amber-400",
+    head: "bg-gradient-to-r from-wait/12 via-wait/5 to-transparent" },
+  good: { pill: "border-good/25 bg-good/15 text-good dark:text-emerald-300", dot: "bg-good dark:bg-emerald-400",
+    head: "bg-gradient-to-r from-good/12 via-good/5 to-transparent" },
+  bad: { pill: "border-bad/25 bg-bad/15 text-bad dark:text-rose-300", dot: "bg-bad dark:bg-rose-400",
+    head: "bg-gradient-to-r from-bad/12 via-bad/5 to-transparent" },
+  none: { pill: "border-rule bg-paper-2 text-ink-2", dot: "bg-ink-3", head: "" },
+};
+const VERDICT_PILL: Record<string, Tone> = {
+  MUA_NGAY: PILL.good, MUA_DUOC: PILL.good, MUA_CHO_KHAC: PILL.bad, KHONG_MUA: PILL.bad,
+  CAN_KIEM_THEM: PILL.wait, CHO_DEN_LUONG: PILL.wait, CHO: PILL.wait, CAN_NHAC: PILL.wait, NEN_CHO: PILL.wait,
+  CHUA_DU_DU_LIEU: PILL.none,
 };
 const CHECK_VI: Record<string, string> = {
   safe_to_spend: "Tiền rảnh đến ngày lương", wants_budget: "Quỹ hưởng thụ tháng này", goal_delay: "Mục tiêu tiết kiệm bị lùi",
@@ -120,6 +139,9 @@ const ENVELOPE_LABELS: Record<string, string> = {
   home_essential: "Gia dụng & thiết yếu",
 };
 const vnd = (x: number) => x.toLocaleString("vi-VN") + "đ";
+// "Nhân viên mới đi làm (TP.HCM)" -> "Nhân viên mới đi làm": the city cut the name short in the rail (03/12).
+// "≈", not "~": in this font "~658.000đ" read as a minus
+const shortName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "");
 const star = (x?: number | null) => (x == null ? "?" : x.toFixed(1).replace(".", ",")) + "★";
 const LEGACY_STORAGE_KEY = "momo_agent_chat_v1";
 const THREADS_STORAGE_KEY = "momo_agent_threads_v1";
@@ -137,6 +159,27 @@ function loadLimits(): Limits {
   } catch {
     return {};
   }
+}
+const PURCHASES_STORAGE_KEY = "momo_agent_purchases_v1";
+type Purchases = Record<string, Purchase[]>;
+function loadPurchases(): Purchases {
+  try {
+    const v = JSON.parse(localStorage.getItem(PURCHASES_STORAGE_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+const buyKey = (b: Buy) => `${b.query}|${b.seller}|${b.price}`;
+/** The wallet after the purchases, as engine finance.with_purchases computes it: paid today leaves the balance (and
+ * the free money), a pay-later month due before payday lowers the free money, the price fills its envelope. */
+function withPurchases(p: Persona, list: Purchase[] | undefined): Persona {
+  if (!list?.length) return p;
+  const today = list.reduce((s, b) => s + b.pay_now, 0);
+  const due = list.reduce((s, b) => s + b.bnpl, 0);
+  const envelopes = p.envelopes && Object.fromEntries(Object.entries(p.envelopes).map(([k, e]) =>
+    [k, { ...e, spent: e.spent + list.filter((b) => b.envelope === k).reduce((s, b) => s + b.price, 0) }])) as Record<string, EnvelopeItem>;
+  return { ...p, balance: p.balance - today, safe_to_spend: (p.safe_to_spend ?? 0) - today - due, envelopes };
 }
 const WALLET_UNSUPPORTED = "Máy chủ chưa hỗ trợ Ví của tôi, thử lại sau.";
 
@@ -229,13 +272,23 @@ export default function Home() {
   const [busyAgents, setBusyAgents] = useState<AgentId[]>(AGENT_IDS);
   const [personas, setPersonas] = useState<Record<string, Persona>>({});
   const [persona, setPersona] = useState("nhanvien");
-  const [examples, setExamples] = useState<string[]>([]);
   const [ai, setAi] = useState<{ model: string; enabled: boolean } | null>(null);
   const [menu, setMenu] = useState<{ query: string; index: number } | null>(null);
   const [strategy, setStrategy] = useState<StrategyId>("80_20");
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [wallet, setWallet] = useState<WalletForm | null>(null);
-  const [limits, setLimits] = useState<Limits>(loadLimits);  // read only once the wallet modal opens or a question goes out
+  const [limits, setLimits] = useState<Limits>(loadLimits);
+  const [purchases, setPurchases] = useState<Purchases>(loadPurchases);
+  const setPurchasesFor = (key: string, next: Purchase[]) => {
+    setPurchases((prev) => {
+      const all = { ...prev, [key]: next };
+      if (next.length === 0) delete all[key];
+      try { localStorage.setItem(PURCHASES_STORAGE_KEY, JSON.stringify(all)); } catch { /* storage blocked */ }
+      return all;
+    });
+  };
+  // every wallet on screen (rail, header, modal, first screen) shows what is left after the marked purchases
+  const shown = useMemo(() => Object.fromEntries(Object.entries(personas).map(([k, v]) => [k, withPurchases(v, purchases[k])])), [personas, purchases]);  // read only once the wallet modal opens or a question goes out
   const setLimitsFor = (key: string, next: Record<string, number>) => {
     setLimits((prev) => {
       const all = { ...prev, [key]: next };
@@ -350,7 +403,6 @@ export default function Home() {
       if (savedStrategy) setStrategy(savedStrategy);
     });
 
-    fetch("/api/examples").then((r) => r.json()).then(setExamples).catch(() => {});
     fetch("/api/health").then((r) => r.json()).then((h) => setAi(h.llm)).catch(() => {});
     fetch("/api/personas").then((r) => r.json()).then(async (data: Record<string, Persona>) => {
       setPersonas(data);
@@ -443,7 +495,8 @@ export default function Home() {
     try {
       const sendWallet = wallet ?? loadWallet(); // state is set only after the preview resolves; storage is the source of truth
       const own = limits[persona];
-      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}), ...(own && Object.keys(own).length > 0 ? { limits: own } : {}) });
+      const bought = purchases[persona] ?? [];
+      const payload = JSON.stringify({ session_id: threadId, message: text, persona, strategy, user_id: userId(), ...(persona === "custom" && sendWallet ? { wallet: sendWallet } : {}), ...(own && Object.keys(own).length > 0 ? { limits: own } : {}), ...(bought.length ? { purchases: bought.map(({ price, pay_now, bnpl, category }) => ({ price, pay_now, bnpl, category })) } : {}) });
       // [01]: Try NDJSON streaming endpoint first so multi-turn agent replies appear as they complete
       const streamRes = await fetch("/api/chat/stream", {
         method: "POST",
@@ -663,12 +716,27 @@ export default function Home() {
     refreshWatchlist(personaKey);
   }
   
+  /** "Ví của tôi" becomes the active profile: from the full form or the quick chips on the first screen. */
+  function applyWallet(w: WalletForm, view: Persona) {
+    try { localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(w)); } catch { /* storage blocked: kept for this page load only */ }
+    setWallet(w);
+    setLimitsFor("custom", {}); // the form's own limits win over older slider values
+    // selectPersona reads `personas` from this render, so give it the new view directly
+    setPersonas((prev) => ({ ...prev, custom: view }));
+    setPersona("custom");
+    rememberPersona("custom");
+    setIsCustomRule(false);
+    setStrategy(w.default_strategy);
+    upsertThread(session.current, msgs, "custom", w.default_strategy);
+    refreshWatchlist("custom");
+  }
+
   function selectRule(nextStrategy: StrategyId) {
     setStrategy(nextStrategy);
     setIsCustomRule(nextStrategy !== personas[persona]?.default_strategy);
     upsertThread(session.current, msgs, persona, nextStrategy);
   }
-  const p = personas[persona];
+  const p = shown[persona];
 
   return (
     // App shell is exactly one screen tall: only the message list scrolls, the rail and composer stay put.
@@ -679,7 +747,7 @@ export default function Home() {
           <div className="flex items-center gap-2.5">
             <Mark />
             <div className="min-w-0 flex-1">
-              <p className="text-[1.05rem] font-semibold tracking-tight">Tổ Mua Sắm</p>
+              <p className="text-[1.05rem] font-semibold tracking-tight">Veribuy</p>
               <p className="truncate text-xs text-ink-3">Hai trợ lý xem giúp trước khi bạn trả tiền</p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5 md:hidden">
@@ -724,12 +792,12 @@ export default function Home() {
                 {/* [02]: Stitched bifold leather wallet body with right-side snap clasp */}
                 <span className="relative z-10 block rounded-[18px] rounded-tl-[12px] border border-[#7c5338] bg-gradient-to-br from-[#613f2b] via-[#4b2f1f] to-[#372014] p-1.5 shadow-[0_10px_24px_-10px_rgba(0,0,0,0.55)] transition-transform duration-150 group-hover:brightness-105">
                   <span className="block rounded-[13px] border border-dashed border-[#e2be98]/35 px-3 py-2.5 pr-9">
-                    <span className="block truncate text-sm font-semibold text-[#fbf5ee]">{p.name}</span>
+                    <span className="block truncate text-sm font-semibold text-[#fbf5ee]">{shortName(p.name)}</span>
                     <span className="tnum mt-1 block text-xs text-[#e8d5c2]">
                       <span className="font-semibold text-white">{vnd(p.balance)}</span>
                       {p.safe_to_spend !== undefined && (
                         <span className={p.safe_to_spend > 0 ? " font-medium text-[#86efac]" : " font-medium text-[#fcd34d]"}>
-                          {" · "}rảnh ~{vnd(Math.max(0, p.safe_to_spend))}
+                          {" · "}rảnh ≈ {vnd(Math.max(0, p.safe_to_spend))}
                         </span>
                       )}
                     </span>
@@ -772,23 +840,6 @@ export default function Home() {
               onSelect={selectThread}
               onDelete={deleteThread}
             />
-          </section>
-
-          <section aria-labelledby="members" className="hidden md:block">
-            <h2 id="members" className="mb-2 text-xs font-medium text-ink-3">Trong nhóm · bấm để hỏi riêng</h2>
-            <ul className="flex flex-col gap-1">
-              {AGENT_IDS.map((a) => (
-                <li key={a}>
-                  <button onClick={() => mention(a)} className="flex w-full items-center gap-2.5 rounded-[var(--radius-input)] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-paper-3">
-                    <Avatar agent={a} size="sm" />
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{AGENTS[a].name} <span className={`text-xs font-normal ${AGENTS[a].tone}`}>{AGENTS[a].tag}</span></span>
-                      <span className="block truncate text-xs text-ink-3">{AGENTS[a].role}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
           </section>
 
           {/* always shown, even empty: the rail's lower half was blank and nobody found the feature (02/12) */}
@@ -838,8 +889,11 @@ export default function Home() {
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-live="polite">
-          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6 md:px-6">
-            {msgs.length === 0 && <Empty examples={examples} onPick={send} disabled={busy} />}
+          <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 py-6 md:gap-8 md:px-6">
+            {msgs.length === 0 && (
+              <Empty personas={shown} persona={persona} onPersona={selectPersona} onWallet={applyWallet}
+                onMoreWallet={() => setShowCustomWallet(true)} onPick={send} disabled={busy} />
+            )}
             {msgs.map((m, i) => (
               <Message
                 key={i}
@@ -848,6 +902,13 @@ export default function Home() {
                 onSaveWatchlist={saveToWatchlist}
                 watchlistQueries={watchlist.map((w) => w.query)}
                 disabled={busy}
+                bought={purchases[persona] ?? []}
+                onBought={(b, opt) => {
+                  setPurchasesFor(persona, [...(purchases[persona] ?? []).filter((x) => x.key !== buyKey(b)),
+                    { key: buyKey(b), name: b.name, price: b.price, pay_now: opt.pay_now, bnpl: opt.bnpl, category: b.category, envelope: b.envelope }]);
+                  if (watchlist.some((w) => w.query === b.query)) removeFromWatchlist(b.query);  // bought: no longer waiting
+                }}
+                onUndoBought={(b) => setPurchasesFor(persona, (purchases[persona] ?? []).filter((x) => x.key !== buyKey(b)))}
               />
             ))}
             {busy && (
@@ -926,7 +987,7 @@ export default function Home() {
 
       {showWalletModal && (
         <WalletModal
-          personas={personas}
+          personas={shown}
           persona={persona}
           strategy={strategy}
           isCustomRule={isCustomRule}
@@ -958,20 +1019,7 @@ export default function Home() {
           personas={personas}
           wallet={wallet}
           strategy={strategy}
-          onSaved={(w, view) => {
-            try { localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(w)); } catch { /* storage blocked: kept for this page load only */ }
-            setWallet(w);
-            setLimitsFor("custom", {}); // the form's own limits win over older slider values
-            // selectPersona reads `personas` from this render, so give it the new view directly
-            setPersonas((prev) => ({ ...prev, custom: view }));
-            setPersona("custom");
-            rememberPersona("custom");
-            setIsCustomRule(false);
-            setStrategy(w.default_strategy);
-            upsertThread(session.current, msgs, "custom", w.default_strategy);
-            refreshWatchlist("custom");
-            setShowCustomWallet(false);
-          }}
+          onSaved={(w, view) => { applyWallet(w, view); setShowCustomWallet(false); }}
           onDeleted={() => {
             try { localStorage.removeItem(WALLET_STORAGE_KEY); } catch { /* storage blocked: nothing kept anyway */ }
             setWallet(null);
@@ -1044,10 +1092,7 @@ function WatchlistPanel({
 }) {
   if (items.length === 0) {
     return emptyHint ? (
-      <div className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2.5 text-xs leading-relaxed text-ink-3">
-        <p className="font-medium text-ink-2">Chưa có món nào</p>
-        <p className="mt-0.5">Bấm “Lưu chờ nguội” dưới thẻ Tài chính. Món sẽ nằm ở đây; bấm lại để bot so với tiền rảnh mới.</p>
-      </div>
+      <p className="text-xs leading-relaxed text-ink-3">Chưa có món nào — bấm Lưu chờ nguội dưới thẻ Tài chính</p>
     ) : null;
   }
   return (
@@ -1170,7 +1215,7 @@ function ThreadList({
 }) {
   if (threads.length === 0) {
     return (
-      <p className="rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2.5 text-xs text-ink-3">
+      <p className="text-xs text-ink-3">
         Chưa có cuộc trò chuyện nào được lưu.
       </p>
     );
@@ -1496,6 +1541,13 @@ function CustomWalletModal({
   );
 }
 
+// the wallet modal names the rules shorter than the rest of the page (03/12: "giảm 50% lượng chữ"); one line each
+const RULE_FACE: Record<StrategyId, { Icon: () => ReactNode; label: string; desc: string }> = {
+  "80_20": { Icon: ShieldIcon, label: "Ưu tiên giữ tiết kiệm", desc: "Đủ tiền sống & tiết kiệm, còn lại tiêu thoáng." },
+  "50_30_20": { Icon: ScaleIcon, label: "Cân đối chi tiêu", desc: "Mua sắm tối đa 30% thu nhập tháng." },
+  envelopes: { Icon: SlidersIcon, label: "Khóa hạn mức nhóm", desc: "Hết trần nhóm nào, dừng chi nhóm đó." },
+};
+
 function WalletModal({
   personas,
   persona,
@@ -1524,174 +1576,143 @@ function WalletModal({
   watchlist?: ReactNode;
 }) {
   const p = personas[persona];
+  const [tab, setTab] = useState<"samples" | "own">(persona === "custom" ? "own" : "samples");
+  const samples = Object.keys(PERSONA_FACE).filter((k) => personas[k]);
+  const own = hasWallet ? personas.custom : undefined;
+  const goalPct = p ? Math.round((p.goal.saved / Math.max(1, p.goal.target)) * 100) : 0;
+  const tabCls = (on: boolean) =>
+    `flex-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${on ? "border-rule bg-raised text-ink shadow-[0_1px_3px_rgba(0,0,0,0.12)]" : "border-transparent text-ink-3 hover:text-ink"}`;
+  const pick = (on: boolean) =>
+    `relative min-w-0 rounded-[var(--radius-input)] px-3 py-2.5 text-left transition-[background-color,box-shadow] duration-150 ${on ? "bg-raised ring-1 ring-wait/50" : "bg-paper-2 text-ink-2 hover:bg-paper-3"}`;
   return (
     <Modal labelledBy="wallet-modal-title" onClose={onClose} className="max-h-[90dvh] max-w-2xl">
       <div className="flex max-h-[90dvh] flex-col">
-        <header className="flex items-start justify-between gap-3 border-b border-rule px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#7c5338]/60 bg-gradient-to-br from-[#613f2b] to-[#3c2417] text-[#fbf5ee] shadow-sm">
-              <WalletIcon />
-            </span>
+        <header className="px-5 pb-3 pt-4">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 id="wallet-modal-title" className="text-base font-semibold text-ink">
-                Mở ví mô phỏng & Quy tắc kiểm soát
-              </h2>
-              <p className="mt-0.5 text-xs text-ink-3">
-                Số liệu giả lập để thử. Chỉ @taichinh đọc, và câu trả lời chỉ mình bạn thấy.
-              </p>
+              <h2 id="wallet-modal-title" className="text-base font-semibold text-ink">Ví của bạn & Quy tắc</h2>
+              <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-3"><LockIcon /> Dữ liệu riêng tư · chỉ @taichinh đọc</p>
             </div>
+            <button type="button" onClick={onClose} aria-label="Đóng"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-2xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-ink">
+              ×
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xl leading-none text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-ink"
-          >
-            ×
-          </button>
+          <div role="tablist" aria-label="Loại ví" className="mt-3 flex rounded-full bg-paper-3 p-1">
+            <button type="button" role="tab" aria-selected={tab === "samples"} onClick={() => setTab("samples")} className={tabCls(tab === "samples")}>
+              Ví mẫu
+            </button>
+            <button type="button" role="tab" aria-selected={tab === "own"} onClick={() => setTab("own")} className={tabCls(tab === "own")}>
+              Tự nhập ví của tôi
+            </button>
+          </div>
         </header>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {/* [01]: Top strip — 3 persona cards placed side-by-side */}
-          <section>
-            <p className="mb-2 text-xs font-medium text-ink-3">Chọn hồ sơ tài chính</p>
-            <div role="radiogroup" aria-label="Chọn hồ sơ tài chính" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {Object.entries(personas).map(([k, v]) => {
-                const active = persona === k;
-                const defaultTag = v.default_strategy ? STRATEGY_SHORT[v.default_strategy] : "";
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 pb-4">
+          {tab === "samples" ? (
+            <div role="radiogroup" aria-label="Chọn hồ sơ tài chính" className="grid grid-cols-3 gap-2">
+              {samples.map((k) => {
+                const v = personas[k];
+                const on = persona === k;
                 return (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onSelectPersona(k)}
-                    className={`flex flex-col justify-between rounded-[var(--radius-input)] px-3 py-2.5 text-left transition-colors duration-150 ${
-                      active
-                        ? "bg-paper-2 shadow-[0_0_0_1.5px_var(--hm-ink)]"
-                        : "border border-rule text-ink-2 hover:bg-paper-2"
-                    }`}
-                  >
-                    <span className={`text-xs leading-snug ${active ? "font-semibold text-ink" : "font-medium text-ink"}`}>
-                      {v.name}
+                  <button key={k} type="button" role="radio" aria-checked={on} aria-label={`${v.name}, thu nhập ${shortVnd(v.income)} mỗi tháng`}
+                    onClick={() => onSelectPersona(k)} className={pick(on)}>
+                    <span className={`flex items-center gap-1.5 truncate text-[13px] ${on ? "font-semibold text-ink" : "font-medium"}`}>
+                      <span aria-hidden className="hidden shrink-0 sm:inline-flex">{PERSONA_FACE[k].icon()}</span>{PERSONA_FACE[k].short}
                     </span>
-                    <span className="tnum mt-2 flex items-center justify-between gap-2 text-[11px] text-ink-3">
-                      <span>{Math.round(v.income / 1e5) / 10}tr/th</span>
-                      {defaultTag && (
-                        <span className="rounded-full bg-paper-3 px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
-                          {defaultTag}
-                        </span>
-                      )}
-                    </span>
+                    <span className="tnum mt-0.5 block text-[11px] text-ink-3">{shortVnd(v.income)}/th</span>
                   </button>
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={onEditWallet}
-              className="mt-2 flex w-full items-center justify-between gap-2 rounded-[var(--radius-input)] border border-dashed border-rule px-3 py-2 text-left text-xs font-medium text-ink hover:bg-paper-2"
-            >
-              <span>Ví của tôi · {hasWallet ? "Sửa" : "Tự nhập"}</span>
-              <span className="text-[11px] font-normal text-ink-3">Số liệu nằm trên trình duyệt này; món lưu “chờ nguội” thì máy chủ giữ</span>
-            </button>
-          </section>
+          ) : own ? (
+            <div className="grid grid-cols-[1fr_auto] items-stretch gap-2">
+              <button type="button" role="radio" aria-checked={persona === "custom"} aria-label="Ví của tôi"
+                onClick={() => onSelectPersona("custom")} className={pick(persona === "custom")}>
+                <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink"><span aria-hidden className="inline-flex"><WalletIcon /></span>Ví của tôi</span>
+                <span className="tnum mt-0.5 block text-[11px] text-ink-3">{shortVnd(own.income)}/th · lương ngày {own.payday}</span>
+              </button>
+              <button type="button" onClick={onEditWallet}
+                className="rounded-[var(--radius-input)] bg-paper-2 px-4 text-xs font-medium text-ink hover:bg-paper-3">
+                Sửa số
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-input)] bg-paper-2 px-4 py-3">
+              <p className="text-xs text-ink-2">Nhập 3 số: thu nhập, ngày lương, số dư. Chỉ lưu trên trình duyệt này.</p>
+              <button type="button" onClick={onEditWallet}
+                className="shrink-0 rounded-full bg-ink px-4 py-1.5 text-xs font-semibold text-on-ink hover:opacity-90">
+                Bắt đầu nhập
+              </button>
+            </div>
+          )}
 
           {watchlist}
 
-          {/* [02]: Bottom 2-column wallet interior */}
           {p && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {/* Left column: In-wallet balance, safe-to-spend, payday, goal & persona note */}
-              <section className="flex flex-col justify-between rounded-[var(--radius-input)] border border-rule bg-paper-2 p-4">
-                <div>
-                  <p className="text-[11px] font-medium text-ink-3">Tiền rảnh đến ngày lương</p>
-                  <p className={`tnum mt-0.5 text-2xl font-semibold tracking-tight ${(p.safe_to_spend ?? 0) > 0 ? "text-good" : "text-wait"}`}>
-                    ~{vnd(Math.max(0, p.safe_to_spend ?? 0))}
+              {/* the wallet itself: the same warm leather as the rail card */}
+              <section title={p.note || undefined}
+                className="self-start rounded-[18px] border border-[#7c5338] bg-gradient-to-br from-[#613f2b] via-[#4b2f1f] to-[#372014] p-1.5 shadow-[0_12px_28px_-14px_rgba(0,0,0,0.6)]">
+                <div className="rounded-[13px] border border-dashed border-[#e2be98]/35 p-4 text-[#e8d5c2]">
+                  <p className="text-[11px] text-[#dec4aa]/80">Tiền rảnh đến ngày lương</p>
+                  <p className={`tnum mt-0.5 text-2xl font-semibold tracking-tight ${(p.safe_to_spend ?? 0) > 0 ? "text-[#86efac]" : "text-[#fcd34d]"}`}>
+                    ≈ {vnd(Math.max(0, p.safe_to_spend ?? 0))}
                   </p>
-
-                  <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-rule pt-3 text-xs">
+                  <dl className="tnum mt-3 grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <dt className="text-ink-3">Số dư ví</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink">{vnd(p.balance)}</dd>
+                      <dt className="text-[#dec4aa]/80">Số dư ví</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-white">{vnd(p.balance)}</dd>
                     </div>
                     <div>
-                      <dt className="text-ink-3">Lương về</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink">
-                        ngày {p.payday} <span className="text-xs font-normal text-ink-3">({untilDay(p.payday)}d)</span>
+                      <dt className="text-[#dec4aa]/80">Lương về</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-white">
+                        ngày {p.payday} <span className="text-xs font-normal text-[#dec4aa]/80">({untilDay(p.payday)}d)</span>
                       </dd>
                     </div>
                   </dl>
-
-                  <div className="mt-3 border-t border-rule pt-3">
-                    <div className="flex justify-between text-xs text-ink-3">
-                      <span className="truncate font-medium text-ink-2">{p.goal.name}</span>
-                      <span className="tnum shrink-0">{Math.round((p.goal.saved / p.goal.target) * 100)}%</span>
-                    </div>
-                    <div
-                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-paper-3"
-                      role="progressbar"
-                      aria-valuenow={p.goal.saved}
-                      aria-valuemin={0}
-                      aria-valuemax={p.goal.target}
-                      aria-label={p.goal.name}
-                    >
-                      <div className="h-full rounded-full bg-ink" style={{ width: `${Math.min(100, (p.goal.saved / p.goal.target) * 100)}%` }} />
-                    </div>
-                    <p className="tnum mt-1 text-[11px] text-ink-3">
-                      {vnd(p.goal.saved)} / {vnd(p.goal.target)} · góp {vnd(p.goal.monthly)}/tháng
+                  <div className="mt-4" title={`Góp ${vnd(p.goal.monthly)}/tháng`}>
+                    <p className="tnum text-[11px] text-[#e8d5c2]">
+                      {p.goal.name}: {shortVnd(p.goal.saved)} / {shortVnd(p.goal.target)} ({goalPct}%)
                     </p>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-black/30" role="progressbar" aria-valuenow={p.goal.saved}
+                      aria-valuemin={0} aria-valuemax={p.goal.target} aria-label={p.goal.name}>
+                      <div className="h-full rounded-full bg-gradient-to-r from-[#f6d9a2] to-[#b27f37]" style={{ width: `${Math.min(100, goalPct)}%` }} />
+                    </div>
                   </div>
                 </div>
-
-                {p.note && (
-                  <p className="mt-3 border-t border-rule pt-2.5 text-[11px] leading-relaxed text-ink-3">
-                    {p.note}
-                  </p>
-                )}
               </section>
 
-              {/* Right column: Spending rules & visual envelope progress bars */}
               <section className="flex flex-col">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-ink-3">
-                    Quy tắc kiểm soát · {isCustomRule ? "Tùy chỉnh" : "Mặc định"}
-                  </p>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-ink-3">Quy tắc{isCustomRule ? " · tùy chỉnh" : ""}</p>
                   {isCustomRule && p.default_strategy && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectRule(p.default_strategy!)}
-                      className="text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink"
-                    >
+                    <button type="button" onClick={() => onSelectRule(p.default_strategy!)}
+                      className="text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink">
                       Khôi phục
                     </button>
                   )}
                 </div>
-
-                <div role="radiogroup" aria-label="Cài đặt quy tắc ví" className="flex flex-col gap-1.5">
-                  {STRATEGIES.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={strategy === s.id}
-                      onClick={() => onSelectRule(s.id)}
-                      className={`rounded-[var(--radius-input)] px-3 py-2 text-left transition-colors duration-150 ${
-                        strategy === s.id
-                          ? "bg-paper-2 font-medium shadow-[0_0_0_1.5px_var(--hm-ink)]"
-                          : "border border-rule hover:bg-paper-2"
-                      }`}
-                    >
-                      <span className="block text-xs font-semibold text-ink">{s.label}</span>
-                      <span className="mt-0.5 block text-[11px] font-normal leading-snug text-ink-3">{s.desc}</span>
-                    </button>
-                  ))}
+                <div role="radiogroup" aria-label="Cài đặt quy tắc ví" className="flex flex-col gap-1">
+                  {STRATEGIES.map(({ id }) => {
+                    const on = strategy === id;
+                    const r = RULE_FACE[id];
+                    return (
+                      <button key={id} type="button" role="radio" aria-checked={on} aria-label={r.label} onClick={() => onSelectRule(id)}
+                        className={`rounded-[var(--radius-input)] px-3 py-2 text-left transition-[background-color,box-shadow] duration-150 ${on ? "bg-raised ring-1 ring-wait/50" : "hover:bg-paper-2"}`}>
+                        <span className={`flex items-center gap-2 text-xs ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+                          <span aria-hidden className={`inline-flex ${on ? "text-ink" : "text-ink-3"}`}><r.Icon /></span>{r.label}
+                        </span>
+                        {on && <span className="mt-0.5 block text-[11px] leading-snug text-ink-3">{r.desc}</span>}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {strategy === "envelopes" && p.envelopes && (
-                  <div className="mt-2.5 rounded-[var(--radius-input)] border border-rule bg-paper-2 p-3">
+                  <div className="mt-3 border-t border-rule pt-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-medium text-ink-2">Hạn mức từng nhóm còn lại</p>
+                      <p className="text-[11px] font-medium text-ink-2">Hạn mức từng nhóm</p>
                       {Object.keys(limits).length > 0 && (
                         <button type="button" onClick={() => onLimits({})} className="text-[11px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink">
                           Về mặc định
@@ -1745,7 +1766,6 @@ function WalletModal({
                         );
                       })}
                     </ul>
-                    <p className="mt-2.5 text-[10.5px] leading-snug text-ink-3">Hạn mức bạn chỉnh lưu trên trình duyệt này và gửi kèm từng câu hỏi; máy chủ không lưu.</p>
                   </div>
                 )}
               </section>
@@ -1753,15 +1773,9 @@ function WalletModal({
           )}
         </div>
 
-        <footer className="flex items-center justify-between gap-3 border-t border-rule px-5 py-3">
-          <p className="truncate text-xs text-ink-3">
-            {p ? `${p.name} · ${STRATEGIES.find((s) => s.id === strategy)?.label}` : ""}
-          </p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded-full bg-ink px-5 py-1.5 text-sm font-medium text-on-ink transition-opacity duration-150 hover:opacity-90"
-          >
+        <footer className="flex justify-end border-t border-rule px-5 py-3">
+          <button type="button" onClick={onClose}
+            className="rounded-full bg-ink px-6 py-2 text-sm font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">
             Xong
           </button>
         </footer>
@@ -1770,29 +1784,214 @@ function WalletModal({
   );
 }
 
-function Empty({ examples, onPick, disabled }: { examples: string[]; onPick: (t: string) => void; disabled: boolean }) {
+// ---------- the first screen (02/12): ① a sample wallet or quick "my numbers", ② one tap on a scenario; neither required ----------
+
+const PERSONA_FACE: Record<string, { icon: () => ReactNode; short: string }> = {
+  sinhvien: { icon: CapIcon, short: "Sinh viên" },
+  nhanvien: { icon: BriefcaseIcon, short: "Mới đi làm" },
+  giadinh: { icon: HomeIcon, short: "Gia đình trẻ" },
+};
+// each names a product the catalogue knows, so the bot answers at once instead of asking back; the link is never shown
+const SCENARIOS: { title: string; what: string; tag?: AgentId; send: string }[] = [
+  { title: "Kiểm tra giá & review iPhone 15 128GB", what: "So giá nhiều nơi, lọc review ảo, chọn nơi mua đáng tin",
+    tag: "advisor", send: "iphone 15 128gb có nên mua không?" },
+  { title: "Soi link shop này có uy tín không?", what: "Dán link một tin bán: bot kiểm người bán, giá thật và dấu hiệu lừa",
+    tag: "advisor", send: "https://tiki.vn/tai-nghe-bluetooth-true-wireless-sony-wf-1000xm5-hang-chinh-hang-p271312499.html" },
+  { title: "Mua trả góp Sony WH-1000XM5 lúc này có ổn không?", what: "Tính trả góp với ví bạn đang chọn ở bước ①",
+    tag: "finance", send: "sony wh-1000xm5 trả góp 6 tháng lúc này có ổn không?" },
+];
+const FREE_CHIPS = [
+  { label: "Dưới 1tr", value: 800_000 }, { label: "1–3tr", value: 2_000_000 },
+  { label: "3–5tr", value: 4_000_000 }, { label: "5–10tr", value: 7_500_000 },
+];
+const PAYDAY_CHIPS = [1, 5, 10, 25];
+// the 3 rules @taichinh already knows (STRATEGIES), named as a wish
+const PRIORITY_CHIPS: { label: string; id: StrategyId }[] = [
+  { label: "Ưu tiên giữ tiết kiệm", id: "80_20" }, { label: "Cân bằng", id: "50_30_20" },
+  { label: "Đang thắt chặt chi tiêu", id: "envelopes" },
+];
+
+const shortVnd = (x: number) =>
+  x >= 1_000_000 ? `${(x / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}tr` : `${Math.round(x / 1000)}k`;
+
+/** A whole wallet from 3 taps: the engine's own preview says what "tiền rảnh" the numbers give (balance minus this
+ * month's saving and the buffer to payday), so one more preview lands it on the amount the user picked. */
+async function quickWallet(free: number, payday: number, strategy: StrategyId, baseIncome: number) {
+  // ponytail: income is not asked; a sample salary (at least 1.5x the free money) only scales the envelopes and pay-later room
+  const income = Math.max(baseIncome, Math.round((free * 1.5) / 100_000) * 100_000);
+  const g = defaultGoal(String(income));
+  const make = (balance: number): WalletForm => ({
+    name: "Ví của tôi", income, payday, balance: Math.min(MAX_MONEY, Math.max(0, Math.round(balance))), bills: [], bnpl_due: 0,
+    goal: { name: g.goalName, target: Number(g.target), saved: 0, monthly: Number(g.monthly) },
+    wants_spent: 0, default_strategy: strategy,
+  });
+  const first = await previewWallet(make(free));
+  if (!first.persona) return { status: first.status };
+  const w = make(2 * free - (first.persona.safe_to_spend ?? free));
+  const second = await previewWallet(w);
+  return second.persona ? { w, view: second.persona, status: second.status } : { status: second.status };
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <div className="msg-in flex flex-col gap-6 pt-2 md:pt-10">
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${on ? "border-accent bg-accent-soft text-ink" : "border-rule bg-surface text-ink-2 hover:bg-paper-2 hover:text-ink"}`}>
+      {children}
+    </button>
+  );
+}
+
+function QuickWallet({ baseIncome, onApply, onMore }: {
+  baseIncome: number; onApply: (w: WalletForm, view: Persona) => void; onMore: () => void;
+}) {
+  const [free, setFree] = useState<number | null>(null);
+  const [exact, setExact] = useState("");
+  const [payday, setPayday] = useState(10);
+  const [rule, setRule] = useState<StrategyId>("80_20");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const typed = exact.replace(/\D/g, "");
+  const amount = typed ? Number(typed) : free;
+  const ready = amount !== null && amount > 0 && amount <= MAX_MONEY;
+
+  async function apply() {
+    if (!ready || saving) return;
+    setSaving(true);
+    const r = await quickWallet(amount, payday, rule, baseIncome);
+    setSaving(false);
+    if ("w" in r && r.w && r.view) onApply(r.w, r.view);
+    else setMsg(r.status === 422 ? "Số này chưa hợp lệ, bạn chọn lại nhé." : WALLET_UNSUPPORTED);
+  }
+
+  return (
+    <div className="msg-in mt-3 flex flex-col gap-3 rounded-[var(--radius-card)] border border-rule bg-surface p-3 md:p-4">
       <div>
-        <h1 className="text-[clamp(1.6rem,3vw+0.8rem,2.25rem)] font-semibold leading-tight tracking-[-0.025em]">Bạn đang định mua gì? Cứ đưa cả nhóm xem trước đã.</h1>
-        <p className="mt-2 max-w-xl text-ink-2">
-          Trợ lý Mua sắm sẽ so giá ở nhiều nơi, lọc bớt review ảo và tìm shop uy tín cho bạn. Còn trợ lý Tài chính sẽ kiểm tra xem ngân sách tháng này của bạn có đủ để chi món đó không.
+        <p className="mb-1.5 text-xs font-medium text-ink-2">Tiền rảnh đến ngày lương</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {FREE_CHIPS.map((c) => (
+            <Chip key={c.label} on={!typed && free === c.value} onClick={() => { setFree(c.value); setExact(""); setMsg(""); }}>{c.label}</Chip>
+          ))}
+          <input inputMode="numeric" aria-label="Số tiền rảnh chính xác" placeholder="hoặc gõ số, vd 2500000"
+            value={exact} onChange={(e) => { setExact(e.target.value); setMsg(""); }}
+            className="tnum w-40 rounded-full border border-rule bg-paper px-3 py-1.5 text-xs text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none" />
+        </div>
+        {typed && <p className="tnum mt-1 text-[11px] text-ink-3">= {vnd(Number(typed))}</p>}
+      </div>
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-ink-2">Ngày nhận lương</p>
+        <div className="flex flex-wrap gap-1.5">
+          {PAYDAY_CHIPS.map((d) => <Chip key={d} on={payday === d} onClick={() => setPayday(d)}>Ngày {d}</Chip>)}
+        </div>
+      </div>
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-ink-2">Ưu tiên ví lúc này</p>
+        <div className="flex flex-wrap gap-1.5">
+          {PRIORITY_CHIPS.map((c) => <Chip key={c.id} on={rule === c.id} onClick={() => setRule(c.id)}>{c.label}</Chip>)}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={apply} disabled={!ready || saving}
+          className="rounded-full bg-ink px-4 py-2 text-xs font-semibold text-paper transition-opacity duration-150 disabled:opacity-40">
+          {saving ? "Đang tính…" : "Áp dụng ví này"}
+        </button>
+        <button type="button" onClick={onMore} className="text-xs text-ink-3 underline-offset-2 hover:text-ink hover:underline">
+          Nhập chi tiết hơn (lương, hóa đơn, mục tiêu)
+        </button>
+      </div>
+      {msg && <p role="alert" className="text-xs text-bad">{msg}</p>}
+      <p className="text-[11px] text-ink-3">Chỉ lưu trong trình duyệt này, gửi kèm từng câu hỏi để tính, máy chủ không giữ.</p>
+    </div>
+  );
+}
+
+function Empty({ personas, persona, onPersona, onWallet, onMoreWallet, onPick, disabled }: {
+  personas: Record<string, Persona>; persona: string; onPersona: (k: string) => void;
+  onWallet: (w: WalletForm, view: Persona) => void; onMoreWallet: () => void; onPick: (t: string) => void; disabled: boolean;
+}) {
+  const samples = Object.keys(PERSONA_FACE).filter((k) => personas[k]);
+  const own = personas.custom; // "Ví của tôi" once saved: a 4th wallet next to the samples
+  const keys = own ? [...samples, "custom"] : samples;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="msg-in flex flex-col gap-5 pt-1 md:gap-7 md:pt-8">
+      <div>
+        <h1 className="text-[clamp(1.45rem,3vw+0.7rem,2.25rem)] font-semibold leading-tight tracking-[-0.025em]">Bạn đang định mua gì? Cứ đưa cả nhóm xem trước đã.</h1>
+        <p className="mt-2 max-w-xl text-sm text-ink-2 md:text-base">
+          Trợ lý Mua sắm so giá, lọc review ảo và chọn shop uy tín. Trợ lý Tài chính kiểm món đó với ví bạn chọn ngay dưới đây.
         </p>
       </div>
-      <div>
-        <p className="mb-2 text-xs font-medium text-ink-3">Thử hỏi</p>
-        <ul className="divide-y divide-rule overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
-          {examples.map((e) => (
-            <li key={e}>
-              <button disabled={disabled} onClick={() => onPick(e)}
-                className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors duration-150 hover:bg-paper-2 disabled:opacity-50">
-                <span className="min-w-0 truncate"><MentionText text={e} /></span>
-                <span className="shrink-0 text-ink-3 transition-transform duration-150 group-hover:translate-x-0.5"><ArrowIcon /></span>
+
+      <section aria-labelledby="step-wallet">
+        <div className="mb-2 flex items-baseline justify-between gap-3">
+          <p id="step-wallet" className="text-xs font-medium text-ink-2">
+            ① Chọn ví <span className="font-normal text-ink-3">(ví mẫu, không cần nhập gì · đổi lúc nào cũng được)</span>
+          </p>
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+            className="shrink-0 text-xs font-medium text-accent hover:underline">
+            {own ? "Đổi số của tôi" : "Dùng số của tôi"} →
+          </button>
+        </div>
+        {/* phones: the wallets scroll sideways (snap), so step ② stays near the top */}
+        <div className={`-mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-3 pt-2 sm:mx-0 sm:grid sm:overflow-visible sm:px-0 ${own ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          {keys.map((k) => {
+            const p = personas[k];
+            const on = persona === k;
+            const face = PERSONA_FACE[k] ?? { icon: WalletIcon, short: "Ví của tôi" };
+            return (
+              <button key={k} type="button" aria-pressed={on} disabled={disabled} onClick={() => onPersona(k)} title={p.name}
+                className={`group relative w-[46%] shrink-0 snap-start text-left transition-[transform,opacity] duration-200 disabled:opacity-50 sm:w-auto ${on ? "-translate-y-1" : "opacity-75 hover:-translate-y-0.5 hover:opacity-100"}`}>
+                {/* the same stitched leather wallet as the rail, smaller */}
+                <span className={`relative block rounded-[16px] rounded-tl-[10px] border bg-gradient-to-br from-[#613f2b] via-[#4b2f1f] to-[#372014] p-1 transition-shadow duration-200 ${on ? "border-[#e2be98] shadow-[0_14px_28px_-12px_rgba(0,0,0,0.7)] ring-2 ring-accent/70" : "border-[#7c5338] shadow-[0_8px_18px_-12px_rgba(0,0,0,0.55)]"}`}>
+                  <span className="block rounded-[12px] border border-dashed border-[#e2be98]/35 px-2.5 py-2 pr-6 md:px-3 md:py-2.5">
+                    <span className="flex items-center gap-1.5 truncate text-[13px] font-semibold text-[#fbf5ee] md:text-sm">
+                      <span aria-hidden className="inline-flex shrink-0">{face.icon()}</span>{face.short}
+                    </span>
+                    <span className="tnum mt-1 block truncate text-[13px] font-semibold text-white md:text-sm">{vnd(p.balance)}</span>
+                    <span className={`tnum block truncate text-[11px] font-medium md:text-xs ${(p.safe_to_spend ?? 0) > 0 ? "text-[#86efac]" : "text-[#fcd34d]"}`}>
+                      {(p.safe_to_spend ?? 0) > 0 ? `rảnh ≈ ${shortVnd(p.safe_to_spend ?? 0)}` : "hết tiền rảnh"}
+                    </span>
+                    <span className="tnum block truncate text-[11px] text-[#dec4aa]/80">lương ngày {p.payday}</span>
+                  </span>
+                  {/* brass snap; a tick on the one in use */}
+                  <span aria-hidden className={`absolute right-1.5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-[10px] font-bold ring-1 ring-[#2a170e]/70 ${on ? "bg-accent text-white" : "bg-gradient-to-br from-[#f6d9a2] to-[#b27f37]"}`}>
+                    {on ? "✓" : ""}
+                  </span>
+                </span>
               </button>
-            </li>
-          ))}
+            );
+          })}
+        </div>
+        {open && (
+          <QuickWallet baseIncome={personas.nhanvien?.income ?? 10_000_000} onMore={onMoreWallet}
+            onApply={(w, view) => { onWallet(w, view); setOpen(false); }} />
+        )}
+      </section>
+
+      <section aria-labelledby="step-try">
+        <p id="step-try" className="mb-2 text-xs font-medium text-ink-2">
+          ② Thử một tình huống <span className="font-normal text-ink-3">(1 chạm là chạy, hoặc tự gõ ở ô bên dưới)</span>
+        </p>
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
+          {SCENARIOS.map((sc) => {
+            const agent = AGENTS[sc.tag ?? "advisor"];
+            return (
+              <li key={sc.title} className="flex">
+                <button type="button" disabled={disabled} onClick={() => onPick(sc.send)}
+                  className="group flex w-full items-center gap-3 rounded-[var(--radius-card)] border border-rule bg-surface p-3 text-left transition-colors duration-150 hover:border-ink-3 hover:bg-paper-2 disabled:opacity-50 sm:flex-col sm:items-start sm:p-4">
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${agent.soft} ${agent.tone}`}><agent.Icon /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold leading-snug text-ink">{sc.title}</span>
+                    <span className="mt-1 block text-xs text-ink-3">
+                      <span className={`${agent.tone} font-medium`}>{agent.tag} </span>{sc.what}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-ink-3 transition-transform duration-150 group-hover:translate-x-0.5 sm:mt-auto"><ArrowIcon /></span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
-      </div>
+      </section>
     </div>
   );
 }
@@ -1803,12 +2002,18 @@ function Message({
   onSaveWatchlist,
   watchlistQueries,
   disabled,
+  bought,
+  onBought,
+  onUndoBought,
 }: {
   m: Msg;
   onPick: (t: string) => void;
   onSaveWatchlist: (f: Finance) => void;
   watchlistQueries: string[];
   disabled: boolean;
+  bought: Purchase[];
+  onBought: (b: Buy, opt: PayOption) => void;
+  onUndoBought: (b: Buy) => void;
 }) {
   if (m.agent === "user") {
     return (
@@ -1819,16 +2024,12 @@ function Message({
   }
   const a = AGENTS[m.agent];
   return (
-    <div
-      className={`msg-in flex gap-3 rounded-[var(--radius-card)] border px-3.5 py-3 ${
-        m.agent === "finance" ? "border-finance/15 bg-finance-soft/45" : "border-advisor/15 bg-advisor-soft/35"
-      }`}
-    >
+    // no frame around a bot turn (03/12: boxes in boxes); only the result cards below keep one
+    <div className="msg-in flex gap-3">
       <Avatar agent={m.agent} />
       <div className="min-w-0 flex-1">
         <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs">
           <span className="font-semibold text-ink">{a.name}</span>
-          <span className="text-ink-3">{a.role}</span>
           {m.private && <span className="flex items-center gap-1 text-finance"><LockIcon /> chỉ mình bạn thấy</span>}
         </p>
         {m.headline ? (
@@ -1858,7 +2059,11 @@ function Message({
             ))}
           </div>
         )}
-        {m.card && <DecisionCard c={m.card} />}
+        {m.card && <DecisionCard c={m.card} onBuy={() => onPick("Chốt mua")} disabled={disabled} />}
+        {m.buy && (
+          <BuyCard b={m.buy} purchase={bought.find((x) => x.key === buyKey(m.buy!))} disabled={disabled}
+            onBought={(opt) => onBought(m.buy!, opt)} onUndo={() => onUndoBought(m.buy!)} onWait={() => onPick("Lưu chờ nguội")} />
+        )}
         {m.finance && (
           <FinancePanel
             f={m.finance}
@@ -1876,6 +2081,82 @@ function Message({
         {m.listings && m.listings.length > 0 && <ListingsBox listings={m.listings} />}
       </div>
     </div>
+  );
+}
+
+/** "Chốt mua" (03/12): where and how to buy, at most 2 checks before paying, one wallet line. Nothing is ordered here;
+ * "Đã mua · trừ vào ví" is the user's own confirmation, with an undo. */
+function BuyCard({ b, purchase, disabled, onBought, onUndo, onWait }: {
+  b: Buy; purchase?: Purchase; disabled: boolean; onBought: (opt: PayOption) => void; onUndo: () => void; onWait: () => void;
+}) {
+  const [chosen, setChosen] = useState(b.chosen);
+  const opt = b.options[chosen] ?? b.options[0];
+  return (
+    <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
+      <header className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule px-5 py-3 ${PILL.good.head}`}>
+        <p className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${PILL.good.pill}`}>
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${PILL.good.dot}`} />Sẵn sàng mua
+        </p>
+        <p className="ml-auto max-w-full truncate text-xs text-ink-3">{b.name}</p>
+      </header>
+      <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
+        <div className="min-w-0">
+          <p className="text-xs text-ink-3">Mua ở</p>
+          <p className="truncate font-semibold">{b.seller}</p>
+          {b.price_is_reference && <p className="text-xs text-wait">giá thấy qua trang so sánh, cần xác nhận</p>}
+        </div>
+        <div className="text-right">
+          <p className="tnum text-2xl font-semibold tracking-tight">{vnd(b.price)}</p>
+          {b.url && <a href={b.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">{b.price_is_reference ? `Tìm trên ${b.seller}` : "Mở trang bán"} <span aria-hidden>↗</span></a>}
+        </div>
+      </div>
+      <div className="px-5 pb-4">
+        <p className="mb-1.5 text-xs font-medium text-ink-3">Cách trả</p>
+        <div role="radiogroup" aria-label="Cách trả" className="grid grid-cols-2 gap-2">
+          {b.options.map((o, i) => (
+            <button key={o.key} type="button" role="radio" aria-checked={i === chosen} disabled={!!purchase} onClick={() => setChosen(i)}
+              className={`rounded-[var(--radius-input)] px-3 py-2 text-left transition-[background-color,box-shadow] duration-150 disabled:cursor-default ${i === chosen ? "bg-raised ring-1 ring-wait/50" : "bg-paper-2 hover:bg-paper-3"}`}>
+              <span className="block text-xs font-semibold text-ink">{o.label}</span>
+              <span className="tnum mt-0.5 block text-[11px] text-ink-3">{o.line}</span>
+            </button>
+          ))}
+        </div>
+        {b.todo.length > 0 && (
+          <>
+            <p className="mb-1.5 mt-4 text-xs font-medium text-ink-3">Trước khi trả tiền</p>
+            <ul className="flex flex-col gap-1.5 text-sm text-ink-2">
+              {b.todo.map((t) => <li key={t} className="flex gap-2"><span className="mt-0.5 shrink-0 text-ink-3" aria-hidden><CheckIcon /></span>{t}</li>)}
+            </ul>
+          </>
+        )}
+        {opt.wallet && (
+          <p className="mt-4 flex gap-2 text-sm text-ink-2">
+            <span className="mt-0.5 shrink-0 text-finance" aria-hidden><LockIcon /></span><span>{opt.wallet}</span>
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-rule px-5 py-3">
+        {purchase ? (
+          <>
+            <p className="tnum text-sm font-medium text-good">Đã trừ vào ví ✓ · {purchase.pay_now ? `${vnd(purchase.pay_now)} hôm nay` : `${vnd(purchase.bnpl)} đến hạn trước ngày lương`}</p>
+            <button type="button" onClick={onUndo} className="text-xs text-ink-3 underline decoration-rule underline-offset-4 hover:text-ink">Hoàn tác</button>
+          </>
+        ) : (
+          <>
+            <button type="button" disabled={disabled} onClick={() => onBought(opt)}
+              className="rounded-full bg-ink px-3.5 py-1.5 text-sm font-medium text-on-ink transition-opacity duration-150 hover:opacity-90 disabled:opacity-50">
+              Đã mua · trừ vào ví
+            </button>
+            {opt.wallet && (
+              <button type="button" disabled={disabled} onClick={onWait}
+                className="rounded-full border border-ink-3/60 px-3.5 py-1.5 text-sm font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2 disabled:opacity-50">
+                Lưu chờ nguội thay vì mua
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -1987,8 +2268,8 @@ function AlternativesBox({
   );
 }
 
-function DecisionCard({ c }: { c: Card }) {
-  const tone = VERDICT_TONE[c.final_verdict] ?? VERDICT_TONE.CHUA_DU_DU_LIEU;
+function DecisionCard({ c, onBuy, disabled }: { c: Card; onBuy: () => void; disabled: boolean }) {
+  const tone = VERDICT_PILL[c.final_verdict] ?? PILL.none;
   const rv = c.reviews;
   const labels = rv.labels ?? {};
   const total = (labels.TRUSTED_INFORMATIVE ?? 0) + (labels.LOW_INFO ?? 0) + (labels.SUSPICIOUS ?? 0);
@@ -2011,22 +2292,24 @@ function DecisionCard({ c }: { c: Card }) {
   ].filter(Boolean).join(" · ");
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
-      <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
-        <p className={`text-lg font-semibold tracking-tight ${tone.fg}`}>{c.final_verdict_vi}</p>
+      <header className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule px-5 py-3 ${tone.head}`}>
+        <p className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${tone.pill}`}>
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />{c.final_verdict_vi}
+        </p>
         <p className="text-xs text-ink-2">{noData ? "không đủ dữ liệu để chấm độ tin cậy" : `độ tin cậy ${c.confidence}`}</p>
         <p className="ml-auto max-w-full truncate text-xs text-ink-3">{c.display ?? c.query}</p>
       </header>
 
       {/* one line of why: the first missing piece, else the first reason; the full list is under "Chi tiết" */}
       {missing.length > 0 ? (
-        <p className="flex gap-2 border-b border-rule bg-wait-soft/40 px-4 py-2.5 text-sm text-ink-2">
+        <p className="flex gap-2 px-5 pt-3 text-sm text-ink-2">
           <span className="text-wait" aria-hidden><AlertIcon /></span>
           <span>Còn thiếu: {missing[0]}{missing.length > 1 && <span className="text-ink-3"> (và {missing.length - 1} điều khác)</span>}</span>
         </p>
       ) : null}
 
       {c.best && (
-        <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-4">
+        <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
           <div className="min-w-0">
             <p className="text-xs text-ink-3">{c.final_verdict === "MUA_NGAY" ? "Nơi nên mua" : "Nơi bot chọn · đáng tin nhất"}</p>
             <p className="truncate font-semibold">{c.best.seller}</p>
@@ -2034,18 +2317,25 @@ function DecisionCard({ c }: { c: Card }) {
           </div>
           <div className="text-right">
             <p className="tnum text-2xl font-semibold tracking-tight">{vnd(c.best.price)}</p>
-            {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">{c.best.price_is_reference ? `Tìm trên ${c.best.seller}` : "Mở trang bán"} <span aria-hidden>↗</span></a>}
+            <div className="mt-1 flex flex-wrap justify-end gap-1.5">
+              {c.best.url && <a href={c.best.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-ink-3/60 px-2.5 py-1 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink hover:bg-paper-2">{c.best.price_is_reference ? `Tìm trên ${c.best.seller}` : "Mở trang bán"} <span aria-hidden>↗</span></a>}
+              {/* the user decides (03/12): no more advice after this, a ready-to-buy card */}
+              <button type="button" onClick={onBuy} disabled={disabled}
+                className="whitespace-nowrap rounded-full bg-ink px-3 py-1 text-xs font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90 disabled:opacity-50">
+                Chốt mua
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {missing.length === 0 && topReasons.length > 0 && (
-        <p className="border-t border-rule px-4 py-2.5 text-sm text-ink-2">{topReasons[0]}</p>
+        <p className="border-t border-rule px-5 py-2.5 text-sm text-ink-2">{topReasons[0]}</p>
       )}
       <Disclosure title={`Chi tiết${stats ? ` · ${stats}` : ""}`}>
-      <div className="-mx-4 -mb-4">
+      <div className="-mx-5 -mb-5">
       {missing.length > 0 && (
-        <div className="border-t border-rule px-4 py-3 text-sm text-ink-2">
+        <div className="border-t border-rule px-5 py-3 text-sm text-ink-2">
           <p className="text-xs font-medium text-ink">Bot chưa kết luận chắc vì còn thiếu:</p>
           <ul className="mt-1 flex flex-col gap-0.5">
             {missing.map((m) => <li key={m} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-wait" />{m}</li>)}
@@ -2222,7 +2512,7 @@ function Sources({ coverage, at, inline = false }: { coverage: Card["coverage"];
   const read = entries.filter(([, v]) => (v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0);
   const none = entries.filter(([, v]) => !((v.status === "ok" || v.status === "stale") && (v.n ?? 0) > 0)).map(([k]) => SOURCE_VI[k] ?? k);
   return (
-    <p className={`tnum text-xs text-ink-3 ${inline ? "mb-3" : "border-b border-rule px-4 py-2"}`}>
+    <p className={`tnum text-xs text-ink-3 ${inline ? "mb-3" : "border-b border-rule px-5 py-2"}`}>
       Đã quét {read.map(([k, v]) => `${SOURCE_VI[k] ?? k} ${v.n ?? 0}${v.status === "stale" && v.stale_from ? ` (bản lúc ${when(v.stale_from)})` : ""}`).join(" · ") || "chưa nguồn nào"}
       {none.length > 0 && <> · chưa có tin từ {none.join(", ")}</>}
       {at && <> · dữ liệu lúc {when(at)}</>}
@@ -2282,7 +2572,7 @@ function EvidenceTrail({ steps, sources }: { steps: Step[]; sources?: ReactNode 
 
 function FinanceCheckRow({ c }: { c: Check }) {
   return (
-    <li className="flex gap-3 px-4 py-2.5">
+    <li className="flex gap-3 px-5 py-2.5">
       <span className={`mt-0.5 shrink-0 ${c.ok ? "text-good" : "text-wait"}`} aria-label={c.ok ? "đạt" : "cần cân nhắc"}>
         {c.ok ? <CheckIcon /> : <AlertIcon />}
       </span>
@@ -2314,9 +2604,11 @@ function FinancePanel({
   onPick: (t: string) => void;
   disabled: boolean;
 }) {
-  const tone = VERDICT_TONE[f.verdict] ?? VERDICT_TONE.CAN_NHAC;
+  const tone = VERDICT_PILL[f.verdict] ?? PILL.wait;
   const canWatchlist = Boolean(f.item_query && (f.verdict !== "MUA_DUOC" || (f.cooling_days ?? 0) > 0));
   const failing = f.checks.filter((c) => !c.ok);
+  // "· ảnh hưởng mục tiêu tiết kiệm" (03/12); the cooling-off check is the verdict and the save button already
+  const affected = failing.slice(1).filter((c) => c.key !== "impulse");
   const safe = Math.max(0, f.safe_to_spend ?? 0);
   // one line of why (Khoa 02/12): free cash short of what leaves today, else the first check that failed
   const why = failing[0]?.key === "safe_to_spend" && (f.pay_now ?? 0) > safe
@@ -2329,29 +2621,31 @@ function FinancePanel({
   const ordered = [...failing, ...f.checks.filter((c) => c.ok)];
   return (
     <article className="mt-3 overflow-hidden rounded-[var(--radius-card)] border border-rule bg-surface">
-      <header className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 ${tone.bg}`}>
-        <p className={`text-lg font-semibold tracking-tight ${tone.fg}`}>{f.verdict_vi}</p>
+      <header className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule px-5 py-3 ${tone.head}`}>
+        <p className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${tone.pill}`}>
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />{f.verdict_vi}
+        </p>
         <p className="tnum text-xs text-ink-2">món {vnd(f.price)}</p>
         <p className="ml-auto max-w-full truncate text-xs text-ink-3">
-          {f.strategy_vi ? `${f.strategy_vi} · ` : ""}{f.persona}
+          {f.strategy_vi ? `${f.strategy_vi} · ` : ""}{shortName(f.persona)}
         </p>
       </header>
-      <p className="flex gap-2 px-4 py-2.5 text-sm text-ink-2">
+      <p className="flex gap-2 px-5 py-2.5 text-sm text-ink-2">
         <span className={failing.length ? "text-wait" : "text-good"} aria-hidden>{failing.length ? <AlertIcon /> : <CheckIcon />}</span>
         <span>
           {f.plan && <span className="block font-medium text-ink">{f.plan.method} {f.plan.months} tháng: khoảng {f.plan.per_month}/tháng · phí {f.plan.fee_total}</span>}
           {why}
-          {failing.length > 1 && (
-            <span className="text-ink-3"> · cũng chưa đạt: {failing.slice(1).map((c) => CHECK_SHORT[c.key] ?? c.key).join(", ")}</span>
+          {affected.length > 0 && (
+            <span className="text-ink-3"> · ảnh hưởng {affected.map((c) => CHECK_SHORT[c.key] ?? c.key).join(", ")}</span>
           )}
         </span>
       </p>
       <Disclosure title={`Xem ${f.checks.length} phép kiểm${failing.length ? ` · ${failing.length} cần cân nhắc` : ""}${f.actions.length ? " · nên làm" : ""}`}>
-        <ul className="-mx-4 divide-y divide-rule border-t border-rule">
+        <ul className="-mx-5 divide-y divide-rule border-t border-rule">
           {ordered.map((c) => <FinanceCheckRow key={c.key} c={c} />)}
         </ul>
         {f.actions.length > 0 && (
-          <div className="-mx-4 -mb-4 border-t border-rule px-4 py-3">
+          <div className="-mx-5 -mb-5 border-t border-rule px-5 py-3">
             <p className="mb-1.5 text-xs font-medium text-ink">Nên làm</p>
             <ul className="flex flex-col gap-1 text-sm text-ink-2">{f.actions.map((a) => <li key={a} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-finance" />{a}</li>)}</ul>
           </div>
@@ -2360,7 +2654,7 @@ function FinancePanel({
       {/* what to do next, where the eye ends up after reading the panel (02/12: the save button was an 11px pill
           next to "Nên làm" and "Tìm mẫu rẻ hơn" sat under the input) */}
       {(canWatchlist || f.verdict !== "MUA_DUOC") && (
-        <div className="flex flex-wrap gap-2 border-t border-rule px-4 py-3">
+        <div className="flex flex-wrap gap-2 border-t border-rule px-5 py-3">
           {canWatchlist && (
             <button
               type="button"
@@ -2520,11 +2814,11 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
 function Disclosure({ title, defaultOpen = false, children }: { title: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
     <details className="group border-t border-rule" open={defaultOpen}>
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium transition-colors duration-150 hover:bg-paper-2">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-sm font-medium transition-colors duration-150 hover:bg-paper-2">
         <span className="min-w-0 truncate">{title}</span>
         <span className="shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-90"><ArrowIcon /></span>
       </summary>
-      <div className="px-4 pb-4">{children}</div>
+      <div className="px-5 pb-5">{children}</div>
     </details>
   );
 }
@@ -2568,6 +2862,13 @@ function untilDay(dom: number) {
 const svg = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 function BagIcon() { return <svg {...svg}><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8a3 3 0 0 1 6 0" /></svg>; }
 function WalletIcon() { return <svg {...svg}><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H18v3" /><path d="M4 7.5V17a1.5 1.5 0 0 0 1.5 1.5H20V9H5.5A1.5 1.5 0 0 1 4 7.5Z" /><circle cx="16" cy="13.75" r="1" fill="currentColor" /></svg>; }
+const thin = { ...svg, strokeWidth: 1.5 };
+function CapIcon() { return <svg {...thin}><path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z" /><path d="M22 10v6" /><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></svg>; }
+function BriefcaseIcon() { return <svg {...thin}><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /><rect width="20" height="14" x="2" y="6" rx="2" /></svg>; }
+function HomeIcon() { return <svg {...thin}><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>; }
+function ShieldIcon() { return <svg {...thin}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></svg>; }
+function ScaleIcon() { return <svg {...thin}><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="M7 21h10" /><path d="M12 3v18" /><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg>; }
+function SlidersIcon() { return <svg {...thin}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></svg>; }
 function LockIcon() { return <svg {...svg} width={12} height={12}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>; }
 function CheckIcon() { return <svg {...svg}><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>; }
 function AlertIcon() { return <svg {...svg}><path d="M12 8v5" /><circle cx="12" cy="16.5" r="0.6" fill="currentColor" /><path d="M10.3 4.3 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0Z" /></svg>; }
@@ -2575,10 +2876,7 @@ function ArrowIcon() { return <svg {...svg}><path d="M9 6l6 6-6 6" /></svg>; }
 function SendIcon() { return <svg {...svg}><path d="M5 12h13" /><path d="m13 6 6 6-6 6" /></svg>; }
 function Mark() {
   return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-ink text-on-ink" aria-hidden>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
-        <circle cx="8" cy="9" r="2.5" /><circle cx="16" cy="9" r="2.5" /><circle cx="12" cy="16" r="2.5" stroke="var(--hm-accent)" />
-      </svg>
-    </span>
+    // Veribuy (Verify + Buy): a bag with a check; public/logo.png is new_logo.png at 256px
+    <Image src="/logo.png" alt="" width={36} height={36} priority className="h-9 w-9 shrink-0 rounded-[10px]" aria-hidden />
   );
 }

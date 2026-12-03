@@ -150,6 +150,7 @@ def chat(monkeypatch):
     def say(message):
         return c.post("/api/chat", json={"session_id": sid, "message": message}).json()["messages"]
     say.state = lambda: Brief.load(api.SESSIONS[sid].get("brief"))
+    say.sid = sid
     return say
 
 
@@ -362,3 +363,30 @@ def test_no_single_unit_on_sale_says_so_with_the_unit_price(chat):
     api.SESSIONS[next(iter(api.SESSIONS))]["brief"] = s.dump()
     out = chat("1 chai")[0]
     assert "bán lẻ" in out["headline"] and "10.000đ/chai" in out["text"] and out["alternatives"][0]["unit_price"] == 10_000
+
+
+def test_nothing_pricier_then_a_budget_searches_the_kind(chat, monkeypatch):
+    """3200, 02/12: AirPods Pro 2 card, "cái đắt hơn thì sao" found nothing above it, then "tầm 5 triệu" showed the
+    same 6.190.000đ card again (the brief still named the one model) and the reply asked about "dung tích"."""
+    ROWS["tai nghe"] = [_row("Tai nghe không dây Sony WF-1000XM5", 4_990_000),
+                        _row("Tai nghe không dây Bose QC Earbuds II", 4_500_000)]
+    monkeypatch.setattr(llm, "product_type", lambda name: "tai nghe không dây")
+    chat("airpods pro 2")
+    api.SESSIONS[chat.sid]["brief"]["search_query"] = "airpods pro 2"
+    out = chat("có cái nào mắc hơn không")
+    assert out[0]["kind"] == "type_results" and "dung tích" not in out[0]["text"] and "tầm giá" in out[0]["text"]
+    out = chat("tầm 5 triệu")
+    alts = _alts(out)
+    assert not any(m.get("card") for m in out) and alts
+    assert all(3_000_000 <= a["price"] <= 6_000_000 for a in alts)
+    ROWS["tai nghe"] = [_row("Tai nghe không dây GT280 Bluetooth 5.4", 131_000)]  # only far cheaper ones on sale
+    out = chat("tầm 4 triệu")
+    assert not _alts(out) and "tầm giá" in out[0]["text"], out[0]["text"]
+
+
+@pytest.mark.parametrize("said,lo,hi", [("tầm 5 triệu", 3_000_000, 6_000_000), ("từ 1 đến 2 triệu", 1_000_000, 2_000_000),
+                                        ("dưới 300 nghìn", 90_000, 300_000)])
+def test_rules_read_the_whole_money_word(said, lo, hi):
+    """"tầm 5 triệu" was cut to "tam 5 tr" and "đến" read as "đ": the rule budget never matched the message."""
+    b = Brief(stage="results_shown")
+    assert brief.apply(b, brief.rule_patch(said)[0], said, None) == ["budget"] and (b.budget.lo, b.budget.hi) == (lo, hi)

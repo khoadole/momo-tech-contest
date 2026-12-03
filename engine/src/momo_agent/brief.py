@@ -63,7 +63,7 @@ class Brief:
 
 # ---------- money ----------
 
-UNIT = r"(k|nghin|ngan|tr|trieu|cu|d|vnd|dong)"
+UNIT = r"((?:trieu|tr|nghin|ngan|dong|vnd|cu|k|d)(?![a-z]))"  # a whole word: "5 triệu" is not "5 tr", "đến" is no "đ"
 NUM = r"(\d+(?:[.,]\d+)*)"
 RANGE = re.compile(rf"(?:tu\s*)?{NUM}\s*{UNIT}?\s*(?:den|toi|-|~)\s*{NUM}\s*{UNIT}?")
 MAX_WORDS = re.compile(r"\b(duoi|toi da|khong qua|dung qua|chang qua|khong vuot|khong hon|it hon|re hon|max|<=?)\s*$")

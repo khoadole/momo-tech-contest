@@ -63,6 +63,14 @@ def _profile(w: WalletIn) -> finance.Profile:
     return finance.profile_from_wallet(d)
 
 
+class PurchaseIn(BaseModel):
+    """A purchase the user confirmed on a "Sẵn sàng mua" card (03/12); kept in the browser, never stored here."""
+    price: int = Money
+    pay_now: int = Money
+    bnpl: int = Money
+    category: str | None = Field(None, max_length=20)
+
+
 class ChatIn(BaseModel):
     session_id: str
     message: str
@@ -72,6 +80,7 @@ class ChatIn(BaseModel):
     limits: dict[str, Annotated[int, Field(ge=0, le=10**10)]] | None = Field(None, max_length=10)
     strategy: str | None = None
     wallet: WalletIn | None = None
+    purchases: list[PurchaseIn] | None = Field(None, max_length=50)
 
 
 class WatchlistIn(BaseModel):
@@ -181,6 +190,8 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
         persona = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
     if body.limits:
         persona = finance.with_limits(persona, body.limits)
+    if body.purchases:
+        persona = finance.with_purchases(persona, [b.model_dump() for b in body.purchases])
     active_strategy = body.strategy if body.strategy in finance.STRATEGIES else persona.default_strategy
     known = [p["query"] for p in session_state.get("recent_products", [])] + session_state.get("last_alternatives", [])
     shopping = brief.Brief.load(session_state.get("brief"))

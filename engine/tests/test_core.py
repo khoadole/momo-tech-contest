@@ -54,10 +54,9 @@ def test_finance_checks():
     small = finance.check(300_000, p, now=datetime(2026, 11, 29, 14))
     assert small.verdict == "MUA_DUOC"
     big = finance.check(20_000_000, p, now=datetime(2026, 11, 29, 14))
-    assert big.verdict == "NEN_CHO" and finance.merge("MUA_NGAY", big) == "CHO_DEN_LUONG"
+    assert big.verdict == "NEN_CHO"
     bnpl = finance.check(300_000, p, "tra_sau", 1, now=datetime(2026, 11, 29, 14))
     assert not next(c for c in bnpl.checks if c.key == "bnpl_cost").ok  # 33k fee = 11% of 300k
-    assert finance.merge("KHONG_MUA", big) == "KHONG_MUA"
 
 
 def test_chat_flow_without_llm(monkeypatch):
@@ -823,3 +822,69 @@ def test_pricier_and_cheaper_never_swap_whatever_the_action_label(monkeypatch):
         went.clear()
         r = c.post("/api/chat", json={"session_id": "updown", "message": m}).json()["messages"]
         assert not went and "Bạn muốn rẻ hơn theo cách nào?" == r[0]["headline"], (m, r[0]["headline"])
+
+
+def test_the_shopping_card_never_carries_the_wallet_verdict(monkeypatch):
+    """3200, 03/12: an iPhone card from @muasam alone said "Chờ đến ngày lương"; that verdict is @taichinh's."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    c = TestClient(app)
+    for msg in ("@muasam iphone 15 128gb", "iphone 15 128gb"):
+        r = c.post("/api/chat", json={"session_id": f"no-wallet-verdict-{msg[:3]}", "message": msg,
+                                      "persona": "giadinh"}).json()["messages"]
+        cards = [m["card"] for m in r if m.get("agent") == "advisor" and m.get("card")]
+        assert cards and all(cd["final_verdict"] != "CHO_DEN_LUONG" for cd in cards), (msg, [cd["final_verdict"] for cd in cards])
+        # nor does the product remembered for later turns (memory for @muasam's wording, the compare column)
+        viewed = api.SESSIONS[f"no-wallet-verdict-{msg[:3]}"]["recent_products"]
+        assert viewed and all(v["verdict"] != "CHO_DEN_LUONG" for v in viewed), viewed
+
+
+def test_a_decision_to_buy_gets_a_ready_card_not_the_advice_again(monkeypatch):
+    """03/12: "ok chốt mua cái này", "mua luôn", "đặt hàng giúp mình" were read as follow-ups and the card's advice came
+    back each time. Now one "Sẵn sàng mua" card: seller, price, link, how to pay, at most 2 checks; the wallet untouched."""
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    assert llm._rule_action("chot mua") == "buy" and llm._rule_action("mua luon") == "buy"
+    for asks in ("co nen mua khong", "tra sau 3 thang duoc khong", "thanh toan bang vi tra sau thi sao"):
+        assert llm._rule_action(asks) != "buy", asks
+    c = TestClient(app)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "buy-1", "message": m, "persona": "nhanvien"}).json()["messages"]
+    ask("tai nghe airpods 4")
+    out = ask("Chốt mua")
+    assert len(out) == 1 and out[0]["kind"] == "buy_ready" and not out[0].get("card")
+    b = out[0]["buy"]
+    assert b["seller"] and b["price"] > 0 and len(b["todo"]) <= 2 and b["envelope"] == "tech"
+    assert [o["key"] for o in b["options"]] == ["tra_ngay", "tra_sau"] and b["options"][0]["pay_now"] == b["price"]
+    assert "không đặt đơn thay bạn" in out[0]["text"]
+    assert ask("có nên mua không")[0].get("kind") != "buy_ready"
+
+
+def test_buy_at_a_shop_without_the_item_says_so_then_shows_the_best(monkeypatch):
+    """"chốt đơn ở nguyễn kim" when Nguyễn Kim does not sell it: one line, then the best shop there is."""
+    c = TestClient(app)
+    monkeypatch.setattr("momo_agent.llm._call", lambda *a, **k: None)
+    ask = lambda m: c.post("/api/chat", json={"session_id": "buy-2", "message": m}).json()["messages"]
+    ask("tai nghe airpods 4")
+    _fake_llm(monkeypatch, action="buy", buy_at="nguyễn kim")
+    out = ask("chốt đơn ở nguyễn kim")
+    b = out[0]["buy"]
+    assert out[0]["kind"] == "buy_ready" and "nguyễn kim" not in shop.fold(b["seller"])
+    assert out[0]["headline"].startswith("Nguyễn Kim chưa có tin bán") and b["seller"] in out[0]["headline"]
+    _fake_llm(monkeypatch, action="buy", buy_at="ở đâu đó")  # a shop name not in the message is dropped
+    assert "buy_at" in llm.parse("chốt luôn") and llm.parse("chốt luôn")["buy_at"] == ""
+
+
+def test_marked_bought_purchases_reach_the_wallet_check():
+    """"Đã mua · trừ vào ví": paid today leaves the balance, a pay-later month is due, the price fills its envelope."""
+    p = finance.PERSONAS["nhanvien"]
+    after = finance.with_purchases(p, [{"price": 1_000_000, "pay_now": 1_000_000, "bnpl": 0, "category": "audio"},
+                                       {"price": 600_000, "pay_now": 0, "bnpl": 233_000, "category": "audio"}])
+    assert after.balance == p.balance - 1_000_000 and after.bnpl_due == p.bnpl_due + 233_000
+    assert after.envelopes["tech"]["spent"] == p.envelopes["tech"]["spent"] + 1_600_000
+    assert after.wants_spent == p.wants_spent + 1_600_000 and finance.PERSONAS["nhanvien"].balance == p.balance
+    c = TestClient(app)
+    body = lambda extra: {"session_id": f"buy-3-{len(extra)}", "message": "tai nghe airpods 4", "persona": "nhanvien",
+                          **extra}
+    safe = lambda r: next(m["finance"]["safe_to_spend"] for m in r.json()["messages"] if m.get("finance"))
+    before = safe(c.post("/api/chat", json=body({})))
+    later = safe(c.post("/api/chat", json=body({"purchases": [{"price": 500_000, "pay_now": 500_000, "bnpl": 0,
+                                                                  "category": "audio"}]})))
+    assert later == before - 500_000

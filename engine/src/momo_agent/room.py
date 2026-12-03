@@ -14,7 +14,8 @@ from typing import Any
 from . import brief, evidence, finance, linkcheck, live, llm, memory, prompts, shop
 from .retail import catalog, pages, sellers
 from .constants import (
-    ALT_FALLBACK_CAP_SHARE, BNPL_FEE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, BUDGET_ABOUT_HI, CHECK_VI, FIN_VI, PRICIER_MIN,
+    ALT_FALLBACK_CAP_SHARE, BNPL_FEE, ALT_MIN_SAVING, ALT_WIDE_MIN_SHARE, BUDGET_ABOUT_HI, CATEGORY_TO_ENVELOPE, CHECK_VI,
+    FIN_VI, PRICIER_MIN,
     REJECTION_CUES, REVIEW_MIN_TRUSTED, STRATEGY_VI, VERDICT_VI,
 )
 
@@ -744,7 +745,6 @@ class RoomState:
     ctx: ChatContext
     card: shop.Card
     fin: finance.FinanceVerdict | None
-    final_verdict: str
     targets: list[str]
 
     @classmethod
@@ -755,18 +755,19 @@ class RoomState:
         price = card.best["price"] if card.best else 0
         # no wallet check against a price nobody in Vietnam sells at (02/12: "thiếu 437.950.000đ" for a Gmarket listing)
         fin = _check(ctx, price, crawl_data.get("category")) if price and card.price_confidence != "unverified" else None
-        final_verdict = finance.merge(card.verdict, fin) if fin else card.verdict
+        # the viewed product keeps @muasam's verdict: the wallet one is recomputed where it is shown (compare), and a
+        # stored "Chờ đến ngày lương" reached @muasam's wording and its compare column (03/12)
         if card.best:
             memory.record_product(ctx.session, ctx.session["query"], card.best["name"], price, card.best["seller"],
-                                  crawl_data.get("category"), final_verdict)
-        return cls(ctx=ctx, card=card, fin=fin, final_verdict=final_verdict, targets=_select_targets(ctx.intent))
+                                  crawl_data.get("category"), card.verdict)
+        return cls(ctx=ctx, card=card, fin=fin, targets=_select_targets(ctx.intent))
 
     def run(self) -> Iterator[dict]:
         """Both agents in parallel; @muasam never sees the personal budget."""
         both = self.targets == ["advisor", "finance"]
-        # "Nên chờ" sits in @taichinh's panel right below, so the card keeps @muasam's own verdict then
-        waits = both and self.fin is not None and self.fin.verdict == "NEN_CHO"
-        verdict = self.card.verdict if waits else self.final_verdict
+        # the card is @muasam's own verdict, always: "Chờ đến ngày lương" is about the wallet, which @muasam never sees,
+        # and it showed on a card @muasam posted alone (03/12). The wallet verdict lives in @taichinh's panel.
+        verdict = self.card.verdict
         best = {**self.card.best, "query": self.ctx.session["query"]} if self.card.best else None
         with ThreadPoolExecutor(2) as ex:
             futures = []
@@ -852,6 +853,72 @@ def _handle_watchlist_list(ctx: ChatContext) -> Iterator[dict]:
         points,
         private=True,
     )
+
+
+def _handle_buy(ctx: ChatContext) -> Iterator[dict]:
+    """"Chốt mua" (03/12): the user has decided, so no more advice. One card, written by code: where to buy (the shop
+    asked for when it sells this, else one line saying so, then the best one), how to pay with @taichinh's numbers, and
+    at most 2 things to check before paying. Nothing is ordered or paid here, and the wallet is not charged: the card's
+    "Đã mua · trừ vào ví" button does that in the browser, and only when the user presses it."""
+    data = ctx.session.get("data")
+    if not ctx.session.get("query") or not data:
+        yield _ask_product_prompt()
+        return
+    card = _recommend(ctx, data)
+    name = card.display or ctx.session["query"]
+    if not card.best:
+        yield _note("advisor", f"Mình chưa có giá rõ ràng của {name} để chốt.",
+                    ["Bạn dán link trang bán, mình kiểm giá rồi chốt cùng bạn."])
+        return
+    offer, lines = card.best, []
+    want = ctx.intent.get("buy_at") or ""
+    if want:
+        f = shop.fold(want)
+        asked = next((o for o in card.offers if f in shop.fold(o["seller"]) or shop.fold(o["seller"]) in f), None)
+        if asked:
+            offer = asked
+        else:
+            shown = want if "." in want else want.title()  # "nguyễn kim" -> "Nguyễn Kim"; a domain stays as written
+            lines.append(f"{shown} chưa có tin bán {name} trong dữ liệu mình đọc được; nơi bán tốt nhất hiện có là "
+                         f"{card.best['seller']}.")
+    price, category = offer["price"], data.get("category")
+    later = ctx.payment if ctx.payment in ("tra_sau", "tra_gop") else "tra_sau"
+    months = ctx.months if ctx.payment in ("tra_sau", "tra_gop") and ctx.months > 1 else 3
+    per_month = round(price / months + BNPL_FEE)  # finance.check charges the same
+    options = [
+        {"key": "tra_ngay", "label": "Trả ngay", "line": _vnd(price), "pay_now": price, "bnpl": 0},
+        {"key": later, "label": f"{'Trả góp' if later == 'tra_gop' else 'Ví Trả Sau'} {months} tháng",
+         "line": f"khoảng {_vnd(per_month)}/tháng · phí {_vnd(BNPL_FEE * months)}",
+         # trả góp takes a month today; Ví Trả Sau's first month falls due before payday
+         "pay_now": per_month if later == "tra_gop" else 0, "bnpl": 0 if later == "tra_gop" else per_month},
+    ]
+    chosen = 1 if ctx.payment in ("tra_sau", "tra_gop") else 0
+    for o, m in zip(options, (1, months)):  # @taichinh's one line for each way to pay: switching it on the card updates it
+        fin = finance.check(price, ctx.persona, o["key"], m, strategy=ctx.strategy, category=category)
+        failed = next((c for c in fin.checks if not c.ok), None)
+        why = ("" if not failed
+               else f"hạn mức {failed.value.replace(':', '')}" if failed.key == "wants_budget" and ":" in failed.value
+               else f"tiền rảnh đến ngày lương chỉ {failed.value}" if failed.key == "safe_to_spend"
+               else f"{CHECK_VI[failed.key].lower()}: {failed.value}")
+        o["wallet"] = (f"Về ví: @taichinh khuyên {FIN_VI.get(fin.verdict, fin.verdict).lower()}" + (f", vì {why}" if why else "")
+                       + ". Quyết định là của bạn." if fin.verdict != "MUA_DUOC" else "")
+    if offer is not card.best:
+        lines.append(f"Nơi bot chọn là {card.best['seller']} ({_vnd(card.best['price'])}).")
+    lines.append("Bạn đặt hàng và thanh toán trên trang bán; mình không đặt đơn thay bạn.")
+    # the shop asked for and not found is said first, then the best one (03/12)
+    head = f"Chốt {name}: mua ở {offer['seller']}, {_vnd(price)}."
+    if want and offer is card.best and lines and lines[0].endswith(f"{card.best['seller']}."):
+        head, lines = lines[0], lines[1:]
+    yield {
+        **_note("advisor", head, lines),
+        "kind": "buy_ready",
+        "buy": {
+            "query": ctx.session["query"], "name": name, "seller": offer["seller"], "price": price,
+            "url": offer.get("url"), "price_is_reference": bool(offer.get("price_is_reference")),
+            "options": options, "chosen": chosen, "todo": card.next_checks[:2],
+            "category": category, "envelope": CATEGORY_TO_ENVELOPE.get(category or ""),
+        },
+    }
 
 
 def _handle_watchlist_save(ctx: ChatContext) -> Iterator[dict]:
@@ -1493,7 +1560,14 @@ def _handle_type_search(ctx: ChatContext) -> Iterator[dict]:
     else:  # nothing in the band: say so, then the nearest ones, marked as outside the budget
         near = yield from _search_kind(ctx, kind, 0, None)
         mid = ((lo + hi) / 2) if hi else lo
+        # near means near: a 131.000đ no-name was "the nearest" to "tầm 5 triệu" (3200, 02/12)
+        near = [a for a in near if a["price"] >= lo / 3]
         near = sorted(near, key=lambda a: abs(a["price"] - mid))[:3]
+        if not near and b.budget:
+            yield {**_note("advisor", f"Mình chưa thấy mẫu {what} nào đủ tin cậy {_band_vi(b.budget)} trên Shopee, "
+                                      "Lazada.", ["Bạn gõ hãng hoặc tên mẫu muốn xem (ví dụ “tai nghe sony”) để mình "
+                                                  "tìm đúng tầm giá đó nhé."]), "kind": "type_results"}
+            return
         if not near:
             yield {**_note("advisor", f"Mình chưa thấy mẫu {what} nào đủ tin cậy (gian hàng chính hãng hoặc bán chạy) "
                                       "trên Shopee, Lazada.",
@@ -1529,12 +1603,14 @@ def _handle_pricier(ctx: ChatContext) -> Iterator[dict]:
         yield {**_note("advisor", "Mình chưa đọc được Shopee, Lazada lúc này.", [f"Lý do: {down}. Bạn thử lại sau ít "
                                                                                 "phút nhé."]), "kind": "source_error"}
         return
-    if not picks:
+    # the kind, not the card's model: "tầm 500k" next searches the kind again (and not the model's clean query)
+    b.product_type, b.search_query = kind, None
+    if not picks:  # 02/12: "tầm 5 triệu" after this showed the 6.190.000đ AirPods card again
+        ctx.session["brief"] = b.dump()
         yield {**_note("advisor", f"Mình chưa thấy mẫu {kind} nào mắc hơn {_vnd(best.get('price', 0))} mà đủ tin cậy "
-                                  "trên Shopee, Lazada.", ["Bạn có thể nói rõ muốn hơn ở điểm nào (dung tích, hãng, "
-                                                           "tính năng) để mình lọc lại."]), "kind": "type_results"}
+                                  "trên Shopee, Lazada.", [f"Bạn muốn {kind} tầm giá bao nhiêu (ví dụ “tầm 5 triệu”)? "
+                                                           "Mình tìm trong khoảng đó."]), "kind": "type_results"}
         return
-    b.product_type = kind  # the kind, not the card's model: "tầm 500k" next searches the kind again
     _keep_results(ctx, b, picks)
     yield _results_msg(b, kind, picks, f"Mình lọc được {len(picks)} mẫu {kind} mắc hơn mẫu đang xem "
                                        f"({_vnd(best.get('price', 0))}):")
@@ -1663,6 +1739,8 @@ def _route(ctx: ChatContext) -> Callable[[ChatContext], Iterator[dict]]:
         memory.add_rejected(ctx.session, rejected)
         if named:
             return _handle_product
+        if action == "buy":
+            return _handle_buy
         if _asks_about_listing(ctx):
             return _handle_listing_question
         if action == "compare" and len(ctx.session.get("recent_products", [])) >= 2:

@@ -6,7 +6,7 @@ INTENT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["intent", "product_text", "payment", "months", "target_agent", "clarify", "action", "rejected",
-                 "category", "brief", "refers_to"],
+                 "category", "brief", "refers_to", "buy_at"],
     "properties": {
         # which product already in the chat the message goes back to, as its number in products_in_chat; code maps
         # it to the product and switches only to one the user has viewed (02/12: "con tai nghe hồi nãy")
@@ -27,7 +27,9 @@ INTENT_SCHEMA = {
             "description": "for intent=unclear: one short Vietnamese question to ask back; else ''",
         },
         "action": {"type": "string",
-                   "enum": ["none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall"]},
+                   "enum": ["none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall", "buy"]},
+        # "chốt đơn ở nguyễn kim": the seller the user wants to buy from, copied; code matches it to the offers
+        "buy_at": {"type": "string", "description": "with action buy: the shop or site named to buy at, copied; else ''"},
         "rejected": {
             "type": "array",
             "items": {"type": "string"},
@@ -107,6 +109,9 @@ action (what to do with products already in the chat, else none):
 - save_watchlist: the user asks to keep the current item to decide later ("lưu chờ nguội", "nhắc mình ngày lương").
   A question about waiting or cooling off ("tại sao nên chờ nguội", "chờ nguội là gì") is not save_watchlist: none.
 - list_watchlist: show the saved items ("danh sách chờ nguội", "mấy món đang chờ").
+- buy: the user has DECIDED to buy the product being discussed and says so ("chốt mua", "ok chốt cái này", "mua luôn",
+  "đặt hàng giúp mình", "mình lấy cái này, trả sau 3 tháng", "chốt đơn ở nguyễn kim"). Asking whether to buy is not buy
+  ("có nên mua không", "mua được không", "trả sau 3 tháng được không" -> none). buy_at: the shop named, else ''.
 - recall: asks what the user searched or asked, or what was suggested, earlier in THIS chat ("nhớ tui tìm gì không",
   "nãy giờ bạn gợi ý mấy mẫu", "mình đang hỏi gì ấy nhỉ", "còn nhớ ko"), whatever the intent label. A question about
   where the data comes from or how the helpers work is not recall ("nguồn dữ liệu lấy từ đâu" -> none).

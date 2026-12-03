@@ -8,6 +8,7 @@
   --hm-paper-2: oklch(96.2% 0.006 70);
   --hm-paper-3: oklch(93.6% 0.008 70);
   --hm-surface: oklch(99.4% 0.002 70);
+  --hm-raised: oklch(99.4% 0.002 70);  /* what is selected: one step above its row, in both themes */
   --hm-ink: oklch(23% 0.012 50);
   --hm-ink-2: oklch(44% 0.012 50);
   --hm-ink-3: oklch(58% 0.01 50);
@@ -38,6 +39,7 @@
     --hm-paper-2: oklch(21.5% 0.009 60);
     --hm-paper-3: oklch(25% 0.01 60);
     --hm-surface: oklch(20% 0.008 60);
+    --hm-raised: oklch(30% 0.012 60);
     --hm-ink: oklch(93% 0.006 70);
     --hm-ink-2: oklch(76% 0.008 70);
     --hm-ink-3: oklch(66% 0.008 70);  /* secondary text read as sunk (02/12) */
@@ -64,6 +66,7 @@
   --color-paper-2: var(--hm-paper-2);
   --color-paper-3: var(--hm-paper-3);
   --color-surface: var(--hm-surface);
+  --color-raised: var(--hm-raised);
   --color-ink: var(--hm-ink);
   --color-ink-2: var(--hm-ink-2);
   --color-ink-3: var(--hm-ink-3);

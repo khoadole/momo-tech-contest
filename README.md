@@ -1,4 +1,6 @@
-# Tổ Mua Sắm (MVP)
+# Veribuy (MVP)
+
+Veribuy = Verify + Buy: kiểm trước, mua sau.
 
 Chat nhóm với **2 trợ lý** trước khi xuống tiền: **@muasam** tìm giá, lọc review nhiều nguồn, chọn nơi đáng tin và gợi ý mẫu thay thế khi vượt ngân sách; **@taichinh** kiểm món đó có hợp với ví *của bạn* lúc này không (khung riêng *"chỉ mình bạn thấy"*). Challenge: https://techday.momo.vn/topic.html
 

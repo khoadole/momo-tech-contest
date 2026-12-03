@@ -5,7 +5,7 @@ import "./globals.css";
 const font = Be_Vietnam_Pro({ variable: "--font-sans", subsets: ["latin", "vietnamese"], weight: ["400", "500", "600", "700"] });
 
 export const metadata: Metadata = {
-  title: "Tổ Mua Sắm",
+  title: "Veribuy",
   description: "Hai trợ lý cùng bàn trước khi bạn xuống tiền: tìm giá, lọc review và kiểm ví.",
 };
 

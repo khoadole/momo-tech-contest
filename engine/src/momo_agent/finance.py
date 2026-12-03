@@ -101,6 +101,26 @@ def free_next_cycle(p: Profile) -> int:
             - round(p.income * p.wants_share))
 
 
+def with_purchases(p: Profile, purchases: list[dict]) -> Profile:
+    """The profile after what the user marked bought on a "Sẵn sàng mua" card ("Đã mua · trừ vào ví", 03/12): money
+    paid today leaves the balance, a pay-later month falls due before payday, and the price counts against its envelope
+    and, unless essential, this month's wants. The list lives in the browser and comes with each question; the web
+    shows the same sums (page.tsx withPurchases)."""
+    if not purchases:
+        return p
+    envelopes = {k: dict(v) for k, v in p.envelopes.items()}
+    wants = 0
+    for b in purchases:
+        env = CATEGORY_TO_ENVELOPE.get(b.get("category") or "")
+        if env in envelopes:
+            envelopes[env]["spent"] += b["price"]
+        if (b.get("category") or "") not in ESSENTIAL_CATEGORIES:
+            wants += b["price"]
+    return replace(p, balance=p.balance - sum(b["pay_now"] for b in purchases),
+                   bnpl_due=p.bnpl_due + sum(b["bnpl"] for b in purchases), wants_spent=p.wants_spent + wants,
+                   envelopes=envelopes)
+
+
 def with_limits(p: Profile, limits: dict[str, int]) -> Profile:
     """The profile with the envelope limits the user set (the sliders in the wallet modal, 02/12). Only the groups the
     profile has; what was already spent stays. The persona itself is never changed."""
@@ -510,25 +530,3 @@ def check(
         cooling_days=cooling_days,
         is_essential=is_essential,
     )
-
-
-def merge(rec_verdict: str, fin: FinanceVerdict) -> str:
-    """Combine shopping recommendation and financial verdict into final card verdict.
-
-    Arguments:
-    -----------
-    rec_verdict: str
-        Recommendation verdict from shop.py.
-    fin: FinanceVerdict
-        Financial verdict from finance.check.
-
-    Returns:
-    -------
-    str
-        Final card verdict code.
-    """
-    if rec_verdict in ("KHONG_MUA", "CHUA_DU_DU_LIEU"):
-        return rec_verdict
-    if fin.verdict == "NEN_CHO":
-        return "CHO_DEN_LUONG"
-    return rec_verdict

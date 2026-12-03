@@ -23,7 +23,7 @@ with sync_playwright() as p:
         pg.get_by_role("radio", name="Sinh viên năm 3", exact=False).click()
         pg.get_by_role("dialog").get_by_role("button", name="Đóng").click()
 
-        pg.get_by_role("button", name="iphone 15 128gb").click()
+        pg.get_by_role("button", name="Kiểm tra giá & review iPhone 15 128GB").click()  # a scenario card (03/12)
         pg.locator("summary", has_text="Chi tiết").first.wait_for(timeout=60000)  # the card's details, folded (02/12)
         pg.locator("summary", has_text="Chi tiết").first.click()
         pg.get_by_text("Bước đã kiểm").first.click()  # the evidence trail of the decision card

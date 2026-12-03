@@ -141,7 +141,7 @@ def custom_wallet(b):
     wallet in localStorage must not leave the chat input stuck."""
     pg, errors = open_page(b.new_context(viewport=DESKTOP))
     pg.get_by_role("button", name="Đổi hồ sơ").first.click()
-    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    own_wallet(pg)
     pg.get_by_label("Thu nhập mỗi tháng").fill("15000000")
     pg.get_by_label("Ngày nhận lương").fill("25")
     pg.get_by_label("Số dư hiện có").fill("20000000")
@@ -165,7 +165,7 @@ def custom_wallet(b):
     pg.unroute("**/api/chat/stream")
     pg.unroute("**/api/chat")
     pg.get_by_role("button", name="Đổi hồ sơ").first.click()
-    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    own_wallet(pg)
     pg.get_by_role("button", name="Xoá ví").click()
     assert pg.evaluate("localStorage.getItem('momo_agent_wallet_v1')"), "deleted on the first click"
     pg.get_by_role("button", name="Bấm lần nữa để xoá").click()
@@ -180,9 +180,16 @@ def custom_wallet(b):
     print("custom wallet ok")
 
 
+def own_wallet(pg):
+    """In the wallet modal: tab "Tự nhập ví của tôi", then the form ("Bắt đầu nhập", or "Sửa số" once saved; 03/12)."""
+    dialog = pg.get_by_role("dialog")
+    dialog.get_by_role("tab", name="Tự nhập ví của tôi").click()
+    dialog.get_by_role("button", name="Bắt đầu nhập").or_(dialog.get_by_role("button", name="Sửa số")).click()
+
+
 def open_wallet_modal(pg):
     pg.get_by_role("button", name="Mở ví mô phỏng").first.click()  # phone opener; the desktop rail has "Đổi hồ sơ"
-    pg.get_by_role("dialog").get_by_role("button", name="Ví của tôi").click()
+    own_wallet(pg)
     pg.wait_for_selector("dialog[open] #custom-wallet-title")
 
 
@@ -322,7 +329,7 @@ def wallet_limits(b):
     pg.on("request", lambda r: sent.append(r.post_data or "") if "/api/chat" in r.url else None)
     pg.get_by_role("button", name="Đổi hồ sơ").first.click()
     dialog = pg.locator("dialog")
-    dialog.get_by_role("radio", name="Khóa hạn mức từng nhóm").click()
+    dialog.get_by_role("radio", name="Khóa hạn mức nhóm").click()
     typed = dialog.get_by_role("textbox", name="Nhập hạn mức Đồ công nghệ")
     typed.fill("5000000")
     slider = dialog.get_by_role("slider", name="Hạn mức Đồ công nghệ")
@@ -369,6 +376,39 @@ def review_list(b):
     print("review list ok")
 
 
+def buy_flow(b):
+    """"Chốt mua" (03/12): a ready-to-buy card and no charge; "Đã mua · trừ vào ví" lowers the rail balance by the price
+    (kept after a reload and sent with the next question); "Hoàn tác" puts it back."""
+    pg, errors = open_page(b.new_context(viewport=DESKTOP))
+    sent = []
+    pg.on("request", lambda r: sent.append(r.post_data or "") if "/api/chat" in r.url else None)
+    rail = lambda: pg.locator("aside").first.inner_text()
+    balance = lambda t: int(next(l for l in t.split("\n") if "rảnh" in l).split("đ")[0].replace(".", ""))
+    chat(pg, "tai nghe airpods 4")
+    start = rail()
+    pg.get_by_role("button", name="Chốt mua").first.click()
+    pg.wait_for_function("!document.querySelector('input[aria-label=\"Tin nhắn\"]').disabled", timeout=60000)
+    card = pg.locator("article", has_text="Sẵn sàng mua").last
+    card.wait_for()
+    assert balance(rail()) == balance(start), "charged before the user confirmed"
+    price = card.locator("p.tnum").first.inner_text()  # "2.994.372đ"
+    card.get_by_role("button", name="Đã mua · trừ vào ví").click()
+    card.get_by_text("Đã trừ vào ví").wait_for()
+    paid = int(price.replace(".", "").replace("đ", ""))
+    assert balance(rail()) == balance(start) - paid, (start, rail(), paid)
+    pg.reload()
+    pg.locator("aside").first.wait_for()
+    pg.wait_for_timeout(1500)
+    assert balance(rail()) == balance(start) - paid, "purchase lost on reload"
+    chat(pg, "tai nghe airpods 4")
+    assert '"purchases"' in sent[-1] and str(paid) in sent[-1], sent[-1][:300]
+    pg.locator("article", has_text="Sẵn sàng mua").last.get_by_role("button", name="Hoàn tác").click()
+    pg.wait_for_timeout(300)
+    assert balance(rail()) == balance(start), "undo did not restore the wallet"
+    assert not errors, errors
+    print("buy flow ok")
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
     for vp_name, viewport in (("desktop", DESKTOP), ("mobile", PHONE)):
@@ -383,4 +423,5 @@ with sync_playwright() as p:
     finance_actions(browser)
     wallet_limits(browser)
     cheaper_scope(browser)
+    buy_flow(browser)
     browser.close()

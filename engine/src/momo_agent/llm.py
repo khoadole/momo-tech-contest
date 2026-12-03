@@ -170,10 +170,15 @@ def _intent(kind: str, **fields) -> dict:
     """An intent dict with every INTENT_SCHEMA key, defaults filled in."""
     return {"intent": kind, "product_text": "", "payment": "unknown", "months": 1, "target_agent": "auto",
             "clarify": "", "action": "none", "rejected": [], "category": "other",
-            "brief": brief.rule_patch("")[0], "refers_to": ""} | fields
+            "brief": brief.rule_patch("")[0], "refers_to": "", "buy_at": ""} | fields
 
 
-ACTIONS = ("none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall")
+ACTIONS = ("none", "cheaper", "compare", "save_watchlist", "list_watchlist", "recall", "buy")
+# "chốt mua" (03/12): the user has decided. A decision needs a deciding word and is not a question ("có nên mua không",
+# "trả sau 3 tháng được không" ask for advice); Claude labels it, this only stops a card the user did not ask for.
+BUY_WORDS = re.compile(r"\b(chot( don| mua| luon| thoi| nhe| di| cai)?|mua (luon|thoi|nhe|di)|dat (hang|mua|don)|order"
+                       r"|lay (cai|mon|mau|con) (nay|do|kia)|lay luon|quyet (dinh )?mua|thanh toan|xuong tien)\b")
+ASKS_WHETHER = re.compile(r"\b(co nen|nen .{0,24}khong|duoc khong|hay khong|thi sao|khong nhi|ko\?)|\?\s*$")
 
 
 def _with_rule_brief(intent: dict, message: str) -> dict:
@@ -210,6 +215,8 @@ NOT_BUYING = re.compile(r"\b(thay pin|thay man|chai pin|pin chai|cai dat|cach du
 
 
 def _rule_action(folded: str) -> str:
+    if BUY_WORDS.search(folded) and not ASKS_WHETHER.search(folded):
+        return "buy"
     for action, hints in (("list_watchlist", LIST_WATCHLIST_HINTS), ("save_watchlist", SAVE_WATCHLIST_HINTS),
                           ("compare", COMPARE_HINTS), ("cheaper", CHEAPER_HINTS)):
         if any(h in folded for h in hints):
@@ -314,6 +321,10 @@ def _guard_writes(intent: dict, folded: str) -> dict:
     """No watchlist write without a word that asks for one."""
     if intent["action"] == "save_watchlist" and not SAVE_WORDS.search(folded):
         intent["action"] = "none"
+    if intent["action"] == "buy" and (not BUY_WORDS.search(folded) or ASKS_WHETHER.search(folded)):
+        intent["action"] = "none"
+    at = intent.get("buy_at") or ""  # the shop's name as the user wrote it, or nothing
+    intent["buy_at"] = at.strip() if intent["action"] == "buy" and at.strip() and _fold(at) in folded else ""
     return intent
 
 
