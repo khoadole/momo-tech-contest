@@ -1,0 +1,14 @@
+{
+  // Static export (STATIC_EXPORT=1 next build -> out/) plus worker.js for /api/*. "name" must match the Worker's
+  // name in the Cloudflare dashboard. ENGINE_URL is set there (Settings > Variables), not here, so a deploy never
+  // overwrites it.
+  "name": "momo-tech-contest",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  }
+}
