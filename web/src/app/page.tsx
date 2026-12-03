@@ -253,10 +253,12 @@ function userId(): string {
 }
 
 function deriveThreadTitle(threadMsgs: Msg[]): string {
-  const cardMsg = threadMsgs.find((m) => m.card?.query);
-  if (cardMsg?.card?.query) return cardMsg.card.query;
+  // the product's display name, else what the user typed: card.query is the engine's accent-folded match key
+  // ("sua rua mat cerave 236ml"), never a title (03/12)
+  const card = threadMsgs.find((m) => m.card?.display)?.card;
+  if (card?.display) return card.display.slice(0, 60);
   const userMsg = threadMsgs.find((m) => m.agent === "user");
-  return userMsg?.text.trim().slice(0, 42) || "Cuộc trò chuyện mới";
+  return userMsg?.text.trim().slice(0, 42) || threadMsgs.find((m) => m.card?.query)?.card?.query || "Cuộc trò chuyện mới";
 }
 
 function mergeThread(

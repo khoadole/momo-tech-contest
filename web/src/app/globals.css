@@ -105,9 +105,13 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-:focus-visible {
-  outline: 2px solid var(--hm-focus);
-  outline-offset: 2px;
+/* in the base layer, so a component's own focus style wins: the message box shows focus on its rounded frame
+   (focus-within), not as a rectangle drawn inside it (03/12) */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--hm-focus);
+    outline-offset: 2px;
+  }
 }
 
 .msg-in {
