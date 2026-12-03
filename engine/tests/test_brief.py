@@ -390,3 +390,17 @@ def test_rules_read_the_whole_money_word(said, lo, hi):
     """"tầm 5 triệu" was cut to "tam 5 tr" and "đến" read as "đ": the rule budget never matched the message."""
     b = Brief(stage="results_shown")
     assert brief.apply(b, brief.rule_patch(said)[0], said, None) == ["budget"] and (b.budget.lo, b.budget.hi) == (lo, hi)
+
+
+def test_engine_runs_without_the_test_catalogue(monkeypatch, tmp_path):
+    """Production ships without dataset/offers.jsonl and reviews.jsonl (the team crawls live, 03/12)."""
+    monkeypatch.setattr(shop, "DATASET", tmp_path)
+    for f in (shop._offers, shop._reviews, shop.all_queries, shop._queries):
+        f.cache_clear()
+    try:
+        assert shop._offers() == [] and shop._reviews() == {} and shop.all_queries() == ()
+        assert shop.resolve("iphone 15 128gb") is None  # no catalogue: every product goes to the live search
+    finally:
+        monkeypatch.undo()
+        for f in (shop._offers, shop._reviews, shop.all_queries, shop._queries):
+            f.cache_clear()

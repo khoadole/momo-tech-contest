@@ -403,7 +403,10 @@ def page_is_named_product(anchor: str, name: str) -> bool:
 
 @cache
 def _offers() -> list[dict]:
-    return [json.loads(l) for l in open(DATASET / "offers.jsonl", encoding="utf-8")]
+    """The crawled test catalogue (dataset/offers.jsonl). Production ships without it (the team crawls live, 03/12):
+    no file, no catalogue, and every product goes through the live search."""
+    path = DATASET / "offers.jsonl"
+    return [json.loads(l) for l in open(path, encoding="utf-8")] if path.exists() else []
 
 
 @cache
@@ -458,7 +461,8 @@ def rejected_in(text: str, known_queries: list[str] | tuple[str, ...]) -> list[s
 @cache
 def _reviews() -> dict[int, list[dict]]:
     by: dict[int, list[dict]] = {}
-    for l in open(DATASET / "reviews.jsonl", encoding="utf-8"):
+    path = DATASET / "reviews.jsonl"
+    for l in (open(path, encoding="utf-8") if path.exists() else ()):  # absent in production, like offers.jsonl
         r = json.loads(l)
         by.setdefault(r["product_id"], []).append(r)
     return by
