@@ -1,0 +1,16 @@
+{
+  // Cloudflare deploy from the repo root (the dashboard runs `npx wrangler deploy` there): wrangler first builds the
+  // web as a static export into web/out, then uploads it with web/worker.js, which forwards /api/* to ENGINE_URL (a
+  // Worker variable set in the dashboard, Settings > Variables, so a deploy never overwrites it).
+  // "name" must match the Worker's name in the dashboard.
+  "name": "momo-tech-contest",
+  "main": "web/worker.js",
+  "compatibility_date": "2026-11-01",
+  "build": { "command": "cd web && npm ci && npm run build:cf" },
+  "assets": {
+    "directory": "./web/out",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  }
+}
