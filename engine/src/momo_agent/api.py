@@ -5,10 +5,10 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from . import about, brief, finance, live, llm, memory, room, shop
+from . import about, auth, brief, finance, live, llm, memory, room, shop
 
 app = FastAPI(title="momo-agent")
 MEMORY = memory.MemoryStore()
@@ -255,23 +255,27 @@ def _iter_chat_messages(body: ChatIn) -> Iterator[dict]:
 
 
 @app.get("/api/watchlist")
-def get_watchlist(persona: str = "nhanvien", user_id: str = Query("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")):
-    """Return this browser's saved cooling-off watchlist items for a profile."""
+def get_watchlist(request: Request, persona: str = "nhanvien",
+                  user_id: str = Query("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")):
+    """Return this browser's (or signed-in account's) saved cooling-off watchlist items for a profile."""
+    user_id = auth.user_id(request, user_id)
     return {"items": MEMORY.list_watchlist(persona, user_id)}
 
 
 @app.post("/api/watchlist")
-def add_watchlist(body: WatchlistIn):
+def add_watchlist(body: WatchlistIn, request: Request):
     """Save or update a cooling-off item in SQLite watchlist and return updated items."""
+    body = body.model_copy(update={"user_id": auth.user_id(request, body.user_id)})
     p = finance.PERSONAS.get(body.persona, finance.PERSONAS["nhanvien"])
     MEMORY.upsert_watchlist({**body.model_dump(), "payday": body.payday or p.payday})
     return {"items": MEMORY.list_watchlist(body.persona, body.user_id)}
 
 
 @app.delete("/api/watchlist")
-def remove_watchlist(persona: str, query: str,
+def remove_watchlist(persona: str, query: str, request: Request,
                      user_id: str = Query("", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")):
     """Delete an item from this browser's persona watchlist."""
+    user_id = auth.user_id(request, user_id)
     MEMORY.remove_watchlist(persona, query, user_id)
     return {"items": MEMORY.list_watchlist(persona, user_id)}
 
@@ -285,14 +289,16 @@ def reset_session(body: ResetSessionIn):
 
 
 @app.post("/api/chat")
-def chat(body: ChatIn):
+def chat(body: ChatIn, request: Request):
     """All messages of one turn as a single JSON payload (non-streaming clients); progress lines are left out."""
+    body = body.model_copy(update={"user_id": auth.user_id(request, body.user_id)})
     return {"messages": [m for m in _iter_chat_messages(body) if "progress" not in m]}
 
 
 @app.post("/api/chat/stream")
-def chat_stream(body: ChatIn):
+def chat_stream(body: ChatIn, request: Request):
     """Same as /api/chat, streamed as NDJSON so Turn 1 shows before Turns 2-3 finish."""
+    body = body.model_copy(update={"user_id": auth.user_id(request, body.user_id)})
     def _generate():
         for msg in _iter_chat_messages(body):
             yield json.dumps(msg, ensure_ascii=False) + "\n"

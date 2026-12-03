@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { AuthButton } from "./AuthButton";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
@@ -934,6 +935,7 @@ export default function Home() {
           <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
           <p className="min-w-0 truncate text-sm font-medium">Bàn mua sắm <span className="font-normal text-ink-3">· 2 trợ lý + bạn</span></p>
           <div className="ml-auto flex shrink-0 items-center gap-3">
+            <AuthButton />
             {/* the rail's wallet, while the rail is folded: free money at a glance, a tap opens the wallet */}
             {!railOpen && p && (
               <button type="button" onClick={() => setShowWalletModal(true)} aria-label="Mở ví của bạn"

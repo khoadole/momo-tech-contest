@@ -10,6 +10,7 @@
     "build:cf": "STATIC_EXPORT=1 next build"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
