@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 type Offer = { seller: string; name: string; price: number; url?: string; trust: number; price_is_reference?: boolean; price_flag?: string | null };
 type Evidence = { label: string; value: string; source?: string; url?: string; as_of?: string };
@@ -161,6 +161,20 @@ function loadLimits(): Limits {
   }
 }
 const PURCHASES_STORAGE_KEY = "momo_agent_purchases_v1";
+const RAIL_STORAGE_KEY = "momo_agent_rail_v1";  // "closed" when the desktop rail is folded (03/12); open by default
+const railListeners = new Set<() => void>();
+function subscribeRail(fn: () => void) {
+  railListeners.add(fn);
+  window.addEventListener("storage", fn);  // another tab folded it
+  return () => { railListeners.delete(fn); window.removeEventListener("storage", fn); };
+}
+function readRail(): boolean {
+  try { return localStorage.getItem(RAIL_STORAGE_KEY) !== "closed"; } catch { return true; }
+}
+function toggleRail(open: boolean) {
+  try { localStorage.setItem(RAIL_STORAGE_KEY, open ? "open" : "closed"); } catch { /* storage blocked: stays as it is */ }
+  railListeners.forEach((fn) => fn());
+}
 type Purchases = Record<string, Purchase[]>;
 function loadPurchases(): Purchases {
   try {
@@ -279,6 +293,8 @@ export default function Home() {
   const [wallet, setWallet] = useState<WalletForm | null>(null);
   const [limits, setLimits] = useState<Limits>(loadLimits);
   const [purchases, setPurchases] = useState<Purchases>(loadPurchases);
+  // desktop only: the rail folds to give the chat the width. The server renders it open; the browser's choice follows
+  const railOpen = useSyncExternalStore(subscribeRail, readRail, () => true);
   const setPurchasesFor = (key: string, next: Purchase[]) => {
     setPurchases((prev) => {
       const all = { ...prev, [key]: next };
@@ -617,6 +633,35 @@ export default function Home() {
     }
   }
 
+  // "Đặt lại" for demos (03/12): back to the first-visit wallet. Two taps, as for any delete
+  const [resetArmed, setResetArmed] = useState(false);
+  function armReset() {
+    setResetArmed(true);
+    setTimeout(() => setResetArmed(false), 4000);
+  }
+  async function resetDemo() {
+    setResetArmed(false);
+    // this browser first, so the wallet is back at once; then the server-side watchlist, profile by profile
+    for (const key of [WALLET_STORAGE_KEY, LIMITS_STORAGE_KEY, PURCHASES_STORAGE_KEY]) {
+      try { localStorage.removeItem(key); } catch { /* storage blocked: nothing kept anyway */ }
+    }
+    setWallet(null);
+    setLimits({});
+    setPurchases({});
+    setPersonas((prev) => { const rest = { ...prev }; delete rest.custom; return rest; });
+    selectPersona("nhanvien");
+    setWatchlist([]);
+    for (const k of Object.keys(personas)) {
+      try {
+        const r = await fetch(`/api/watchlist?persona=${encodeURIComponent(k)}&user_id=${userId()}`);
+        const items: WatchlistItem[] = r.ok ? ((await r.json()).items ?? []) : [];
+        await Promise.all(items.map((it) => fetch(
+          `/api/watchlist?persona=${encodeURIComponent(k)}&query=${encodeURIComponent(it.query)}&user_id=${userId()}`, { method: "DELETE" })));
+      } catch { /* the next tap tries again */ }
+    }
+    refreshWatchlist("nhanvien");  // selectPersona read the list before the deletes landed
+  }
+
   function startNewChat() {
     if (busy) return;
     if (msgs.length === 0) {
@@ -740,16 +785,20 @@ export default function Home() {
 
   return (
     // App shell is exactly one screen tall: only the message list scrolls, the rail and composer stay put.
-    <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1">
-      {/* Rail: who you are + who's in the room */}
-      <aside className="max-h-[65dvh] overflow-y-auto overscroll-contain border-b border-rule bg-paper-2 md:h-dvh md:max-h-none md:border-b-0 md:border-r">
-        <div className="flex flex-col gap-6 p-4 md:p-5">
+    <div className={`grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden transition-all duration-200 md:grid-rows-1 ${railOpen ? "md:grid-cols-[19rem_minmax(0,1fr)]" : "md:grid-cols-[0rem_minmax(0,1fr)]"}`}>
+      {/* Rail: who you are + who's in the room. Phones keep it on top as before; desktop can fold it (03/12) */}
+      <aside className={`max-h-[65dvh] overflow-y-auto overscroll-contain border-b border-rule bg-paper-2 md:flex md:h-dvh md:max-h-none md:flex-col md:overflow-hidden md:border-b-0 md:border-r ${railOpen ? "" : "md:invisible md:border-r-0"}`}>
+        <div className="flex flex-col gap-6 p-4 md:min-h-0 md:flex-1 md:overflow-y-auto md:overscroll-contain md:p-5">
           <div className="flex items-center gap-2.5">
             <Mark />
             <div className="min-w-0 flex-1">
               <p className="text-[1.05rem] font-semibold tracking-tight">Veribuy</p>
-              <p className="truncate text-xs text-ink-3">Hai trợ lý xem giúp trước khi bạn trả tiền</p>
+              <p className="truncate text-xs text-ink-3">Kiểm kỹ trước khi mua</p>
             </div>
+            <button type="button" onClick={() => toggleRail(false)} aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-colors duration-150 hover:bg-paper-3 hover:text-ink md:flex">
+              <PanelCloseIcon />
+            </button>
             <div className="flex shrink-0 items-center gap-1.5 md:hidden">
               {threads.length > 0 && (
                 <button
@@ -856,18 +905,47 @@ export default function Home() {
             />
           </section>
         </div>
+
+        {/* pinned under the scrolling middle (03/12): Minh bạch left the chat header; a demo reset sits under it */}
+        <footer className="mt-auto hidden shrink-0 flex-col gap-1.5 border-t border-rule px-5 py-3 md:flex">
+          <button type="button" onClick={openAbout}
+            className="-mx-2 flex items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-sm font-medium text-ink-2 transition-colors duration-150 hover:bg-paper-3 hover:text-ink">
+            <span className="text-ink-3" aria-hidden><ShieldCheckIcon /></span>Minh bạch & Dữ liệu
+          </button>
+          <p className="flex items-center gap-1.5 text-[11px] text-ink-3">
+            Dữ liệu mô phỏng ·
+            <button type="button" disabled={busy} onClick={() => (resetArmed ? resetDemo() : armReset())}
+              className={`underline decoration-rule underline-offset-4 transition-colors duration-150 hover:text-ink disabled:opacity-40 ${resetArmed ? "font-medium text-bad" : ""}`}>
+              {resetArmed ? "Bấm lần nữa để đặt lại" : "Đặt lại"}
+            </button>
+          </p>
+        </footer>
       </aside>
 
       {/* Conversation */}
       <main className="flex min-h-0 min-w-0 flex-col">
         <header className="flex items-center gap-3 border-b border-rule px-4 py-3 md:px-6">
+          {!railOpen && (
+            <button type="button" onClick={() => toggleRail(true)} aria-label="Mở thanh bên" title="Mở thanh bên"
+              className="-ml-2 hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-colors duration-150 hover:bg-paper-2 hover:text-ink md:flex">
+              <PanelOpenIcon />
+            </button>
+          )}
           <div className="flex -space-x-1.5">{AGENT_IDS.map((a) => <Avatar key={a} agent={a} size="sm" ring />)}</div>
           <p className="min-w-0 truncate text-sm font-medium">Bàn mua sắm <span className="font-normal text-ink-3">· 2 trợ lý + bạn</span></p>
           <div className="ml-auto flex shrink-0 items-center gap-3">
+            {/* the rail's wallet, while the rail is folded: free money at a glance, a tap opens the wallet */}
+            {!railOpen && p && (
+              <button type="button" onClick={() => setShowWalletModal(true)} aria-label="Mở ví của bạn"
+                className="hidden items-center gap-1.5 rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink md:flex">
+                <span className="text-finance" aria-hidden><WalletIcon /></span>
+                <span className="tnum">{(p.safe_to_spend ?? 0) > 0 ? `Ví: rảnh ≈ ${shortVnd(p.safe_to_spend ?? 0)}` : "Ví: hết tiền rảnh"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={openAbout}
-              className="rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink"
+              className={`rounded-full border border-rule px-2.5 py-1 text-xs text-ink-2 transition-colors duration-150 hover:bg-paper-2 hover:text-ink ${railOpen ? "md:hidden" : ""}`}
             >
               Minh bạch
             </button>
@@ -2869,6 +2947,9 @@ function HomeIcon() { return <svg {...thin}><path d="M15 21v-8a1 1 0 0 0-1-1h-4a
 function ShieldIcon() { return <svg {...thin}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></svg>; }
 function ScaleIcon() { return <svg {...thin}><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /><path d="M7 21h10" /><path d="M12 3v18" /><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg>; }
 function SlidersIcon() { return <svg {...thin}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></svg>; }
+function ShieldCheckIcon() { return <svg {...thin}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>; }
+function PanelCloseIcon() { return <svg {...thin}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></svg>; }
+function PanelOpenIcon() { return <svg {...thin}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" /></svg>; }
 function LockIcon() { return <svg {...svg} width={12} height={12}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>; }
 function CheckIcon() { return <svg {...svg}><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>; }
 function AlertIcon() { return <svg {...svg}><path d="M12 8v5" /><circle cx="12" cy="16.5" r="0.6" fill="currentColor" /><path d="M10.3 4.3 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0Z" /></svg>; }
