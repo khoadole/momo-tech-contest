@@ -273,7 +273,6 @@ def about() -> dict:
             {"verdict": "Không nên mua", "meaning": "Đủ đánh giá có nội dung, điểm sau khi lọc thấp, và khớp với điểm "
                                                     "chung của sàn."},
             {"verdict": "Chưa đủ dữ liệu", "meaning": "Không tìm được tin bán đúng sản phẩm để so."},
-            {"verdict": "Chờ đến ngày lương", "meaning": "@taichinh thấy món này chưa vừa ví lúc này."},
         ],
         "limits": [
             *([] if live.enabled() else

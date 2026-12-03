@@ -79,7 +79,7 @@ def about_modal(b):
     pg.wait_for_selector("dialog[open]")
     assert pg.evaluate(FOCUS_INSIDE), "focus not in Minh bạch"
     dialog = pg.get_by_role("dialog")
-    dialog.get_by_text("Ý nghĩa 6 nhãn kết luận").wait_for()  # tab "Tổng quan" opens first (02/12: tabs)
+    dialog.get_by_text("nhãn kết luận", exact=False).wait_for()  # tab "Tổng quan" opens first (02/12: tabs)
     assert not dialog.get_by_text("Bot quyết định thế nào").count(), "only one tab's content at a time"
     texts = []
     for name in ("AI & giới hạn", "Nguồn dữ liệu", "Cách bot quyết định", "Dữ liệu của bạn"):

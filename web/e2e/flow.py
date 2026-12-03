@@ -31,7 +31,7 @@ with sync_playwright() as p:
         pg.get_by_text("Bước đã kiểm").first.scroll_into_view_if_needed()
         pg.screenshot(path=f"{out}/{name}-trail.png")
         pg.get_by_role("button", name="Minh bạch").click()
-        pg.wait_for_selector("text=Ý nghĩa 6 nhãn kết luận", timeout=30000)
+        pg.wait_for_selector("text=nhãn kết luận", timeout=30000)
         pg.get_by_role("tab", name="Cách bot quyết định").click()  # one tab at a time (02/12)
         pg.wait_for_selector("text=Bot quyết định thế nào")
         pg.screenshot(path=f"{out}/{name}-minh-bach.png")

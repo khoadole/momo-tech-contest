@@ -2796,7 +2796,7 @@ function AboutModal({ about, onClose }: { about: About | null; onClose: () => vo
                 <>
                   <p className={h}>Vì sao nên dùng</p>
                   {bullets(about.why_use)}
-                  <p className={`${h} mt-5`}>Ý nghĩa 6 nhãn kết luận</p>
+                  <p className={`${h} mt-5`}>Ý nghĩa {about.verdicts.length} nhãn kết luận</p>
                   <table className="w-full text-sm">
                     <tbody>
                       {about.verdicts.map((v) => (

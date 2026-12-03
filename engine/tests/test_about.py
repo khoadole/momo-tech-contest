@@ -39,3 +39,9 @@ def test_about_shows_no_internal_notes_or_file_names(monkeypatch):
 def test_health_names_the_code_it_runs():
     h = TestClient(api.app).get("/api/health").json()
     assert set(h) >= {"git_sha", "is_dirty"} and (h["git_sha"] is None or len(h["git_sha"]) >= 7)
+
+
+def test_verdict_table_lists_only_labels_the_shopping_card_shows():
+    """03/12: "Chờ đến ngày lương" stayed in Minh bạch after @muasam's card stopped carrying the wallet verdict."""
+    from momo_agent import about
+    assert all(v["verdict"] != "Chờ đến ngày lương" for v in about.about()["verdicts"])
