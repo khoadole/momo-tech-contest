@@ -6,6 +6,8 @@
   "name": "momo-tech-contest",
   "main": "web/worker.js",
   "compatibility_date": "2026-11-01",
+  // keep the variables set in the dashboard (ENGINE_URL): without this every deploy deletes them
+  "keep_vars": true,
   "build": { "command": "cd web && npm ci && npm run build:cf" },
   "assets": {
     "directory": "./web/out",

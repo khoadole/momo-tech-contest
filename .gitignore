@@ -4,3 +4,4 @@
 __pycache__/
 *.pyc
 engine/data/
+!web/.env.production

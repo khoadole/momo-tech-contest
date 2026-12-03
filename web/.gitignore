@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# public Supabase settings for the build (web/.env.production): no secrets in it
+!.env.production
